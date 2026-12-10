@@ -11,3 +11,11 @@ kernels:
   `PipelineHandlerAndy` to `libcamera`, bridging physical Android Camera2
   sensors (`/run/andy/camera.sock` + `MAP_SHARED` `memfd` ring) to standard
   `libcamera` applications (`omacam`, PipeWire, WebRTC).
+- `mesa/0001-venus-wsi-low-latency-vtest.patch` — adds `ANDY_WSI_SAME_GPU`
+  override in Wayland WSI (avoiding redundant 10 MB PRIME linear blits on
+  vtest/non-DRM hosts where `fd == -1`), caps `vn_relax()` backoff at `50 µs`,
+  and raises `VN_RING_IDLE_TIMEOUT_NS` to `50 ms` so active 60–120 Hz animations
+  keep the Venus ring warm while remaining 0% CPU when idle.
+- `virglrenderer/0001-venus-ring-relax-cap-50us.patch` — caps `vkr_ring_relax()`
+  exponential sleep at `50 µs` on the Venus render server side to prevent
+  multi-millisecond ring wake jitter.

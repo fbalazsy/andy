@@ -1,0 +1,15 @@
+diff --git a/src/venus/vkr_ring.c b/src/venus/vkr_ring.c
+index a3fce79..4ef8265 100644
+--- a/src/venus/vkr_ring.c
++++ b/src/venus/vkr_ring.c
+@@ -203,7 +203,9 @@ vkr_ring_relax(uint32_t *iter)
+    }
+ 
+    const uint32_t shift = util_last_bit(*iter) - busy_wait_order - 1;
+-   const uint32_t us = base_sleep_us << shift;
++   uint32_t us = base_sleep_us << shift;
++   if (us > 50)
++      us = 50;
+    const struct timespec ts = {
+       .tv_sec = us / 1000000,
+       .tv_nsec = (us % 1000000) * 1000,

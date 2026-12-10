@@ -1,0 +1,41 @@
+diff --git a/src/virtio/vulkan/vn_common.c b/src/virtio/vulkan/vn_common.c
+index 63d9138..f0bf072 100644
+--- a/src/virtio/vulkan/vn_common.c
++++ b/src/virtio/vulkan/vn_common.c
+@@ -287,7 +287,9 @@ vn_relax(struct vn_relax_state *state)
+    }
+ 
+    const uint32_t shift = util_last_bit(*iter) - busy_wait_order - 1;
+-   os_time_sleep(base_sleep_us << shift);
++   uint64_t sleep_us = (uint64_t)base_sleep_us << shift;
++   if (sleep_us > 50) sleep_us = 50;
++   os_time_sleep(sleep_us);
+ }
+ 
+ struct vn_ring *
+diff --git a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
+index 2de4978..cafc45a 100644
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -13,7 +13,7 @@
+ #include "vn_instance.h"
+ #include "vn_renderer.h"
+ 
+-#define VN_RING_IDLE_TIMEOUT_NS (1ull * 1000 * 1000)
++#define VN_RING_IDLE_TIMEOUT_NS (50ull * 1000 * 1000)
+ 
+ static_assert(ATOMIC_INT_LOCK_FREE == 2 && sizeof(atomic_uint) == 4,
+               "vn_ring_shared requires lock-free 32-bit atomic_uint");
+diff --git a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+index cf3749b..dbac97a 100644
+--- a/src/vulkan/wsi/wsi_common_wayland.c
++++ b/src/vulkan/wsi/wsi_common_wayland.c
+@@ -3558,7 +3558,7 @@ wsi_wl_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    } else {
+       drm_image_params = (struct wsi_drm_image_params) {
+          .base.image_type = WSI_IMAGE_TYPE_DRM,
+-         .same_gpu = wsi_wl_surface->display->same_gpu,
++         .same_gpu = wsi_wl_surface->display->same_gpu || (getenv("ANDY_WSI_SAME_GPU") != NULL),
+          .explicit_sync = wsi_wl_use_explicit_sync(wsi_wl_surface->display, wsi_device),
+       };
+       /* Use explicit DRM format modifiers when both the server and the driver
