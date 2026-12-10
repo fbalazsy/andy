@@ -1,0 +1,1191 @@
+diff --git i/meson.build w/meson.build
+index d8e78ed..a4ff930 100644
+--- i/meson.build
++++ w/meson.build
+@@ -215,6 +215,7 @@ wanted_pipelines = get_option('pipelines')
+ arch_arm = ['arm', 'aarch64']
+ arch_x86 = ['x86', 'x86_64']
+ pipelines_support = {
++    'andy':         ['any'],
+     'imx8-isi':     arch_arm,
+     'ipu3':         arch_x86,
+     'mali-c55':     arch_arm,
+diff --git i/meson_options.txt w/meson_options.txt
+index 20baacc..38299b5 100644
+--- i/meson_options.txt
++++ w/meson_options.txt
+@@ -77,6 +77,7 @@ option('pipelines',
+         value : ['auto'],
+         choices : [
+             'all',
++            'andy',
+             'auto',
+             'imx8-isi',
+             'ipu3',
+diff --git i/src/libcamera/pipeline/andy/andy.cpp w/src/libcamera/pipeline/andy/andy.cpp
+new file mode 100644
+index 0000000..8c16ca3
+--- /dev/null
++++ w/src/libcamera/pipeline/andy/andy.cpp
+@@ -0,0 +1,1148 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * PipelineHandlerAndy — mobile-agnostic Android Camera2 -> libcamera bridge
++ * for `andy` Linux containers (`/run/andy/mcp.sock`).
++ *
++ * Allows unmodified upstream libcamera clients (`omacam`, `pipewire-libcamera`,
++ * `cam`, `qcam`, WebRTC browsers) to enumerate and stream physical phone cameras
++ * (Main, Ultrawide, Telephoto, Front) backed by Android's hardware Camera2 ISP.
++ */
++
++#include <algorithm>
++#include <atomic>
++#include <cctype>
++#include <chrono>
++#include <cmath>
++#include <condition_variable>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <deque>
++#include <errno.h>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <set>
++#include <sstream>
++#include <string>
++#include <sys/mman.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <thread>
++#include <turbojpeg.h>
++#include <unistd.h>
++#include <utility>
++#include <vector>
++
++#include <libcamera/base/log.h>
++#include <libcamera/base/message.h>
++#include <libcamera/base/object.h>
++#include <libcamera/base/shared_fd.h>
++#include <libcamera/base/unique_fd.h>
++#include <libcamera/base/utils.h>
++
++#include <libcamera/color_space.h>
++#include <libcamera/control_ids.h>
++#include <libcamera/controls.h>
++#include <libcamera/formats.h>
++#include <libcamera/geometry.h>
++#include <libcamera/pixel_format.h>
++#include <libcamera/property_ids.h>
++#include <libcamera/request.h>
++#include <libcamera/stream.h>
++
++#include "libcamera/internal/camera.h"
++#include "libcamera/internal/dma_buf_allocator.h"
++#include "libcamera/internal/formats.h"
++#include "libcamera/internal/framebuffer.h"
++#include "libcamera/internal/mapped_framebuffer.h"
++#include "libcamera/internal/pipeline_handler.h"
++#include "libcamera/internal/request.h"
++
++namespace libcamera {
++
++LOG_DEFINE_CATEGORY(Andy)
++
++namespace {
++
++constexpr uint32_t kAcamFrameMagic = 0x4D414341u; /* 'A','C','A','M' LE */
++
++struct MiniJson {
++	enum class Type { Null, Bool, Number, String, Array, Object };
++	Type type = Type::Null;
++	bool b = false;
++	double num = 0.0;
++	std::string str;
++	std::vector<MiniJson> arr;
++	std::map<std::string, MiniJson> obj;
++
++	const MiniJson *get(const std::string &k) const
++	{
++		if (type != Type::Object)
++			return nullptr;
++		auto it = obj.find(k);
++		return it == obj.end() ? nullptr : &it->second;
++	}
++
++	std::string getString(const std::string &k, const std::string &def = {}) const
++	{
++		const MiniJson *v = get(k);
++		return (v && v->type == Type::String) ? v->str : def;
++	}
++
++	double getNumber(const std::string &k, double def = 0.0) const
++	{
++		const MiniJson *v = get(k);
++		return (v && v->type == Type::Number) ? v->num : def;
++	}
++
++	int getInt(const std::string &k, int def = 0) const
++	{
++		return static_cast<int>(std::llround(getNumber(k, def)));
++	}
++
++	bool getBool(const std::string &k, bool def = false) const
++	{
++		const MiniJson *v = get(k);
++		return (v && v->type == Type::Bool) ? v->b : def;
++	}
++};
++
++class MiniJsonParser
++{
++public:
++	explicit MiniJsonParser(const std::string &s)
++		: s_(s), pos_(0)
++	{
++	}
++
++	bool parse(MiniJson &out)
++	{
++		skipWs();
++		return parseValue(out);
++	}
++
++private:
++	void skipWs()
++	{
++		while (pos_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[pos_])))
++			++pos_;
++	}
++
++	bool parseValue(MiniJson &out)
++	{
++		skipWs();
++		if (pos_ >= s_.size())
++			return false;
++		char c = s_[pos_];
++		if (c == '{')
++			return parseObject(out);
++		if (c == '[')
++			return parseArray(out);
++		if (c == '"') {
++			out = MiniJson{};
++			out.type = MiniJson::Type::String;
++			return parseString(out.str);
++		}
++		if (c == 't' && s_.compare(pos_, 4, "true") == 0) {
++			pos_ += 4;
++			out = MiniJson{};
++			out.type = MiniJson::Type::Bool;
++			out.b = true;
++			return true;
++		}
++		if (c == 'f' && s_.compare(pos_, 5, "false") == 0) {
++			pos_ += 5;
++			out = MiniJson{};
++			out.type = MiniJson::Type::Bool;
++			out.b = false;
++			return true;
++		}
++		if (c == 'n' && s_.compare(pos_, 4, "null") == 0) {
++			pos_ += 4;
++			out = MiniJson{};
++			out.type = MiniJson::Type::Null;
++			return true;
++		}
++		if (c == '-' || std::isdigit(static_cast<unsigned char>(c))) {
++			const char *start = s_.c_str() + pos_;
++			char *end = nullptr;
++			double val = std::strtod(start, &end);
++			if (end == start)
++				return false;
++			pos_ = static_cast<size_t>(end - s_.c_str());
++			out = MiniJson{};
++			out.type = MiniJson::Type::Number;
++			out.num = val;
++			return true;
++		}
++		return false;
++	}
++
++	bool parseString(std::string &out)
++	{
++		if (pos_ >= s_.size() || s_[pos_] != '"')
++			return false;
++		++pos_;
++		out.clear();
++		while (pos_ < s_.size()) {
++			char c = s_[pos_++];
++			if (c == '"')
++				return true;
++			if (c == '\\') {
++				if (pos_ >= s_.size())
++					return false;
++				char e = s_[pos_++];
++				switch (e) {
++				case '"':
++				case '\\':
++				case '/':
++					out.push_back(e);
++					break;
++				case 'n':
++					out.push_back('\n');
++					break;
++				case 'r':
++					out.push_back('\r');
++					break;
++				case 't':
++					out.push_back('\t');
++					break;
++				case 'u':
++					if (pos_ + 4 <= s_.size())
++						pos_ += 4;
++					out.push_back('?');
++					break;
++				default:
++					out.push_back(e);
++					break;
++				}
++			} else {
++				out.push_back(c);
++			}
++		}
++		return false;
++	}
++
++	bool parseArray(MiniJson &out)
++	{
++		++pos_;
++		out = MiniJson{};
++		out.type = MiniJson::Type::Array;
++		skipWs();
++		if (pos_ < s_.size() && s_[pos_] == ']') {
++			++pos_;
++			return true;
++		}
++		while (pos_ < s_.size()) {
++			MiniJson elem;
++			if (!parseValue(elem))
++				return false;
++			out.arr.push_back(std::move(elem));
++			skipWs();
++			if (pos_ >= s_.size())
++				return false;
++			if (s_[pos_] == ']') {
++				++pos_;
++				return true;
++			}
++			if (s_[pos_] != ',')
++				return false;
++			++pos_;
++		}
++		return false;
++	}
++
++	bool parseObject(MiniJson &out)
++	{
++		++pos_;
++		out = MiniJson{};
++		out.type = MiniJson::Type::Object;
++		skipWs();
++		if (pos_ < s_.size() && s_[pos_] == '}') {
++			++pos_;
++			return true;
++		}
++		while (pos_ < s_.size()) {
++			skipWs();
++			std::string key;
++			if (!parseString(key))
++				return false;
++			skipWs();
++			if (pos_ >= s_.size() || s_[pos_] != ':')
++				return false;
++			++pos_;
++			MiniJson val;
++			if (!parseValue(val))
++				return false;
++			out.obj[std::move(key)] = std::move(val);
++			skipWs();
++			if (pos_ >= s_.size())
++				return false;
++			if (s_[pos_] == '}') {
++				++pos_;
++				return true;
++			}
++			if (s_[pos_] != ',')
++				return false;
++			++pos_;
++		}
++		return false;
++	}
++
++	const std::string &s_;
++	size_t pos_;
++};
++
++std::string resolveMcpSocketPath()
++{
++	const char *env = std::getenv("ANDY_MCP_SOCK");
++	if (env && env[0] != '\0')
++		return std::string(env);
++	return "/run/andy/mcp.sock";
++}
++
++int connectUnixSocket(const std::string &path)
++{
++	if (path.empty() || path.size() >= sizeof(sockaddr_un::sun_path))
++		return -EINVAL;
++	int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++	if (fd < 0)
++		return -errno;
++	sockaddr_un addr{};
++	addr.sun_family = AF_UNIX;
++	std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
++	if (::connect(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) < 0) {
++		int err = -errno;
++		::close(fd);
++		return err;
++	}
++	return fd;
++}
++
++bool writeAll(int fd, const void *buf, size_t len)
++{
++	const uint8_t *p = static_cast<const uint8_t *>(buf);
++	size_t done = 0;
++	while (done < len) {
++		ssize_t n = ::send(fd, p + done, len - done, MSG_NOSIGNAL);
++		if (n < 0) {
++			if (errno == EINTR)
++				continue;
++			return false;
++		}
++		if (n == 0)
++			return false;
++		done += static_cast<size_t>(n);
++	}
++	return true;
++}
++
++bool readExact(int fd, void *buf, size_t len)
++{
++	uint8_t *p = static_cast<uint8_t *>(buf);
++	size_t done = 0;
++	while (done < len) {
++		ssize_t n = ::recv(fd, p + done, len - done, 0);
++		if (n < 0) {
++			if (errno == EINTR)
++				continue;
++			return false;
++		}
++		if (n == 0)
++			return false;
++		done += static_cast<size_t>(n);
++	}
++	return true;
++}
++
++bool readLine(int fd, std::string &line, size_t maxBytes = 262144)
++{
++	line.clear();
++	char ch = 0;
++	while (line.size() < maxBytes) {
++		ssize_t n = ::recv(fd, &ch, 1, 0);
++		if (n < 0) {
++			if (errno == EINTR)
++				continue;
++			return false;
++		}
++		if (n == 0)
++			return !line.empty();
++		if (ch == '\n')
++			return true;
++		if (ch != '\r')
++			line.push_back(ch);
++	}
++	return false;
++}
++
++uint64_t monotonicTimestampNs()
++{
++	const auto now = std::chrono::steady_clock::now();
++	return static_cast<uint64_t>(
++		std::chrono::duration_cast<std::chrono::nanoseconds>(
++			now.time_since_epoch())
++			.count());
++}
++
++#pragma pack(push, 1)
++struct AcamFrameHeader {
++	uint32_t magic;
++	uint32_t jpegBytes;
++	uint32_t width;
++	uint32_t height;
++	int64_t timestampNs;
++	int32_t exposureUs;
++	float analogueGain;
++	int32_t afState;
++	int32_t aeState;
++};
++#pragma pack(pop)
++static_assert(sizeof(AcamFrameHeader) == 40, "AcamFrameHeader must be 40 bytes");
++
++} /* namespace */
++
++class AndyCameraData : public Camera::Private
++{
++public:
++	AndyCameraData(PipelineHandler *pipe)
++		: Camera::Private(pipe)
++	{
++	}
++
++	std::string androidId_;
++	std::string libcameraId_;
++	std::string model_;
++	std::string facing_;
++	int rotation_ = 0;
++	bool autofocus_ = false;
++	Size minSize_{ 640, 480 };
++	Size maxSize_{ 1920, 1440 };
++	Size defaultPreviewSize_{ 1920, 1440 };
++	std::vector<Size> modes_;
++
++	Stream stream_;
++	Size configuredSize_{ 1920, 1440 };
++	PixelFormat configuredFormat_ = formats::XRGB8888;
++	unsigned int configuredStride_ = 1920 * 4;
++
++	int streamFd_ = -1;
++	std::mutex sockWriteMutex_;
++	std::atomic<bool> stopping_{ false };
++	std::thread workerThread_;
++
++	std::mutex reqMutex_;
++	std::condition_variable reqCv_;
++	std::deque<Request *> pendingReqs_;
++	unsigned int seq_ = 0;
++};
++
++class AndyCameraConfiguration : public CameraConfiguration
++{
++public:
++	explicit AndyCameraConfiguration(const AndyCameraData *data)
++		: CameraConfiguration(), data_(data)
++	{
++	}
++
++	Status validate() override
++	{
++		if (config_.empty())
++			return Invalid;
++
++		Status status = Valid;
++		if (config_.size() > 1) {
++			config_.resize(1);
++			status = Adjusted;
++		}
++
++		StreamConfiguration &cfg = config_[0];
++
++		static const PixelFormat kSupportedFormats[] = {
++			formats::XRGB8888,
++			formats::XBGR8888,
++			formats::ARGB8888,
++			formats::ABGR8888,
++			formats::BGR888,
++			formats::RGB888,
++			formats::NV12,
++		};
++		bool fmtOk = std::find(std::begin(kSupportedFormats),
++				       std::end(kSupportedFormats),
++				       cfg.pixelFormat) != std::end(kSupportedFormats);
++		if (!fmtOk) {
++			cfg.pixelFormat = formats::XRGB8888;
++			status = Adjusted;
++		}
++
++		/* Snap to exact or closest hardware mode reported by Camera2. */
++		if (!data_->modes_.empty()) {
++			bool exact = false;
++			Size best = data_->modes_.front();
++			double targetAspect = cfg.size.height > 0
++						      ? static_cast<double>(cfg.size.width) / cfg.size.height
++						      : (4.0 / 3.0);
++			double bestScore = 1e18;
++			for (const Size &m : data_->modes_) {
++				if (m == cfg.size) {
++					exact = true;
++					break;
++				}
++				double aspect = static_cast<double>(m.width) / std::max(1u, m.height);
++				double score = std::abs(aspect - targetAspect) * 4000.0 +
++					       std::abs(static_cast<double>(m.width) - cfg.size.width) +
++					       std::abs(static_cast<double>(m.height) - cfg.size.height);
++				if (score < bestScore) {
++					bestScore = score;
++					best = m;
++				}
++			}
++			if (!exact) {
++				cfg.size = best;
++				status = Adjusted;
++			}
++		}
++
++		if (cfg.bufferCount < 1) {
++			cfg.bufferCount = 4;
++			status = Adjusted;
++		} else if (cfg.bufferCount > 12) {
++			cfg.bufferCount = 12;
++			status = Adjusted;
++		}
++
++		if (!cfg.colorSpace.has_value()) {
++			cfg.colorSpace = ColorSpace::Srgb;
++		}
++
++		const PixelFormatInfo &info = PixelFormatInfo::info(cfg.pixelFormat);
++		cfg.stride = info.stride(cfg.size.width, 0, 1);
++		cfg.frameSize = info.frameSize(cfg.size, 1);
++		return status;
++	}
++
++private:
++	const AndyCameraData *data_;
++};
++
++class PipelineHandlerAndy : public PipelineHandler
++{
++public:
++	explicit PipelineHandlerAndy(CameraManager *manager)
++		: PipelineHandler(manager),
++		  dmaBufAllocator_(DmaBufAllocator::DmaBufAllocatorFlag::SystemHeap |
++				   DmaBufAllocator::DmaBufAllocatorFlag::CmaHeap |
++				   DmaBufAllocator::DmaBufAllocatorFlag::UDmaBuf)
++	{
++	}
++
++	~PipelineHandlerAndy() override
++	{
++		if (resetCreated_)
++			created_ = false;
++	}
++
++	std::unique_ptr<CameraConfiguration>
++	generateConfiguration(Camera *camera, Span<const StreamRole> roles) override
++	{
++		AndyCameraData *data = cameraData(camera);
++		auto config = std::make_unique<AndyCameraConfiguration>(data);
++		if (roles.empty())
++			return config;
++
++		for (const StreamRole role : roles) {
++			Size roleSize = data->defaultPreviewSize_;
++			unsigned int bufCount = 4;
++			switch (role) {
++			case StreamRole::StillCapture:
++				roleSize = data->maxSize_;
++				bufCount = 2;
++				break;
++			case StreamRole::VideoRecording:
++			case StreamRole::Viewfinder:
++				roleSize = data->defaultPreviewSize_;
++				bufCount = 4;
++				break;
++			case StreamRole::Raw:
++			default:
++				/* Raw Bayer merging is unnecessary because Android Camera2 provides hardware ISP processing. */
++				return {};
++			}
++
++			std::map<PixelFormat, std::vector<SizeRange>> fmts;
++			std::vector<SizeRange> ranges;
++			for (const Size &m : data->modes_)
++				ranges.emplace_back(m, m);
++			if (ranges.empty())
++				ranges.emplace_back(data->minSize_, data->maxSize_);
++
++			for (const PixelFormat &pf : {
++				     formats::XRGB8888,
++				     formats::XBGR8888,
++				     formats::BGR888,
++				     formats::RGB888,
++				     formats::NV12,
++			     }) {
++				fmts[pf] = ranges;
++			}
++
++			StreamFormats streamFormats(fmts);
++			StreamConfiguration cfg(streamFormats);
++			cfg.pixelFormat = formats::XRGB8888;
++			cfg.size = roleSize;
++			cfg.bufferCount = bufCount;
++			cfg.colorSpace = ColorSpace::Srgb;
++			config->addConfiguration(cfg);
++			/* One processed stream per configuration (matches omamobile simple ISP contract). */
++			break;
++		}
++
++		config->validate();
++		return config;
++	}
++
++	int configure(Camera *camera, CameraConfiguration *config) override
++	{
++		AndyCameraData *data = cameraData(camera);
++		if (config->empty())
++			return -EINVAL;
++		StreamConfiguration &cfg = config->at(0);
++		cfg.setStream(&data->stream_);
++		data->configuredSize_ = cfg.size;
++		data->configuredFormat_ = cfg.pixelFormat;
++		data->configuredStride_ = cfg.stride;
++		return 0;
++	}
++
++	int exportFrameBuffers([[maybe_unused]] Camera *camera, Stream *stream,
++			       std::vector<std::unique_ptr<FrameBuffer>> *buffers) override
++	{
++		const StreamConfiguration &config = stream->configuration();
++		const PixelFormatInfo &info = PixelFormatInfo::info(config.pixelFormat);
++
++		std::vector<unsigned int> planeSizes;
++		for (size_t i = 0; i < info.numPlanes(); ++i)
++			planeSizes.push_back(info.planeSize(config.size, i));
++
++		if (dmaBufAllocator_.isValid())
++			return dmaBufAllocator_.exportBuffers(config.bufferCount, planeSizes, buffers);
++
++		/* Rootless fallback via memfd_create when /dev/dma_heap is absent (e.g. host CI tests). */
++		buffers->clear();
++		for (unsigned int b = 0; b < config.bufferCount; ++b) {
++			size_t totalBytes = 0;
++			for (unsigned int sz : planeSizes)
++				totalBytes += sz;
++			int mfd = ::memfd_create("andy-libcam-fb", MFD_CLOEXEC);
++			if (mfd < 0)
++				return -errno;
++			if (::ftruncate(mfd, static_cast<off_t>(totalBytes)) < 0) {
++				int err = -errno;
++				::close(mfd);
++				return err;
++			}
++			SharedFD shared(UniqueFD{ mfd });
++			std::vector<FrameBuffer::Plane> planes;
++			unsigned int offset = 0;
++			for (unsigned int sz : planeSizes) {
++				FrameBuffer::Plane plane;
++				plane.fd = shared;
++				plane.offset = offset;
++				plane.length = sz;
++				planes.push_back(std::move(plane));
++				offset += sz;
++			}
++			buffers->push_back(std::make_unique<FrameBuffer>(planes));
++		}
++		return static_cast<int>(buffers->size());
++	}
++
++	int start(Camera *camera, const ControlList *controls) override
++	{
++		AndyCameraData *data = cameraData(camera);
++		stopStreamWorker(data);
++
++		int fd = connectUnixSocket(mcpSocketPath_);
++		if (fd < 0) {
++			LOG(Andy, Error) << "Failed to connect to " << mcpSocketPath_ << ": " << fd;
++			return fd;
++		}
++
++		std::ostringstream req;
++		req << "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"camera/stream\",\"params\":{"
++		    << "\"cameraId\":\"" << data->androidId_ << "\","
++		    << "\"width\":" << data->configuredSize_.width << ","
++		    << "\"height\":" << data->configuredSize_.height << ","
++		    << "\"fps\":30}}\n";
++		std::string reqStr = req.str();
++		if (!writeAll(fd, reqStr.data(), reqStr.size())) {
++			::close(fd);
++			return -EIO;
++		}
++
++		std::string ackLine;
++		if (!readLine(fd, ackLine)) {
++			::close(fd);
++			return -EIO;
++		}
++		MiniJson ack;
++		if (!MiniJsonParser(ackLine).parse(ack) || !ack.getBool("ok", false)) {
++			LOG(Andy, Error) << "AndyAgentCore camera/stream rejected ("
++					 << data->androidId_ << "): " << ackLine;
++			::close(fd);
++			return -EBUSY;
++		}
++
++		data->streamFd_ = fd;
++		data->stopping_.store(false);
++		data->seq_ = 0;
++		{
++			std::lock_guard<std::mutex> lk(data->reqMutex_);
++			data->pendingReqs_.clear();
++		}
++
++		if (controls)
++			sendControlsJson(data, *controls);
++
++		data->workerThread_ = std::thread(&PipelineHandlerAndy::runStreamWorker, this, data);
++		return 0;
++	}
++
++	void stopDevice(Camera *camera) override
++	{
++		AndyCameraData *data = cameraData(camera);
++		stopStreamWorker(data);
++
++		/* Deliver any already-queued completion invocations on this PipelineHandler thread. */
++		thread()->dispatchMessages(Message::Type::InvokeMessage, this);
++
++		while (!data->queuedRequests_.empty())
++			cancelRequest(data->queuedRequests_.front());
++	}
++
++	int queueRequestDevice(Camera *camera, Request *request) override
++	{
++		AndyCameraData *data = cameraData(camera);
++		if (data->stopping_.load() || data->streamFd_ < 0)
++			return -ENODEV;
++
++		if (!request->controls().empty())
++			sendControlsJson(data, request->controls());
++
++		{
++			std::lock_guard<std::mutex> lk(data->reqMutex_);
++			data->pendingReqs_.push_back(request);
++		}
++		data->reqCv_.notify_one();
++		return 0;
++	}
++
++	bool match([[maybe_unused]] DeviceEnumerator *enumerator) override
++	{
++		if (created_)
++			return false;
++
++		mcpSocketPath_ = resolveMcpSocketPath();
++		int fd = connectUnixSocket(mcpSocketPath_);
++		if (fd < 0)
++			return false;
++
++		const std::string listReq =
++			"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
++			"\"params\":{\"name\":\"phone.camera.list\",\"arguments\":{}}}\n";
++		std::string respLine;
++		bool ioOk = writeAll(fd, listReq.data(), listReq.size()) && readLine(fd, respLine, 524288);
++		::close(fd);
++		if (!ioOk)
++			return false;
++
++		MiniJson root;
++		if (!MiniJsonParser(respLine).parse(root))
++			return false;
++		const MiniJson *resObj = root.get("result");
++		const MiniJson *camsArr = resObj ? resObj->get("structuredContent") : nullptr;
++		if (!camsArr || camsArr->type != MiniJson::Type::Array || camsArr->arr.empty())
++			return false;
++
++		created_ = true;
++		resetCreated_ = true;
++		size_t registered = 0;
++
++		for (const MiniJson &item : camsArr->arr) {
++			if (item.type != MiniJson::Type::Object)
++				continue;
++			auto data = std::make_unique<AndyCameraData>(this);
++			data->androidId_ = item.getString("id", "0");
++			data->libcameraId_ = item.getString("libcameraId", "/andy/camera/" + data->androidId_);
++			data->model_ = item.getString("model", "Andy Camera2 " + data->androidId_);
++			data->facing_ = item.getString("facing", "back");
++			data->rotation_ = ((item.getInt("libcameraRotation", 270) % 360) + 360) % 360;
++			data->autofocus_ = item.getBool("autofocus", false);
++
++			unsigned int maxW = static_cast<unsigned int>(std::max(640, item.getInt("maxWidth", 4096)));
++			unsigned int maxH = static_cast<unsigned int>(std::max(480, item.getInt("maxHeight", 3072)));
++
++			const MiniJson *modesNode = item.get("modes");
++			if (modesNode && modesNode->type == MiniJson::Type::Array) {
++				for (const MiniJson &pair : modesNode->arr) {
++					if (pair.type == MiniJson::Type::Array && pair.arr.size() >= 2) {
++						unsigned int w = static_cast<unsigned int>(std::max(320.0, pair.arr[0].num));
++						unsigned int h = static_cast<unsigned int>(std::max(240.0, pair.arr[1].num));
++						data->modes_.emplace_back(w, h);
++					}
++				}
++			}
++			if (data->modes_.empty()) {
++				data->modes_.emplace_back(maxW, maxH);
++				data->modes_.emplace_back(1920, 1440);
++				data->modes_.emplace_back(1920, 1080);
++				data->modes_.emplace_back(1280, 960);
++				data->modes_.emplace_back(1280, 720);
++			}
++
++			data->minSize_ = data->modes_.back();
++			data->maxSize_ = data->modes_.front();
++			data->defaultPreviewSize_ = Size(1920, 1440);
++			bool has1920x1440 = false;
++			for (const Size &m : data->modes_) {
++				if (m < data->minSize_)
++					data->minSize_ = m;
++				if (m > data->maxSize_)
++					data->maxSize_ = m;
++				if (m == Size(1920, 1440))
++					has1920x1440 = true;
++			}
++			if (!has1920x1440) {
++				for (const Size &m : data->modes_) {
++					if (m.width <= 1920) {
++						data->defaultPreviewSize_ = m;
++						break;
++					}
++				}
++			}
++
++			/* Populate standard libcamera properties for omacam & pipewire-libcamera. */
++			data->properties_.set(properties::Model, data->model_);
++			int32_t loc = properties::CameraLocationBack;
++			if (data->facing_ == "front")
++				loc = properties::CameraLocationFront;
++			else if (data->facing_ == "external")
++				loc = properties::CameraLocationExternal;
++			data->properties_.set(properties::Location, loc);
++			data->properties_.set(properties::Rotation, data->rotation_);
++			data->properties_.set(properties::PixelArraySize, data->maxSize_);
++			data->properties_.set(properties::PixelArrayActiveAreas,
++					      { Rectangle(0, 0, data->maxSize_.width, data->maxSize_.height) });
++			data->properties_.set(properties::ScalerCropMaximum,
++					      Rectangle(0, 0, data->maxSize_.width, data->maxSize_.height));
++
++			/* Populate Camera2-backed 3A controls (AF, AfWindows, EV, AE lock, manual shutter/ISO). */
++			ControlInfoMap::Map ctrls;
++			ctrls[&controls::FrameDurationLimits] =
++				ControlInfo(static_cast<int64_t>(33333),
++					    static_cast<int64_t>(100000),
++					    static_cast<int64_t>(33333));
++			ctrls[&controls::ExposureValue] = ControlInfo(-2.0f, 2.0f, 0.0f);
++			ctrls[&controls::AeEnable] = ControlInfo(false, true, true);
++			ctrls[&controls::ExposureTime] =
++				ControlInfo(static_cast<int32_t>(100),
++					    static_cast<int32_t>(200000),
++					    static_cast<int32_t>(10000));
++			ctrls[&controls::AnalogueGain] = ControlInfo(1.0f, 32.0f, 1.0f);
++			ctrls[&controls::ExposureTimeMode] =
++				ControlInfo(controls::ExposureTimeModeValues);
++			ctrls[&controls::AnalogueGainMode] =
++				ControlInfo(controls::AnalogueGainModeValues);
++
++			if (data->autofocus_) {
++				ctrls[&controls::AfMode] = ControlInfo(controls::AfModeValues);
++				ctrls[&controls::AfTrigger] = ControlInfo(controls::AfTriggerValues);
++				ctrls[&controls::AfPause] = ControlInfo(controls::AfPauseValues);
++				ctrls[&controls::AfMetering] = ControlInfo(controls::AfMeteringValues);
++				ctrls[&controls::AfWindows] =
++					ControlInfo(Rectangle(0, 0, 0, 0),
++						    Rectangle(0, 0, data->maxSize_.width, data->maxSize_.height),
++						    Rectangle(0, 0, 0, 0));
++				ctrls[&controls::LensPosition] = ControlInfo(0.0f, 10.0f, 1.0f);
++			}
++			data->controlInfo_ = ControlInfoMap(std::move(ctrls), controls::controls);
++
++			std::set<Stream *> streams{ &data->stream_ };
++			std::string camId = data->libcameraId_;
++			std::shared_ptr<Camera> camera = Camera::create(std::move(data), camId, streams);
++			registerCamera(std::move(camera));
++			++registered;
++		}
++
++		LOG(Andy, Info) << "Registered " << registered
++				<< " Android Camera2 sensors via " << mcpSocketPath_;
++		return registered > 0;
++	}
++
++private:
++	static bool created_;
++	bool resetCreated_ = false;
++	std::string mcpSocketPath_;
++	DmaBufAllocator dmaBufAllocator_;
++
++	AndyCameraData *cameraData(Camera *camera)
++	{
++		return static_cast<AndyCameraData *>(camera->_d());
++	}
++
++	void stopStreamWorker(AndyCameraData *data)
++	{
++		data->stopping_.store(true);
++		int fd = data->streamFd_;
++		if (fd >= 0)
++			::shutdown(fd, SHUT_RDWR);
++		data->reqCv_.notify_all();
++		if (data->workerThread_.joinable())
++			data->workerThread_.join();
++		if (data->streamFd_ >= 0) {
++			::close(data->streamFd_);
++			data->streamFd_ = -1;
++		}
++		std::lock_guard<std::mutex> lk(data->reqMutex_);
++		data->pendingReqs_.clear();
++	}
++
++	void sendControlsJson(AndyCameraData *data, const ControlList &ctrls)
++	{
++		if (data->streamFd_ < 0)
++			return;
++		std::ostringstream js;
++		js << "{";
++		bool first = true;
++		auto comma = [&]() {
++			if (!first)
++				js << ",";
++			first = false;
++		};
++
++		if (const auto afMode = ctrls.get(controls::AfMode)) {
++			comma();
++			js << "\"afMode\":" << *afMode;
++		}
++		if (const auto afTrig = ctrls.get(controls::AfTrigger)) {
++			comma();
++			js << "\"afTrigger\":" << (*afTrig == controls::AfTriggerStart ? 1 : 0);
++		}
++		if (const auto afWins = ctrls.get(controls::AfWindows)) {
++			if (!afWins->empty()) {
++				const Rectangle &r = (*afWins)[0];
++				comma();
++				js << "\"afWindow\":[" << r.x << "," << r.y << ","
++				   << r.width << "," << r.height << "]";
++			}
++		}
++		if (const auto lp = ctrls.get(controls::LensPosition)) {
++			comma();
++			js << "\"lensPosition\":" << *lp;
++		}
++		if (const auto ae = ctrls.get(controls::AeEnable)) {
++			comma();
++			js << "\"aeEnable\":" << (*ae ? "true" : "false");
++		}
++		if (const auto ev = ctrls.get(controls::ExposureValue)) {
++			comma();
++			js << "\"ev\":" << *ev;
++		}
++		if (const auto expMode = ctrls.get(controls::ExposureTimeMode)) {
++			if (*expMode == controls::ExposureTimeModeAuto) {
++				comma();
++				js << "\"manualExposure\":false";
++			}
++		}
++		if (const auto expUs = ctrls.get(controls::ExposureTime)) {
++			comma();
++			js << "\"exposureUs\":" << *expUs;
++		}
++		if (const auto gain = ctrls.get(controls::AnalogueGain)) {
++			comma();
++			js << "\"analogueGain\":" << *gain;
++		}
++		if (first)
++			return;
++		js << "}\n";
++		std::string line = js.str();
++		std::lock_guard<std::mutex> lk(data->sockWriteMutex_);
++		if (data->streamFd_ >= 0)
++			(void)writeAll(data->streamFd_, line.data(), line.size());
++	}
++
++	bool decodeJpegIntoBuffer(tjhandle tj, const uint8_t *jpegData, uint32_t jpegBytes,
++				  const Size &targetSize, const PixelFormat &fmt,
++				  unsigned int stride, FrameBuffer *buffer)
++	{
++		MappedFrameBuffer mapped(buffer, MappedFrameBuffer::MapFlag::Write);
++		if (!mapped.isValid() || mapped.planes().empty())
++			return false;
++
++		int jpgW = 0, jpgH = 0, subsamp = 0, colorspace = 0;
++		if (tjDecompressHeader3(tj, jpegData, jpegBytes, &jpgW, &jpgH, &subsamp, &colorspace) != 0)
++			return false;
++		if (jpgW <= 0 || jpgH <= 0)
++			return false;
++
++		if (fmt == formats::NV12) {
++			if (mapped.planes().size() < 2)
++				return false;
++			const int w = static_cast<int>(targetSize.width);
++			const int h = static_cast<int>(targetSize.height);
++			if (jpgW != w || jpgH != h)
++				return false;
++			std::vector<uint8_t> uPlane(static_cast<size_t>((w / 2) * (h / 2)));
++			std::vector<uint8_t> vPlane(static_cast<size_t>((w / 2) * (h / 2)));
++			uint8_t *planes[3] = {
++				mapped.planes()[0].data(),
++				uPlane.data(),
++				vPlane.data(),
++			};
++			int strides[3] = {
++				static_cast<int>(stride),
++				w / 2,
++				w / 2,
++			};
++			if (tjDecompressToYUVPlanes(tj, jpegData, jpegBytes, planes, w, strides, h, TJFLAG_FASTDCT) != 0)
++				return false;
++			uint8_t *uvDst = mapped.planes()[1].data();
++			for (int row = 0; row < h / 2; ++row) {
++				uint8_t *rowOut = uvDst + static_cast<size_t>(row) * stride;
++				const uint8_t *uRow = uPlane.data() + static_cast<size_t>(row) * (w / 2);
++				const uint8_t *vRow = vPlane.data() + static_cast<size_t>(row) * (w / 2);
++				for (int col = 0; col < w / 2; ++col) {
++					rowOut[col * 2] = uRow[col];
++					rowOut[col * 2 + 1] = vRow[col];
++				}
++			}
++			return true;
++		}
++
++		int tjFmt = TJPF_BGRX;
++		unsigned int bpp = 4;
++		if (fmt == formats::XRGB8888 || fmt == formats::ARGB8888) {
++			tjFmt = TJPF_BGRX;
++			bpp = 4;
++		} else if (fmt == formats::XBGR8888 || fmt == formats::ABGR8888) {
++			tjFmt = TJPF_RGBX;
++			bpp = 4;
++		} else if (fmt == formats::BGR888) {
++			tjFmt = TJPF_RGB;
++			bpp = 3;
++		} else if (fmt == formats::RGB888) {
++			tjFmt = TJPF_BGR;
++			bpp = 3;
++		}
++
++		uint8_t *dst = mapped.planes()[0].data();
++		size_t dstCap = mapped.planes()[0].size();
++		if (static_cast<unsigned int>(jpgW) == targetSize.width &&
++		    static_cast<unsigned int>(jpgH) == targetSize.height) {
++			if (dstCap < static_cast<size_t>(stride) * targetSize.height)
++				return false;
++			return tjDecompress2(tj, jpegData, jpegBytes, dst,
++					     jpgW, static_cast<int>(stride), jpgH,
++					     tjFmt, TJFLAG_FASTDCT) == 0;
++		}
++
++		/* Safe nearest-neighbor rescale if Camera2 returned an adjacent resolution. */
++		std::vector<uint8_t> tmp(static_cast<size_t>(jpgW) * jpgH * bpp);
++		if (tjDecompress2(tj, jpegData, jpegBytes, tmp.data(),
++				  jpgW, jpgW * static_cast<int>(bpp), jpgH,
++				  tjFmt, TJFLAG_FASTDCT) != 0)
++			return false;
++		for (unsigned int y = 0; y < targetSize.height; ++y) {
++			unsigned int sy = (y * static_cast<unsigned int>(jpgH)) / targetSize.height;
++			const uint8_t *srcRow = tmp.data() + static_cast<size_t>(sy) * jpgW * bpp;
++			uint8_t *dstRow = dst + static_cast<size_t>(y) * stride;
++			for (unsigned int x = 0; x < targetSize.width; ++x) {
++				unsigned int sx = (x * static_cast<unsigned int>(jpgW)) / targetSize.width;
++				std::memcpy(dstRow + x * bpp, srcRow + sx * bpp, bpp);
++			}
++		}
++		return true;
++	}
++
++	void runStreamWorker(AndyCameraData *data)
++	{
++		tjhandle tj = tjInitDecompress();
++		std::vector<uint8_t> jpegBuf;
++		jpegBuf.reserve(512 * 1024);
++
++		while (!data->stopping_.load()) {
++			AcamFrameHeader hdr{};
++			if (!readExact(data->streamFd_, &hdr, sizeof(hdr)))
++				break;
++			if (hdr.magic != kAcamFrameMagic || hdr.jpegBytes == 0 || hdr.jpegBytes > 32 * 1024 * 1024)
++				break;
++
++			jpegBuf.resize(hdr.jpegBytes);
++			if (!readExact(data->streamFd_, jpegBuf.data(), hdr.jpegBytes))
++				break;
++
++			Request *req = nullptr;
++			{
++				std::unique_lock<std::mutex> lk(data->reqMutex_);
++				if (data->pendingReqs_.empty()) {
++					/* Drop frame immediately without decoding if client hasn't queued a buffer yet -> 0 lag! */
++					continue;
++				}
++				req = data->pendingReqs_.front();
++				data->pendingReqs_.pop_front();
++			}
++
++			FrameBuffer *buffer = req->findBuffer(&data->stream_);
++			bool ok = false;
++			if (buffer && tj) {
++				ok = decodeJpegIntoBuffer(tj, jpegBuf.data(), hdr.jpegBytes,
++							  data->configuredSize_,
++							  data->configuredFormat_,
++							  data->configuredStride_,
++							  buffer);
++				FrameMetadata &fmd = buffer->_d()->metadata();
++				fmd.status = ok ? FrameMetadata::Status::FrameSuccess
++						: FrameMetadata::Status::FrameError;
++				fmd.sequence = data->seq_++;
++				uint64_t ts = hdr.timestampNs > 0
++						      ? static_cast<uint64_t>(hdr.timestampNs)
++						      : monotonicTimestampNs();
++				fmd.timestamp = ts;
++				Span<const FrameBuffer::Plane> planes = buffer->planes();
++				for (const auto [i, p] : utils::enumerate(planes))
++					fmd.planes()[i].bytesused = p.length;
++
++				ControlList &md = req->_d()->metadata();
++				md.set(controls::SensorTimestamp, static_cast<int64_t>(ts));
++				md.set(controls::ExposureTime, hdr.exposureUs);
++				md.set(controls::AnalogueGain, hdr.analogueGain);
++				md.set(controls::AeState, hdr.aeState);
++				if (data->autofocus_)
++					md.set(controls::AfState, hdr.afState);
++			}
++
++			invokeMethod(&PipelineHandlerAndy::finishRequestFromWorker,
++				     ConnectionTypeQueued, req, buffer);
++		}
++
++		if (tj)
++			tjDestroy(tj);
++	}
++
++	void finishRequestFromWorker(Request *request, FrameBuffer *buffer)
++	{
++		if (buffer) {
++			if (completeBuffer(request, buffer))
++				completeRequest(request);
++		} else {
++			cancelRequest(request);
++		}
++	}
++};
++
++bool PipelineHandlerAndy::created_ = false;
++
++REGISTER_PIPELINE_HANDLER(PipelineHandlerAndy, "andy")
++
++} /* namespace libcamera */
+diff --git i/src/libcamera/pipeline/andy/meson.build w/src/libcamera/pipeline/andy/meson.build
+new file mode 100644
+index 0000000..b67ce20
+--- /dev/null
++++ w/src/libcamera/pipeline/andy/meson.build
+@@ -0,0 +1,7 @@
++# SPDX-License-Identifier: CC0-1.0
++
++libcamera_internal_sources += files([
++    'andy.cpp',
++])
++
++libcamera_deps += [dependency('libturbojpeg', required : true)]

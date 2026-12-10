@@ -1,0 +1,358 @@
+#!/usr/bin/env bash
+# `andy` Fusion OS session entrypoint (launched inside bare-metal Linux by `andy-linuxd`
+# via CLONE_NEWNS + pivot_root, zero systemd PID 1, zero Python).
+#
+# 100% WM/DE, distro & ricing agnostic! Pick ANY Linux desktop or window manager in
+# `~/.config/andy/session.conf` (or `/etc/andy/session.conf`):
+#   ANDY_SESSION=auto | hyprland | sway | plasma-mobile | kde | phosh | niri | weston | i3 | openbox | xfce4 | custom
+#   ANDY_CUSTOM_CMD="..."      # when ANDY_SESSION=custom
+#   ANDY_PROFILE=generic       # or optional adapter profile (e.g. `/etc/andy/profiles/<name>/profile.sh`)
+set -euo pipefail
+
+DRY_RUN=0
+if [[ "${1:-}" == "--dry-run" ]]; then
+    DRY_RUN=1
+fi
+
+# Load user or system session choice (if present) before applying defaults.
+for cfg in "${XDG_CONFIG_HOME:-$HOME/.config}/andy/session.conf" /etc/andy/session.conf; do
+    if [[ -r "$cfg" ]]; then
+        set +eu
+        # shellcheck disable=SC1090
+        source "$cfg"
+        set -eu
+        break
+    fi
+done
+
+export PATH="$HOME/.local/bin:/usr/local/bin:${PATH:-/usr/bin}"
+export USER="${USER:-andy}"
+export LOGNAME="${LOGNAME:-$USER}"
+export ANDY_SESSION="${ANDY_SESSION:-auto}"
+export ANDY_PROFILE="${ANDY_PROFILE:-generic}"
+export ANDY_RUNTIME_DIR="${ANDY_RUNTIME_DIR:-/run/andy}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_SESSION_TYPE="wayland"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+export ANDY_MCP_SOCK="${ANDY_MCP_SOCK:-$ANDY_RUNTIME_DIR/mcp.sock}"
+export ANDY_LINUXD_SOCKET="${ANDY_LINUXD_SOCKET:-$ANDY_RUNTIME_DIR/linuxd.sock}"
+
+# Single Linux IME authority (Android host IME is suppressed on AndySurfaceHost).
+export INPUT_METHOD="${INPUT_METHOD:-none}"
+export QT_IM_MODULE="${QT_IM_MODULE:-wayland}"
+export GTK_IM_MODULE="${GTK_IM_MODULE:-wayland}"
+export XMODIFIERS="${XMODIFIERS:-@im=none}"
+export SDL_IM_MODULE="${SDL_IM_MODULE:-none}"
+export GTK_USE_PORTAL="${GTK_USE_PORTAL:-1}"
+export GDK_DEBUG="${GDK_DEBUG:-portals}"
+# gdk-pixbuf2 2.44+ decodes SVGs via glycin/bwrap; disable nested bwrap inside Android container.
+export GLYCIN_DISABLE_SANDBOX="${GLYCIN_DISABLE_SANDBOX:-1}"
+export MOZ_ENABLE_WAYLAND="${MOZ_ENABLE_WAYLAND:-1}"
+export MOZ_USE_XINPUT2="${MOZ_USE_XINPUT2:-1}"
+
+# Universal nested Wayland + hardware Vulkan/Turnip env for ALL compositors & toolkits:
+export LANG="${LANG:-C.UTF-8}"
+export WLR_BACKENDS="${WLR_BACKENDS:-wayland}"
+export AQ_BACKENDS="${AQ_BACKENDS:-wayland}"
+export AQ_DMABUF_HEAP="${AQ_DMABUF_HEAP:-/dev/dma_heap/system}"
+export AQ_WL_REFRESH_MHZ="${AQ_WL_REFRESH_MHZ:-120000}"
+export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland}"
+if [[ -e /dev/dri/renderD128 ]]; then
+    export GSK_RENDERER="${ANDY_GSK_RENDERER:-vulkan}"
+    export QSG_RHI_BACKEND="${ANDY_QSG_RHI_BACKEND:-vulkan}"
+elif [[ -c /dev/kgsl-3d0 ]]; then
+    if [[ -r /usr/share/vulkan/icd.d/freedreno_icd.json ]]; then
+        export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/freedreno_icd.json}"
+        export NODEVICE_SELECT=1
+        export VK_LOADER_LAYERS_DISABLE="~implicit~"
+        export MESA_LOADER_DRIVER_OVERRIDE="${MESA_LOADER_DRIVER_OVERRIDE:-zink}"
+        unset LIBGL_ALWAYS_SOFTWARE
+        unset GALLIUM_DRIVER
+        if [[ -f /usr/local/lib/libandy_kgsl_egl.so ]]; then
+            export LD_PRELOAD="/usr/local/lib/libandy_kgsl_egl.so"
+        fi
+        export GSK_RENDERER="${ANDY_GSK_RENDERER:-vulkan}"
+        export QSG_RHI_BACKEND="${ANDY_QSG_RHI_BACKEND:-vulkan}"
+        export QSG_RENDER_LOOP="${ANDY_QSG_RENDER_LOOP:-threaded}"
+        export QV4_FORCE_INTERPRETER="${QV4_FORCE_INTERPRETER:-1}"
+    else
+        export GSK_RENDERER="${ANDY_GSK_RENDERER:-gl}"
+        export QSG_RHI_BACKEND="${ANDY_QSG_RHI_BACKEND:-opengl}"
+        export GALLIUM_DRIVER="${GALLIUM_DRIVER:-llvmpipe}"
+        export LP_NUM_THREADS="${LP_NUM_THREADS:-6}"
+    fi
+else
+    export GSK_RENDERER="${ANDY_GSK_RENDERER:-gl}"
+    export QSG_RHI_BACKEND="${ANDY_QSG_RHI_BACKEND:-opengl}"
+    export GALLIUM_DRIVER="${GALLIUM_DRIVER:-llvmpipe}"
+    export LP_NUM_THREADS="${LP_NUM_THREADS:-4}"
+fi
+export MESA_SHADER_CACHE_DIR="${MESA_SHADER_CACHE_DIR:-/var/cache/mesa_shader_cache}"
+
+run() {
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        printf '[dry-run]'
+        printf ' %q' "$@"
+        printf '\n'
+    else
+        "$@"
+    fi
+}
+
+run mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/applications" "$MESA_SHADER_CACHE_DIR" "$HOME/.local/bin"
+run chmod 0700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+if [[ -S "$ANDY_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+    run ln -sfn "$ANDY_RUNTIME_DIR/$WAYLAND_DISPLAY" "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+fi
+
+# Zero-systemd `uwsm-app` drop-in when running without systemd user manager,
+# detaching launched `.desktop` entries and commands cleanly via `setsid -f`.
+if [[ ! -d /run/systemd/system && "$DRY_RUN" -eq 0 ]]; then
+    cat > "$HOME/.local/bin/uwsm-app" <<'UWSM_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+    ping) echo "pong"; exit 0 ;;
+    stop|"") exit 0 ;;
+esac
+is_term=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --) shift; break ;;
+        -T) is_term=1; shift ;;
+        -s|-t|-a|-d|-u) shift 2 ;;
+        -s*|-t*|-a*|-d*|-u*|-S|-E|--*=*) shift ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+if [[ "$is_term" -eq 1 ]]; then
+    if [[ $# -eq 0 ]]; then
+        setsid -f xdg-terminal-exec >/dev/null 2>&1 < /dev/null
+    else
+        setsid -f xdg-terminal-exec -e "$@" >/dev/null 2>&1 < /dev/null
+    fi
+    exit 0
+fi
+[[ $# -gt 0 ]] || exit 0
+if [[ "$1" == *.desktop && "$1" != */* ]]; then
+    setsid -f gtk-launch "${1%.desktop}" >/dev/null 2>&1 < /dev/null
+else
+    setsid -f "$@" >/dev/null 2>&1 < /dev/null
+fi
+UWSM_EOF
+    chmod 0755 "$HOME/.local/bin/uwsm-app"
+fi
+
+# Source optional profile layer (`/etc/andy/profiles/<profile>/profile.sh` or `<profile>.sh`)
+# so DE/distro-specific integrations stay 100% decoupled from the generic `andy` runtime.
+if [[ "$ANDY_PROFILE" != "generic" && "$ANDY_PROFILE" != "none" ]]; then
+    for prof_hook in \
+        "/etc/andy/profiles/${ANDY_PROFILE}/profile.sh" \
+        "/etc/andy/profiles/${ANDY_PROFILE}.sh" \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/andy/profiles/${ANDY_PROFILE}.sh"; do
+        if [[ -r "$prof_hook" ]]; then
+            # shellcheck disable=SC1090
+            source "$prof_hook"
+        fi
+    done
+fi
+
+# 1. Private D-Bus shared across BOTH session and system bus addresses so
+#    Freedesktop services exported by `andyd` (UPower, NetworkManager, BlueZ,
+#    login1.Session) work unmodified in any desktop shell (Quickshell, KDE Plasma, Phosh, Sway, Waybar).
+DBUS_SOCK="$XDG_RUNTIME_DIR/bus"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$DBUS_SOCK"
+export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+if [[ -S "$DBUS_SOCK" ]] && ! dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+    run rm -f "$DBUS_SOCK" "$XDG_RUNTIME_DIR/pipewire-0" 2>/dev/null || true
+fi
+if [[ ! -S "$DBUS_SOCK" ]]; then
+    run rm -f "$XDG_RUNTIME_DIR/pipewire-0" 2>/dev/null || true
+    run dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile &
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+        for _ in $(seq 1 100); do
+            [[ -S "$DBUS_SOCK" ]] && break
+            sleep 0.02
+        done
+    fi
+fi
+
+ANDY_BIN="${ANDY_BIN:-$(command -v andy || echo /usr/local/bin/andy)}"
+if [[ ! -x "$ANDY_BIN" && -x /system_ext/bin/andy ]]; then
+    ANDY_BIN=/system_ext/bin/andy
+fi
+
+# 2. Zero-Python epoll lazy socket activation for PipeWire -> AAudio (0 idle RAM)
+if [[ -x "$ANDY_BIN" ]]; then
+    run "$ANDY_BIN" activate --socket "$XDG_RUNTIME_DIR/pipewire-0" -- pipewire &
+fi
+
+# 3. ONE unified `andyd` daemon (exports BOTH `org.andy.*` AND standard Freedesktop
+#    UPower/NetworkManager/BlueZ/Display + Android `.desktop` + notification forwarding + DNS sync)
+if [[ -x "$ANDY_BIN" ]]; then
+    run "$ANDY_BIN" daemon \
+        --bus "$DBUS_SESSION_BUS_ADDRESS" \
+        --mcp-socket "$ANDY_MCP_SOCK" \
+        --applications-dir "$XDG_DATA_HOME/applications" \
+        --linuxd-socket "$ANDY_LINUXD_SOCKET" &
+fi
+
+# 3b. Lazy 0-idle-RAM Vulkan 1.4 gate (`andy-universal venus-gate` -> `virgl_test_server --venus`)
+#     for Vulkan-only / closed-GPU hosts, plus 0%-idle-CPU forking `virgl_test_server --use-egl-surfaceless`
+#     on Qualcomm KGSL hosts (eliminating the `--no-fork --multi-clients` poll spinloop while providing
+#     100% crash-free hardware Adreno Turnip+Zink GL acceleration for multi-surface layer shells).
+ANDY_UNIV_BIN="$(command -v andy-universal || true)"
+if [[ -z "$ANDY_UNIV_BIN" && -x /system_ext/bin/andy-universal ]]; then
+    ANDY_UNIV_BIN=/system_ext/bin/andy-universal
+fi
+if [[ -c /dev/kgsl-3d0 && -x /usr/bin/virgl_test_server && -r /usr/share/vulkan/icd.d/freedreno_icd.json ]]; then
+    export ANDY_VIRGL_GL_SOCK="${ANDY_VIRGL_GL_SOCK:-$XDG_RUNTIME_DIR/virgl-gl.sock}"
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+        rm -f "$ANDY_VIRGL_GL_SOCK" 2>/dev/null || true
+        env \
+            LD_PRELOAD="${LD_PRELOAD:-/usr/local/lib/libandy_kgsl_egl.so}" \
+            GALLIUM_DRIVER=zink \
+            MESA_LOADER_DRIVER_OVERRIDE=zink \
+            VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/freedreno_icd.json" \
+            NODEVICE_SELECT=1 \
+            VK_LOADER_LAYERS_DISABLE="~implicit~" \
+            /usr/bin/virgl_test_server --use-egl-surfaceless --socket-path "$ANDY_VIRGL_GL_SOCK" >/dev/null 2>&1 &
+        for _ in $(seq 1 100); do
+            [[ -S "$ANDY_VIRGL_GL_SOCK" ]] && break
+            sleep 0.02
+        done
+    fi
+fi
+
+# 4. Resolve and launch whichever Wayland DE/WM or X11 WM (via rootful Xwayland) the user configured.
+resolve_auto_session() {
+    for candidate in sway Hyprland kwin_wayland phosh niri weston i3; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            case "$candidate" in
+                Hyprland) echo "hyprland" ;;
+                kwin_wayland) echo "plasma-mobile" ;;
+                *) echo "$candidate" ;;
+            esac
+            return 0
+        fi
+    done
+    echo "hyprland"
+}
+
+SESSION="$ANDY_SESSION"
+if [[ "$SESSION" == "auto" ]]; then
+    SESSION="$(resolve_auto_session)"
+fi
+
+launch_x11_wm() {
+    local wm_cmd="$1"
+    export DISPLAY=":0"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] Xwayland :0 -fullscreen -noreset &"
+        echo "[dry-run] exec $wm_cmd (X11 over Wayland, profile=$ANDY_PROFILE)"
+        return 0
+    fi
+    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+    mkdir -p /tmp/.X11-unix 2>/dev/null || true
+    Xwayland :0 -fullscreen -noreset &
+    for _ in $(seq 1 100); do
+        [[ -S /tmp/.X11-unix/X0 ]] && break
+        sleep 0.02
+    done
+    exec sh -c "$wm_cmd"
+}
+
+case "$SESSION" in
+    plasma-mobile|kde)
+        export XDG_CURRENT_DESKTOP="KDE"
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] exec kwin_wayland --wayland-display $WAYLAND_DISPLAY --xwayland -- plasmashell (profile=$ANDY_PROFILE)"
+        else
+            exec kwin_wayland --wayland-display "$WAYLAND_DISPLAY" --xwayland -- plasmashell
+        fi
+        ;;
+    phosh)
+        export XDG_CURRENT_DESKTOP="Phosh:GNOME"
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] exec phosh (WLR_BACKENDS=wayland, profile=$ANDY_PROFILE)"
+        else
+            exec phosh
+        fi
+        ;;
+    sway)
+        export XDG_CURRENT_DESKTOP="sway"
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] exec sway (WLR_BACKENDS=wayland, profile=$ANDY_PROFILE)"
+        else
+            exec sway
+        fi
+        ;;
+    niri)
+        export XDG_CURRENT_DESKTOP="niri"
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] exec niri (profile=$ANDY_PROFILE)"
+        else
+            exec niri
+        fi
+        ;;
+    weston)
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] exec weston --backend=wayland (profile=$ANDY_PROFILE)"
+        else
+            exec weston --backend=wayland
+        fi
+        ;;
+    i3)
+        launch_x11_wm "i3"
+        ;;
+    openbox)
+        launch_x11_wm "openbox-session"
+        ;;
+    xfce4)
+        launch_x11_wm "startxfce4"
+        ;;
+    hyprland)
+        export XDG_CURRENT_DESKTOP="Hyprland"
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] exec Hyprland (AQ_BACKENDS=wayland, profile=$ANDY_PROFILE)"
+        else
+            dump_hypr_logs() {
+                echo "=== COMPOSITOR EXIT DIAGNOSTICS ==="
+                for f in "$HOME"/.cache/hyprland/hyprlandCrashReport*.txt "$XDG_RUNTIME_DIR"/hypr/*/hyprland.log "$HOME/.local/state/andy"/*.log; do
+                    if [[ -f "$f" ]]; then
+                        echo "--- $f ---"
+                        tail -n 120 "$f" || true
+                    fi
+                done
+            }
+            trap dump_hypr_logs EXIT
+            if [[ ! -e /dev/dri/renderD128 && -f /usr/local/lib/libandy_kgsl_egl.so ]]; then
+                local_zink="${ANDY_KGSL_ZINK:-1}"
+                ANDY_KGSL_ZINK="$local_zink" LD_PRELOAD="/usr/local/lib/libandy_kgsl_egl.so" Hyprland
+            else
+                Hyprland
+            fi
+        fi
+        ;;
+    custom)
+        if [[ -z "${ANDY_CUSTOM_CMD:-}" ]]; then
+            echo "andy-session: ANDY_SESSION=custom requires ANDY_CUSTOM_CMD" >&2
+            exit 2
+        fi
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] exec $ANDY_CUSTOM_CMD (profile=$ANDY_PROFILE)"
+        else
+            exec sh -c "$ANDY_CUSTOM_CMD"
+        fi
+        ;;
+    *)
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] exec $SESSION (profile=$ANDY_PROFILE)"
+        else
+            exec "$SESSION"
+        fi
+        ;;
+esac

@@ -1,0 +1,247 @@
+package org.andy.agentcore.service
+
+import android.inputmethodservice.InputMethodService
+import android.os.SystemClock
+import android.text.InputType
+import android.util.Log
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Headless Android InputMethodService bridge for `andy` embedded Wayland windows.
+ *
+ * Strictly draws ZERO Android soft-keyboard UI (`onEvaluateInputViewShown() = false`,
+ * `onShowInputRequested() = false`, `onCreateInputView() = null`). Instead, it:
+ * 1. Notifies [AndyVirtualWindowManager] whenever an Android EditText requests or dismisses
+ *    a soft keyboard (carrying exact `inputType` so the Linux Wayland compositor's native OSK,
+ *    such as Squeekboard in `omamobile`, opens automatically with the right phone/number/URL/
+ *    email/password/text layout and hides when focus leaves).
+ * 2. Commits full UTF-8 text (diacritics, emojis, symbols), backspace/selection deletion,
+ *    IME editor actions (Next/Search/Send/Done/Go), and clipboard context actions directly
+ *    through Android's [android.view.inputmethod.InputConnection], independent of `Display #0`
+ *    focus transitions.
+ */
+class AndyImeBridgeService : InputMethodService() {
+    companion object {
+        private const val TAG = "AndyImeBridge"
+        private val activeService = AtomicReference<AndyImeBridgeService?>(null)
+
+        fun commitUtf8(pkg: String, text: String): Boolean {
+            if (text.isEmpty()) return true
+            val svc = activeService.get() ?: return false
+            val ic = svc.currentInputConnection ?: return false
+            val ei = svc.currentInputEditorInfo
+            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+                return false
+            }
+            return runCatching {
+                if (text == "\n" || text == "\r") {
+                    return performEnterInternal(svc, ic, ei)
+                }
+                ic.commitText(text, 1)
+            }.getOrDefault(false)
+        }
+
+        fun deleteBackward(pkg: String, count: Int): Boolean {
+            val svc = activeService.get() ?: return false
+            val ic = svc.currentInputConnection ?: return false
+            val ei = svc.currentInputEditorInfo
+            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+                return false
+            }
+            val n = count.coerceIn(1, 64)
+            return runCatching {
+                val sel = ic.getSelectedText(0)
+                if (!sel.isNullOrEmpty()) {
+                    ic.commitText("", 1)
+                } else {
+                    ic.deleteSurroundingText(n, 0)
+                }
+            }.getOrDefault(false)
+        }
+
+        fun performEnter(pkg: String): Boolean {
+            val svc = activeService.get() ?: return false
+            val ic = svc.currentInputConnection ?: return false
+            val ei = svc.currentInputEditorInfo
+            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+                return false
+            }
+            return runCatching {
+                performEnterInternal(svc, ic, ei)
+            }.getOrDefault(false)
+        }
+
+        fun performContextAction(pkg: String, actionId: Int): Boolean {
+            val svc = activeService.get() ?: return false
+            val ic = svc.currentInputConnection ?: return false
+            val ei = svc.currentInputEditorInfo
+            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+                return false
+            }
+            return runCatching { ic.performContextMenuAction(actionId) }.getOrDefault(false)
+        }
+
+        fun sendKeyDownUp(pkg: String, keyCode: Int, metaState: Int = 0): Boolean {
+            val svc = activeService.get() ?: return false
+            val ic = svc.currentInputConnection ?: return false
+            val ei = svc.currentInputEditorInfo
+            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+                return false
+            }
+            return runCatching {
+                val now = SystemClock.uptimeMillis()
+                val down = KeyEvent(
+                    now,
+                    now,
+                    KeyEvent.ACTION_DOWN,
+                    keyCode,
+                    0,
+                    metaState,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD,
+                    0,
+                    KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE,
+                    InputDevice.SOURCE_KEYBOARD,
+                )
+                val up = KeyEvent(
+                    now,
+                    now + 8L,
+                    KeyEvent.ACTION_UP,
+                    keyCode,
+                    0,
+                    metaState,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD,
+                    0,
+                    KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE,
+                    InputDevice.SOURCE_KEYBOARD,
+                )
+                ic.sendKeyEvent(down) && ic.sendKeyEvent(up)
+            }.getOrDefault(false)
+        }
+
+        private fun performEnterInternal(
+            svc: AndyImeBridgeService,
+            ic: android.view.inputmethod.InputConnection,
+            ei: EditorInfo?,
+        ): Boolean {
+            val inputType = ei?.inputType ?: 0
+            val imeOptions = ei?.imeOptions ?: 0
+            val isMultiLine = (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+            val noEnterAction = (imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+            val action = imeOptions and EditorInfo.IME_MASK_ACTION
+            if (!isMultiLine && !noEnterAction &&
+                action != EditorInfo.IME_ACTION_NONE &&
+                action != EditorInfo.IME_ACTION_UNSPECIFIED
+            ) {
+                if (ic.performEditorAction(action)) {
+                    return true
+                }
+            }
+            val now = SystemClock.uptimeMillis()
+            val down = KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER,
+                0,
+                0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE,
+                InputDevice.SOURCE_KEYBOARD,
+            )
+            val up = KeyEvent(
+                now,
+                now + 8L,
+                KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER,
+                0,
+                0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE,
+                InputDevice.SOURCE_KEYBOARD,
+            )
+            return ic.sendKeyEvent(down) && ic.sendKeyEvent(up)
+        }
+    }
+
+    @Volatile
+    private var lastEditablePkg: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        activeService.set(this)
+        Log.i(TAG, "AndyImeBridgeService created (headless Wayland text-input-v3 bridge)")
+    }
+
+    override fun onDestroy() {
+        activeService.compareAndSet(this, null)
+        // Do NOT dismiss Linux OSK on onDestroy: Android may momentarily rebind IME when Display 0
+        // (SurfaceHostActivity) receives a hardware touch on the Linux OSK itself.
+        super.onDestroy()
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    override fun onEvaluateInputViewShown(): Boolean = false
+
+    override fun onCreateInputView(): View? = null
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        activeService.set(this)
+        val pkg = attribute?.packageName ?: return
+        // Never let Display 0's Wayland host Activity steal or dismiss an embedded app's Linux OSK.
+        if (pkg == "org.andy.surfacehost" || pkg == "org.andy.agentcore") {
+            return
+        }
+        val inputType = attribute.inputType
+        val prevPkg = lastEditablePkg
+        if (inputType != InputType.TYPE_NULL) {
+            if (prevPkg != null && prevPkg != pkg) {
+                AndyVirtualWindowManager.notifyImeState(prevPkg, false, 0)
+            }
+            lastEditablePkg = pkg
+        } else if (pkg == prevPkg) {
+            // Same embedded app explicitly moved focus to a non-editable view.
+            lastEditablePkg = null
+            AndyVirtualWindowManager.notifyImeState(pkg, false, 0)
+        }
+    }
+
+    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean {
+        val ei = currentInputEditorInfo
+        val pkg = ei?.packageName
+        if (pkg == null || pkg == "org.andy.surfacehost" || pkg == "org.andy.agentcore") {
+            return false
+        }
+        val inputType = ei.inputType
+        if (inputType != InputType.TYPE_NULL) {
+            lastEditablePkg = pkg
+            Log.i(TAG, "onShowInputRequested pkg=$pkg inputType=0x${inputType.toString(16)} -> Linux OSK")
+            AndyVirtualWindowManager.notifyImeState(pkg, true, inputType)
+        }
+        // Strictly return false so Android never creates or draws an Android IME window.
+        return false
+    }
+
+    override fun onFinishInput() {
+        // Only clear Linux OSK on explicit hideWindow() or same-package TYPE_NULL transition;
+        // transient onFinishInput() fires when Display 0 touches the Linux OSK itself.
+        super.onFinishInput()
+    }
+
+    override fun hideWindow() {
+        val pkg = currentInputEditorInfo?.packageName
+        if (pkg != null && pkg == lastEditablePkg) {
+            lastEditablePkg = null
+            AndyVirtualWindowManager.notifyImeState(pkg, false, 0)
+        }
+        super.hideWindow()
+    }
+}

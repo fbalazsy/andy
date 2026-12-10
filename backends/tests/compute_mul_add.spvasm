@@ -1,0 +1,37 @@
+; SPIR-V compute shader: out_buf.data[gl_GlobalInvocationID.x] = out_buf.data[gl_GlobalInvocationID.x] * 3u + 7u
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main" %gl_GlobalInvocationID
+               OpExecutionMode %main LocalSize 64 1 1
+               OpDecorate %gl_GlobalInvocationID BuiltIn GlobalInvocationId
+               OpDecorate %_runtimearr_uint ArrayStride 4
+               OpMemberDecorate %Buf 0 Offset 0
+               OpDecorate %Buf BufferBlock
+               OpDecorate %buf DescriptorSet 0
+               OpDecorate %buf Binding 0
+       %void = OpTypeVoid
+       %func = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %v3uint = OpTypeVector %uint 3
+%_ptr_Input_v3uint = OpTypePointer Input %v3uint
+%_ptr_Input_uint = OpTypePointer Input %uint
+     %uint_0 = OpConstant %uint 0
+     %uint_3 = OpConstant %uint 3
+     %uint_7 = OpConstant %uint 7
+%_runtimearr_uint = OpTypeRuntimeArray %uint
+        %Buf = OpTypeStruct %_runtimearr_uint
+%_ptr_Uniform_Buf = OpTypePointer Uniform %Buf
+%_ptr_Uniform_uint = OpTypePointer Uniform %uint
+%gl_GlobalInvocationID = OpVariable %_ptr_Input_v3uint Input
+        %buf = OpVariable %_ptr_Uniform_Buf Uniform
+       %main = OpFunction %void None %func
+      %entry = OpLabel
+     %id_ptr = OpAccessChain %_ptr_Input_uint %gl_GlobalInvocationID %uint_0
+        %idx = OpLoad %uint %id_ptr
+   %elem_ptr = OpAccessChain %_ptr_Uniform_uint %buf %uint_0 %idx
+        %val = OpLoad %uint %elem_ptr
+        %mul = OpIMul %uint %val %uint_3
+        %res = OpIAdd %uint %mul %uint_7
+               OpStore %elem_ptr %res
+               OpReturn
+               OpFunctionEnd

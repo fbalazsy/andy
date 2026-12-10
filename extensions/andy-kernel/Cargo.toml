@@ -1,0 +1,22 @@
+[package]
+name = "andy-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Phone-agnostic, ricing-agnostic Linux/ARM64 kernel optimization layer, Pocket-PC docking engine, and N-device mesh fabric"
+
+[[bin]]
+name = "andy-kernel"
+path = "src/main.rs"
+
+[dependencies]
+base64.workspace = true
+ed25519-compact.workspace = true
+hex.workspace = true
+libc.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

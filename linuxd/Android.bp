@@ -1,0 +1,61 @@
+// AOSP Soong build blueprint for andy-linuxd (/system_ext/bin/andy-linuxd),
+// its init script (/system_ext/etc/init/andy-linuxd.rc), and Arch subsystem
+// runtime configuration assets (/system_ext/etc/andy/*).
+
+rust_library {
+    name: "libandy_linuxd",
+    crate_name: "andy_linuxd",
+    srcs: ["src/lib.rs"],
+    edition: "2021",
+    system_ext_specific: true,
+    compile_multilib: "64",
+    rustlibs: [
+        "liblibc",
+        "libserde",
+        "libserde_json",
+    ],
+}
+
+rust_binary {
+    name: "andy-linuxd",
+    crate_name: "andy_linuxd_bin",
+    stem: "andy-linuxd",
+    srcs: ["src/main.rs"],
+    edition: "2021",
+    system_ext_specific: true,
+    compile_multilib: "64",
+    init_rc: ["init/andy-linuxd.rc"],
+    rustlibs: [
+        "liblibc",
+        "libandy_linuxd",
+    ],
+    required: [
+        "andy_pipewire_aaudio_conf",
+        "andy_makepkg_conf",
+        "andy_bootstrap_arch",
+    ],
+}
+
+prebuilt_etc {
+    name: "andy_pipewire_aaudio_conf",
+    system_ext_specific: true,
+    sub_dir: "andy",
+    src: "config/pipewire-aaudio.conf",
+    filename_from_src: true,
+}
+
+prebuilt_etc {
+    name: "andy_makepkg_conf",
+    system_ext_specific: true,
+    sub_dir: "andy",
+    src: "config/makepkg-andy.conf",
+    filename_from_src: true,
+}
+
+prebuilt_etc {
+    name: "andy_bootstrap_arch",
+    system_ext_specific: true,
+    sub_dir: "andy",
+    src: "scripts/bootstrap-arch.sh",
+    filename_from_src: true,
+}

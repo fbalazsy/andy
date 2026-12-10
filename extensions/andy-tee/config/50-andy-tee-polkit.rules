@@ -1,0 +1,21 @@
+// /etc/polkit-1/rules.d/50-andy-tee-polkit.rules
+// Delegates privileged polkit authorization for wheel users to physical TEE UDFPS.
+polkit.addRule(function(action, subject) {
+    if (subject.isInGroup("wheel")) {
+        try {
+            polkit.spawn([
+                "/usr/local/bin/omandy-tee-auth",
+                "polkit",
+                "--pubkey", "/run/omandy/tee-approval.pub",
+                "--mcp", "/run/omandy/mcp.sock",
+                "--user", subject.user,
+                "--action", action.id,
+                "--command", action.lookup("command_line") || action.id,
+                "--timeout-secs", "60"
+            ]);
+            return polkit.Result.YES;
+        } catch (err) {
+            return polkit.Result.AUTH_ADMIN;
+        }
+    }
+});

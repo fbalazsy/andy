@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""
+andy-probe — read-only hardware, Treble, AVB, and RRO overlay prober.
+
+Works on any Android device over adb (or offline against a saved property dump
+for testing / CI). Never writes to the device, never installs packages, never
+reboots, and never records raw serial numbers or IMEIs.
+
+Outputs:
+  - devices/<codename>/device.toml          (Support Tier, SoC module, VINTF/AVB facts)
+  - devices/<codename>/rro/AndroidManifest.xml  (property-gated RRO stub for hardware probing)
+  - recon/out/probe-<codename>-<date>.json  (full sanitized JSON snapshot)
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+# Devices with known avb_custom_key support for Tier S Verified Relock.
+# "verified" = officially documented by OEM (Google Pixel, Fairphone);
+# "community" = community-reported (requires on-device fastboot verification before relock).
+TIER_S_REGISTRY: Dict[str, Tuple[str, str]] = {
+    # Community tier-S examples
+    "refphone": ("community", "reference phone — user-reported avb_custom_key; verify via fastboot before A3 lock"),
+    "spacewar": ("community", "community device (1) — user-reported avb_custom_key; verify via fastboot before A3 lock"),
+    # Google Pixel (official custom AVB root of trust)
+    "oriole": ("verified", "Google Pixel 6"),
+    "raven": ("verified", "Google Pixel 6 Pro"),
+    "bluejay": ("verified", "Google Pixel 6a"),
+    "panther": ("verified", "Google Pixel 7"),
+    "cheetah": ("verified", "Google Pixel 7 Pro"),
+    "lynx": ("verified", "Google Pixel 7a"),
+    "shiba": ("verified", "Google Pixel 8"),
+    "husky": ("verified", "Google Pixel 8 Pro"),
+    "akita": ("verified", "Google Pixel 8a"),
+    "tokay": ("verified", "Google Pixel 9"),
+    "caiman": ("verified", "Google Pixel 9 Pro"),
+    "komodo": ("verified", "Google Pixel 9 Pro XL"),
+    "comet": ("verified", "Google Pixel 9 Pro Fold"),
+    "tegu": ("verified", "Google Pixel 9a"),
+    "frankel": ("verified", "Google Pixel 10"),
+    "blazer": ("verified", "Google Pixel 10 Pro"),
+    "mustang": ("verified", "Google Pixel 10 Pro XL"),
+    # Fairphone
+    "fp4": ("verified", "Fairphone 4"),
+    "fp5": ("verified", "Fairphone 5"),
+}
+
+# Known non-relockable models even from Tier S brands (explicit guardrail).
+TIER_A_DENYLIST_RELOCK = {
+    "pacman",      # unsupported device A — reported NO avb_custom_key
+    "pacmanpro",   # unsupported device B
+    "tetris",      # CMF Phone 1 — unreliable/missing avb_custom_key
+}
+
+BANKING_PKG_PATTERNS = (
+    "com.example.bank",
+    "examplebank",
+    "examplebank",
+    "citacka",
+    "pay",
+    "slsp",
+    "george",
+    "vub",
+    "csob",
+    "revolut",
+)
+
+SENSITIVE_PROP_RE = re.compile(
+    r"(serial|imei|meid|mac|wifi\.interface\.addr|bt\.addr|phone\.number|iccid|imsi)",
+    re.IGNORECASE,
+)
+
+
+@dataclasses.dataclass
+class DeviceProfile:
+    codename: str
+    manufacturer: str
+    brand: str
+    model: str
+    marketname: str
+    board: str
+    platform: str
+    soc_manufacturer: str
+    soc_model: str
+    soc_family: str
+    hw_soc_module: str
+    abi64: List[str]
+    android_release: str
+    sdk_int: int
+    vendor_api_level: int
+    first_api_level: int
+    vndk_version: str
+    treble_enabled: bool
+    ab_update: bool
+    virtual_ab: bool
+    dynamic_partitions: bool
+    page_size: int
+    verified_boot_state: str
+    flash_locked: Optional[bool]
+    oem_unlock_supported: Optional[bool]
+    avb_version: str
+    support_tier: str            # tier-s | tier-a | tier-x
+    relock_allowed: bool
+    relock_confidence: str       # verified | community | forbidden
+    tier_notes: str
+    needs_vndk_apex: bool
+    needs_16k_alignment: bool
+    serial_hash: str
+    banking_packages: List[str]
+    overlay_apks: List[str]
+    probed_at: str
+
+
+def detect_soc_family(props: Dict[str, str]) -> Tuple[str, str]:
+    """Return (soc_family, hw_soc_module) from Android build/board properties."""
+    blob = " ".join(
+        props.get(k, "")
+        for k in (
+            "ro.soc.manufacturer",
+            "ro.soc.model",
+            "ro.board.platform",
+            "ro.hardware",
+            "ro.product.board",
+        )
+    ).lower()
+
+    if any(t in blob for t in ("qti", "qualcomm", "qcom", "sm8", "sm7", "sm6", "sdm", "taro", "kalama", "pineapple", "sun", "lahaina")):
+        return "qcom", "hw-soc-qcom"
+    if any(t in blob for t in ("google", "tensor", "gs101", "gs201", "zuma", "zumapro", "laguna")):
+        return "tensor", "hw-soc-tensor"
+    if any(t in blob for t in ("mediatek", "mtk", "mt6", "mt8", "dimensity", "helio")):
+        return "mtk", "hw-soc-mtk"
+    if any(t in blob for t in ("exynos", "s5e", "universal", "samsungexynos")):
+        return "exynos", "hw-soc-exynos"
+    return "generic", "hw-soc-generic"
+
+
+def parse_bool(val: str) -> Optional[bool]:
+    v = val.strip().lower()
+    if v in ("1", "true", "yes"):
+        return True
+    if v in ("0", "false", "no"):
+        return False
+    return None
+
+
+def parse_int(val: str, default: int = 0) -> int:
+    try:
+        return int(val.strip())
+    except (ValueError, AttributeError):
+        return default
+
+
+def classify_tier(
+    codename: str,
+    treble_enabled: bool,
+    abi64: List[str],
+    dynamic_partitions: bool,
+    oem_unlock_supported: Optional[bool],
+) -> Tuple[str, bool, str, str]:
+    """Classify into (support_tier, relock_allowed, relock_confidence, notes)."""
+    cn = codename.lower()
+    if not treble_enabled or "arm64-v8a" not in abi64:
+        return (
+            "tier-x",
+            False,
+            "forbidden",
+            "Unsupported: requires Project Treble and arm64-v8a ABI",
+        )
+    if oem_unlock_supported is False:
+        return (
+            "tier-x",
+            False,
+            "forbidden",
+            "Unsupported: bootloader reports ro.oem_unlock_supported=0 (OEM locked)",
+        )
+    if cn in TIER_A_DENYLIST_RELOCK:
+        return (
+            "tier-a",
+            False,
+            "forbidden",
+            f"Explicitly denied relock for '{cn}' (no reliable avb_custom_key); unlocked bootloader only",
+        )
+    if cn in TIER_S_REGISTRY:
+        confidence, note = TIER_S_REGISTRY[cn]
+        if not dynamic_partitions:
+            note += "; WARNING: dynamic partitions not detected"
+        return ("tier-s", True, confidence, note)
+    note = "Open Treble arm64 target; avb_custom_key unverified — relock hard-blocked to prevent bricks"
+    if not dynamic_partitions:
+        note += "; legacy non-dynamic partitions"
+    return ("tier-a", False, "forbidden", note)
+
+
+def build_profile(
+    props: Dict[str, str],
+    page_size: int,
+    serial_hash: str,
+    packages: List[str],
+    overlay_apks: List[str],
+) -> DeviceProfile:
+    codename = (
+        props.get("ro.product.vendor.device")
+        or props.get("ro.product.device")
+        or props.get("ro.build.product")
+        or "unknown"
+    ).strip()
+    abi64 = [x.strip() for x in props.get("ro.product.cpu.abilist64", "").split(",") if x.strip()]
+    if not abi64 and "arm64-v8a" in props.get("ro.product.cpu.abilist", ""):
+        abi64 = ["arm64-v8a"]
+
+    treble = parse_bool(props.get("ro.treble.enabled", "")) is True
+    ab_update = parse_bool(props.get("ro.build.ab_update", "")) is True
+    virtual_ab = parse_bool(props.get("ro.virtual_ab.enabled", "")) is True
+    dynamic_parts = parse_bool(props.get("ro.boot.dynamic_partitions", "")) is True
+    flash_locked = parse_bool(props.get("ro.boot.flash.locked", ""))
+    oem_unlock = parse_bool(props.get("ro.oem_unlock_supported", ""))
+
+    first_api = parse_int(
+        props.get("ro.board.first_api_level") or props.get("ro.product.first_api_level", ""), 0
+    )
+    vendor_api = parse_int(
+        props.get("ro.vendor.api_level") or props.get("ro.vendor.build.version.sdk", ""), first_api
+    )
+    sdk_int = parse_int(props.get("ro.build.version.sdk", ""), 0)
+
+    soc_family, hw_soc_module = detect_soc_family(props)
+    tier, relock_allowed, relock_conf, notes = classify_tier(
+        codename, treble, abi64, dynamic_parts, oem_unlock
+    )
+
+    banking = sorted(
+        p for p in packages if any(pat in p.lower() for pat in BANKING_PKG_PATTERNS)
+    )
+
+    return DeviceProfile(
+        codename=codename,
+        manufacturer=props.get("ro.product.manufacturer", "unknown"),
+        brand=props.get("ro.product.brand", "unknown"),
+        model=props.get("ro.product.model", "unknown"),
+        marketname=props.get("ro.product.marketname", props.get("ro.product.model", "unknown")),
+        board=props.get("ro.product.board", ""),
+        platform=props.get("ro.board.platform", ""),
+        soc_manufacturer=props.get("ro.soc.manufacturer", ""),
+        soc_model=props.get("ro.soc.model", ""),
+        soc_family=soc_family,
+        hw_soc_module=hw_soc_module,
+        abi64=abi64,
+        android_release=props.get("ro.build.version.release", ""),
+        sdk_int=sdk_int,
+        vendor_api_level=vendor_api,
+        first_api_level=first_api,
+        vndk_version=props.get("ro.vndk.version") or props.get("ro.vendor.vndk.version", ""),
+        treble_enabled=treble,
+        ab_update=ab_update,
+        virtual_ab=virtual_ab,
+        dynamic_partitions=dynamic_parts,
+        page_size=page_size,
+        verified_boot_state=props.get("ro.boot.verifiedbootstate", "unknown"),
+        flash_locked=flash_locked,
+        oem_unlock_supported=oem_unlock,
+        avb_version=props.get("ro.boot.vbmeta.avb_version", ""),
+        support_tier=tier,
+        relock_allowed=relock_allowed,
+        relock_confidence=relock_conf,
+        tier_notes=notes,
+        needs_vndk_apex=(0 < first_api <= 34),
+        needs_16k_alignment=(page_size == 16384),
+        serial_hash=serial_hash,
+        banking_packages=banking,
+        overlay_apks=sorted(overlay_apks),
+        probed_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+    )
+
+
+def _toml_str(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _toml_bool(value: Optional[bool]) -> str:
+    if value is None:
+        return '"unknown"'
+    return "true" if value else "false"
+
+
+def _toml_list(values: List[str]) -> str:
+    return "[" + ", ".join(_toml_str(v) for v in values) + "]"
+
+
+def render_device_toml(p: DeviceProfile) -> str:
+    """Render devices/<codename>/device.toml consumed by andy-flash."""
+    return "\n".join(
+        [
+            f"# Generated by andy-probe on {p.probed_at}",
+            f"# Serial hash (anonymized): {p.serial_hash}",
+            "",
+            "[identity]",
+            f"codename = {_toml_str(p.codename)}",
+            f"manufacturer = {_toml_str(p.manufacturer)}",
+            f"brand = {_toml_str(p.brand)}",
+            f"model = {_toml_str(p.model)}",
+            f"marketname = {_toml_str(p.marketname)}",
+            f"board = {_toml_str(p.board)}",
+            f"platform = {_toml_str(p.platform)}",
+            "",
+            "[soc]",
+            f"manufacturer = {_toml_str(p.soc_manufacturer)}",
+            f"model = {_toml_str(p.soc_model)}",
+            f"family = {_toml_str(p.soc_family)}",
+            f"hw_module = {_toml_str(p.hw_soc_module)}",
+            f"abi64 = {_toml_list(p.abi64)}",
+            "",
+            "[treble]",
+            f"enabled = {_toml_bool(p.treble_enabled)}",
+            f"stock_android_release = {_toml_str(p.android_release)}",
+            f"stock_sdk = {p.sdk_int}",
+            f"first_api_level = {p.first_api_level}",
+            f"vendor_api_level = {p.vendor_api_level}",
+            f"vndk_version = {_toml_str(p.vndk_version)}",
+            f"needs_vndk_apex = {_toml_bool(p.needs_vndk_apex)}",
+            f"ab_update = {_toml_bool(p.ab_update)}",
+            f"virtual_ab = {_toml_bool(p.virtual_ab)}",
+            f"dynamic_partitions = {_toml_bool(p.dynamic_partitions)}",
+            f"kernel_page_size = {p.page_size}",
+            f"needs_16k_alignment = {_toml_bool(p.needs_16k_alignment)}",
+            "",
+            "[support]",
+            f"tier = {_toml_str(p.support_tier)}",
+            f"relock_allowed = {_toml_bool(p.relock_allowed)}",
+            f"relock_confidence = {_toml_str(p.relock_confidence)}",
+            f"notes = {_toml_str(p.tier_notes)}",
+            "",
+            "[avb_snapshot]",
+            f"verified_boot_state = {_toml_str(p.verified_boot_state)}",
+            f"flash_locked = {_toml_bool(p.flash_locked)}",
+            f"oem_unlock_supported = {_toml_bool(p.oem_unlock_supported)}",
+            f"avb_version = {_toml_str(p.avb_version)}",
+            "",
+            "[overlay]",
+            'match_property = "ro.product.vendor.device"',
+            f"match_value = {_toml_str(p.codename)}",
+            f"detected_stock_overlays = {len(p.overlay_apks)}",
+            "",
+            "[banking_detected]",
+            f"packages = {_toml_list(p.banking_packages)}",
+            "",
+        ]
+    )
+
+
+def render_rro_manifest(p: DeviceProfile) -> str:
+    """Render property-gated RRO AndroidManifest.xml (zero RAM cost on other devices)."""
+    pkg_suffix = re.sub(r"[^a-z0-9_]", "_", p.codename.lower())
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-generated by andy-probe for {p.manufacturer} {p.model} ({p.codename}).
+     Activated by AOSP PackageManager ONLY when ro.product.vendor.device == {p.codename}. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.omandy.hw.overlay.{pkg_suffix}"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <application android:hasCode="false" />
+
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="true"
+        android:priority="100"
+        android:requiredSystemPropertyName="ro.product.vendor.device"
+        android:requiredSystemPropertyValue="{p.codename}" />
+</manifest>
+"""
+
+
+def parse_getprop_text(text: str) -> Dict[str, str]:
+    """Parse either `[key]: [val]` (raw `adb shell getprop`) or `key=val` dump format."""
+    props: Dict[str, str] = {}
+    bracket_re = re.compile(r"^\[([^\]]+)\]:\s*\[(.*)\]$")
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = bracket_re.match(line)
+        if m:
+            k, v = m.group(1), m.group(2)
+        elif "=" in line:
+            k, v = line.split("=", 1)
+        else:
+            continue
+        if SENSITIVE_PROP_RE.search(k):
+            continue
+        props[k.strip()] = v.strip()
+    return props
+
+
+def _run_adb(args: List[str], serial: Optional[str] = None) -> str:
+    cmd = ["adb"]
+    if serial:
+        cmd.extend(["-s", serial])
+    cmd.extend(args)
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"adb {' '.join(args)} failed: {res.stderr.strip() or res.stdout.strip()}")
+    return res.stdout
+
+
+def probe_live_adb(
+    serial: Optional[str],
+    pull_overlays_dir: Optional[Path],
+) -> DeviceProfile:
+    if not shutil.which("adb"):
+        raise RuntimeError("adb not found on PATH (install android-tools)")
+    state = _run_adb(["get-state"], serial).strip()
+    if state != "device":
+        raise RuntimeError(f"No authorized adb device (state={state!r})")
+
+    raw_serial = _run_adb(["get-serialno"], serial).strip()
+    serial_hash = hashlib.sha256(raw_serial.encode()).hexdigest()[:8]
+
+    raw_props = _run_adb(["shell", "getprop"], serial)
+    props = parse_getprop_text(raw_props)
+
+    page_size_str = _run_adb(["shell", "getconf", "PAGE_SIZE"], serial).strip()
+    page_size = parse_int(page_size_str, 4096)
+
+    raw_pkgs = _run_adb(["shell", "pm", "list", "packages"], serial)
+    packages = [
+        line.removeprefix("package:").strip()
+        for line in raw_pkgs.splitlines()
+        if line.startswith("package:")
+    ]
+
+    overlay_cmd = (
+        "for d in /product/overlay /vendor/overlay /system_ext/overlay; do "
+        "[ -d \"$d\" ] && find \"$d\" -maxdepth 3 -name '*.apk' 2>/dev/null; "
+        "done"
+    )
+    raw_overlays = _run_adb(["shell", overlay_cmd], serial)
+    overlays = [l.strip() for l in raw_overlays.splitlines() if l.strip().endswith(".apk")]
+
+    profile = build_profile(props, page_size, serial_hash, packages, overlays)
+
+    if pull_overlays_dir is not None and overlays:
+        dest = pull_overlays_dir / profile.codename.lower() / "overlays"
+        dest.mkdir(parents=True, exist_ok=True)
+        for apk in overlays:
+            target = dest / Path(apk).name
+            subprocess.run(
+                (["adb", "-s", serial] if serial else ["adb"]) + ["pull", apk, str(target)],
+                capture_output=True,
+                check=False,
+            )
+
+    return profile
+
+
+def probe_from_dump(dump_path: Path) -> DeviceProfile:
+    text = dump_path.read_text(encoding="utf-8")
+    props = parse_getprop_text(text)
+    page_size = parse_int(props.get("page_size", "4096"), 4096)
+    serial_hash = hashlib.sha256(dump_path.name.encode()).hexdigest()[:8]
+    pkgs = [p for p in props.get("banking_candidates", "").split() if p]
+    overlays = [o for o in props.get("overlay_apks", "").split(",") if o]
+    return build_profile(props, page_size, serial_hash, pkgs, overlays)
+
+
+def write_outputs(profile: DeviceProfile, repo_root: Path, write_device_dir: bool) -> Dict[str, Path]:
+    written: Dict[str, Path] = {}
+    codename_slug = re.sub(r"[^a-z0-9_-]", "_", profile.codename.lower())
+    out_dir = repo_root / "recon" / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M")
+    json_path = out_dir / f"probe-{codename_slug}-{stamp}.json"
+    json_path.write_text(json.dumps(dataclasses.asdict(profile), indent=2) + "\n", encoding="utf-8")
+    written["snapshot_json"] = json_path
+
+    if write_device_dir:
+        dev_dir = repo_root / "devices" / codename_slug
+        rro_dir = dev_dir / "rro"
+        rro_dir.mkdir(parents=True, exist_ok=True)
+        toml_path = dev_dir / "device.toml"
+        toml_path.write_text(render_device_toml(profile), encoding="utf-8")
+        manifest_path = rro_dir / "AndroidManifest.xml"
+        manifest_path.write_text(render_rro_manifest(profile), encoding="utf-8")
+        written["device_toml"] = toml_path
+        written["rro_manifest"] = manifest_path
+    return written
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="andy-probe",
+        description="Read-only Treble/AVB/RRO hardware prober for omandy multi-device bringup.",
+    )
+    parser.add_argument("--serial", help="Target specific adb device serial")
+    parser.add_argument(
+        "--from-dump",
+        type=Path,
+        help="Run offline against a saved getprop/device.sh text dump instead of live adb",
+    )
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent,
+        help="omandy repository root (default: auto-detected)",
+    )
+    parser.add_argument(
+        "--write-device",
+        action="store_true",
+        help="Generate devices/<codename>/device.toml and RRO AndroidManifest.xml stub",
+    )
+    parser.add_argument(
+        "--pull-overlays",
+        type=Path,
+        default=None,
+        help="Read-only pull stock overlay APKs into this workspace dir (outside git)",
+    )
+    parser.add_argument("--json", action="store_true", help="Print JSON summary to stdout")
+    args = parser.parse_args(argv)
+
+    try:
+        if args.from_dump:
+            profile = probe_from_dump(args.from_dump)
+        else:
+            profile = probe_live_adb(args.serial, args.pull_overlays)
+    except Exception as exc:
+        print(f"andy-probe error: {exc}", file=sys.stderr)
+        return 1
+
+    written = write_outputs(profile, args.repo_root, write_device_dir=args.write_device)
+
+    if args.json:
+        print(json.dumps(dataclasses.asdict(profile), indent=2))
+    else:
+        print(f"Device:       {profile.manufacturer} {profile.model} ({profile.codename})")
+        print(f"SoC / Module: {profile.soc_family} ({profile.platform}) -> {profile.hw_soc_module}")
+        print(
+            f"Treble:       enabled={profile.treble_enabled} first_api={profile.first_api_level} "
+            f"vendor_api={profile.vendor_api_level} ab={profile.ab_update} vab={profile.virtual_ab} "
+            f"page_size={profile.page_size}"
+        )
+        print(
+            f"Support Tier: {profile.support_tier.upper()} "
+            f"(relock_allowed={profile.relock_allowed}, confidence={profile.relock_confidence})"
+        )
+        print(f"Notes:        {profile.tier_notes}")
+        if profile.banking_packages:
+            print(f"Banking apps: {', '.join(profile.banking_packages)}")
+        for k, path in written.items():
+            print(f"Wrote {k}: {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

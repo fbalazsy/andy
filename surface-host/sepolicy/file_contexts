@@ -1,0 +1,2 @@
+# SELinux file_contexts for SurfaceHost Wayland AF_UNIX socket
+/data/andy/run/wayland-0          u:object_r:andy_surface_sock_file:s0

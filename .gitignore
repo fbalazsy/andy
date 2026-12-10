@@ -1,0 +1,26 @@
+# Build outputs
+target/
+/surface-host/build/
+/agent-core/build/
+.gradle/
+*.class
+*.dex
+*.apk
+*.img
+*.o
+*.so
+*.a
+
+# Signing keys & local device state
+keys/
+*.pem
+*.pk8
+*.jks
+*.keystore
+
+# Local caches & editors
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,15 @@
+[package]
+name = "andy-universal"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Device-agnostic GPU & VM infrastructure for andy: Closed-GPU/Mali Venus Vulkan proxy gate + Android AVF/pKVM AF_VSOCK & SCM_RIGHTS multiplexer"
+
+[[bin]]
+name = "andy-universal"
+path = "src/bin/andy-universal.rs"
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

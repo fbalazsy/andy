@@ -1,0 +1,9 @@
+// Device-agnostic static framework RRO for AndySurfaceHost:
+// makes Android's transient semi-transparent status-bar scrim 100% transparent (#00000000)
+// so top/bottom edge Wayland swipes never flash an Android grey bar over the Linux desktop/lockscreen.
+runtime_resource_overlay {
+    name: "AndyFrameworksOverlay",
+    system_ext_specific: true,
+    manifest: "AndroidManifest.xml",
+    resource_dirs: ["res"],
+}

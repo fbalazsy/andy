@@ -1,0 +1,17 @@
+[package]
+name = "andy-display"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Phone- & ricing-agnostic multi-wl_output USB-C 4K Pocket-PC display manager, damage-rect coalescer, and seamless VirtualDisplay window bridge"
+
+[[bin]]
+name = "andy-display"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

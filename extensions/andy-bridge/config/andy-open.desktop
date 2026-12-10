@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Omandy Smart Opener
+Comment=Routes payme.sk to Example Bank, tel/geo/sms to Android, and web URLs to Firefox
+Exec=/usr/local/bin/omandy-open %u
+Type=Application
+NoDisplay=true
+Terminal=false
+MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/tel;x-scheme-handler/sms;x-scheme-handler/smsto;x-scheme-handler/geo;x-scheme-handler/paybysquare;x-scheme-handler/intent;

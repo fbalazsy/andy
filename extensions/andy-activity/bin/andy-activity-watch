@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Zero-fork, zero-polling D-Bus JSON stream for org.andy.Activity.
+# Ricing-agnostic: plugs into Waybar, Quickshell, AGS, Eww, or Omarchy (`omandy`) status bars.
+set -euo pipefail
+exec "${ANDY_ACTIVITY_BIN:-andy-activity}" watch-json "$@"

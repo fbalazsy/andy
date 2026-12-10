@@ -1,0 +1,50 @@
+# SELinux policy for AndySurfaceHost (system_ext/private/sepolicy)
+# Dedicated coredomain app hosting the zero-copy Wayland server socket for
+# andy-linuxd / Arch Wayland sessions while remaining invisible to untrusted_app.
+
+type andy_surface_host_app, domain, coredomain;
+app_domain(andy_surface_host_app)
+
+# Dedicated socket directory and Wayland socket file types (MLS-trusted for User 0 <-> s0 Linux IPC)
+type andy_surface_sock_dir, file_type, data_file_type, core_data_file_type, mlstrustedobject;
+type andy_surface_sock_file, file_type, data_file_type, core_data_file_type, mlstrustedobject;
+
+# Allow SurfaceHost to traverse /data/andy and create/serve /data/andy/run/wayland-0
+allow andy_surface_host_app andy_data_file:dir search;
+allow andy_surface_host_app andy_run_file:dir { add_name getattr remove_name search write };
+allow andy_surface_host_app andy_surface_sock_dir:dir create_dir_perms;
+allow andy_surface_host_app andy_surface_sock_file:sock_file create_file_perms;
+type_transition andy_surface_host_app andy_run_file:sock_file andy_surface_sock_file "wayland-0";
+
+# Allow SurfaceHost to notify andy-linuxd (focus/unfocus/screen_off/screen_on/ensure_session)
+allow andy_surface_host_app andy_linuxd:unix_stream_socket connectto;
+allow andy_surface_host_app andy_linuxd_sock_file:sock_file { getattr write };
+
+# Allow andy_linuxd (and Arch Wayland clients running in its domain) to
+# connect to the Wayland host socket and pass dma-buf / sync_file FDs.
+allow andy_linuxd andy_surface_sock_dir:dir search;
+allow andy_linuxd andy_surface_sock_file:sock_file { getattr read write };
+allow andy_linuxd andy_surface_host_app:unix_stream_socket connectto;
+allow andy_surface_host_app andy_linuxd:fd use;
+allow andy_linuxd andy_surface_host_app:fd use;
+allow andy_linuxd appdomain_tmpfs:file { getattr map read write };
+allow andy_surface_host_app tmpfs:file { getattr map read write };
+
+# Allow dma-buf heap, standard Android app framework services, and SurfaceFlinger / GPU / ADPF Binder IPC
+allow andy_surface_host_app dmabuf_system_heap_device:chr_file { getattr ioctl open read };
+allow andy_surface_host_app app_api_service:service_manager find;
+allow andy_surface_host_app system_api_service:service_manager find;
+allow andy_surface_host_app surfaceflinger_service:service_manager find;
+allow andy_surface_host_app gpu_service:service_manager find;
+neverallow andy_surface_host_app service_manager_type:service_manager add;
+
+# Hard containment invariants:
+# 1. Untrusted apps (including isolated apps) cannot see or touch the socket.
+neverallow untrusted_app andy_surface_sock_dir:dir *;
+neverallow untrusted_app andy_surface_sock_file:sock_file *;
+neverallow untrusted_app_all andy_surface_sock_file:sock_file *;
+
+# 2. SurfaceHost never transitions to su and never accesses raw block devices.
+#    (Private app_data_file isolation across apps is enforced by AOSP MLS categories.)
+neverallow andy_surface_host_app su:process transition;
+neverallow andy_surface_host_app block_device:blk_file { read write open };

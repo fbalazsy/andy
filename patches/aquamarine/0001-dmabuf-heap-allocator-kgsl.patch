@@ -1,0 +1,641 @@
+diff --git i/include/aquamarine/allocator/Allocator.hpp w/include/aquamarine/allocator/Allocator.hpp
+index 2dc1ee5..0d7c3be 100644
+--- i/include/aquamarine/allocator/Allocator.hpp
++++ w/include/aquamarine/allocator/Allocator.hpp
+@@ -17,6 +17,7 @@ namespace Aquamarine {
+     enum eAllocatorType {
+         AQ_ALLOCATOR_TYPE_GBM = 0,
+         AQ_ALLOCATOR_TYPE_DRM_DUMB,
++        AQ_ALLOCATOR_TYPE_DMABUF_HEAP,
+     };
+ 
+     class IAllocator {
+diff --git i/include/aquamarine/allocator/DMABufHeap.hpp w/include/aquamarine/allocator/DMABufHeap.hpp
+new file mode 100644
+index 0000000..9f1f2c7
+--- /dev/null
++++ w/include/aquamarine/allocator/DMABufHeap.hpp
+@@ -0,0 +1,64 @@
++#pragma once
++
++#include "Allocator.hpp"
++
++#include <string>
++#include <vector>
++
++namespace Aquamarine {
++    class CDMABufHeapAllocator;
++    class CBackend;
++    class CSwapchain;
++
++    class CDMABufHeapBuffer : public IBuffer {
++      public:
++        virtual ~CDMABufHeapBuffer();
++
++        virtual eBufferCapability                      caps();
++        virtual eBufferType                            type();
++        virtual void                                   update(const Hyprutils::Math::CRegion& damage);
++        virtual bool                                   isSynchronous();
++        virtual bool                                   good();
++        virtual SDMABUFAttrs                           dmabuf();
++        virtual std::tuple<uint8_t*, uint32_t, size_t> beginDataPtr(uint32_t flags);
++        virtual void                                   endDataPtr();
++
++      private:
++        CDMABufHeapBuffer(const SAllocatorBufferParams&                         params,
++                          Hyprutils::Memory::CWeakPointer<CDMABufHeapAllocator> allocator_);
++
++        Hyprutils::Memory::CWeakPointer<CDMABufHeapAllocator> allocator;
++        SDMABUFAttrs                                          attrs{.success = false};
++        void*                                                 mappedPtr  = nullptr;
++        size_t                                                mappedSize = 0;
++
++        friend class CDMABufHeapAllocator;
++    };
++
++    class CDMABufHeapAllocator : public IAllocator {
++      public:
++        ~CDMABufHeapAllocator();
++        static Hyprutils::Memory::CSharedPointer<CDMABufHeapAllocator> create(
++            const std::string&                        heapPath,
++            Hyprutils::Memory::CWeakPointer<CBackend> backend_);
++
++        virtual Hyprutils::Memory::CSharedPointer<IBuffer>  acquire(const SAllocatorBufferParams&                 params,
++                                                                    Hyprutils::Memory::CSharedPointer<CSwapchain> swapchain_);
++        virtual Hyprutils::Memory::CSharedPointer<CBackend> getBackend();
++        virtual int                                         drmFD();
++        virtual eAllocatorType                              type();
++        virtual void                                        destroyBuffers();
++
++        Hyprutils::Memory::CWeakPointer<CDMABufHeapAllocator> self;
++
++      private:
++        CDMABufHeapAllocator(int heapFd_, std::string heapPath_, Hyprutils::Memory::CWeakPointer<CBackend> backend_);
++
++        int                                                             heapFd = -1;
++        std::string                                                     heapPath;
++        Hyprutils::Memory::CWeakPointer<CBackend>                       backend;
++        std::vector<Hyprutils::Memory::CWeakPointer<CDMABufHeapBuffer>> buffers;
++
++        friend class CDMABufHeapBuffer;
++    };
++};
+diff --git i/include/aquamarine/backend/Wayland.hpp w/include/aquamarine/backend/Wayland.hpp
+index 7e6636f..ed9a731 100644
+--- i/include/aquamarine/backend/Wayland.hpp
++++ w/include/aquamarine/backend/Wayland.hpp
+@@ -17,6 +17,7 @@ namespace Aquamarine {
+     class CWaylandBackend;
+     class CWaylandOutput;
+     class CWaylandPointer;
++    class CWaylandTouch;
+ 
+     typedef std::function<void(void)> FIdleCallback;
+ 
+@@ -97,6 +98,7 @@ namespace Aquamarine {
+ 
+         friend class CWaylandBackend;
+         friend class CWaylandPointer;
++        friend class CWaylandTouch;
+     };
+ 
+     class CWaylandKeyboard : public IKeyboard {
+@@ -129,6 +131,23 @@ namespace Aquamarine {
+         const std::string name = "wl_pointer";
+     };
+ 
++    class CWaylandTouch : public ITouch {
++      public:
++        CWaylandTouch(Hyprutils::Memory::CSharedPointer<CCWlTouch> touch_, Hyprutils::Memory::CWeakPointer<CWaylandBackend> backend_);
++        virtual ~CWaylandTouch();
++
++        virtual const std::string&                       getName();
++
++        Hyprutils::Memory::CSharedPointer<CCWlTouch>     touch;
++        Hyprutils::Memory::CWeakPointer<CWaylandBackend> backend;
++
++      private:
++        Hyprutils::Math::Vector2D                        normalizePos(wl_fixed_t x, wl_fixed_t y) const;
++        Hyprutils::Memory::CWeakPointer<CWaylandOutput>  activeOutput;
++        std::vector<int32_t>                             activeTouchIDs;
++        const std::string                                name = "wl_touch";
++    };
++
+     class CWaylandBackend : public IBackendImplementation {
+       public:
+         virtual ~CWaylandBackend();
+@@ -162,6 +181,7 @@ namespace Aquamarine {
+         std::vector<Hyprutils::Memory::CSharedPointer<CWaylandOutput>>   outputs;
+         std::vector<Hyprutils::Memory::CSharedPointer<CWaylandKeyboard>> keyboards;
+         std::vector<Hyprutils::Memory::CSharedPointer<CWaylandPointer>>  pointers;
++        std::vector<Hyprutils::Memory::CSharedPointer<CWaylandTouch>>    touches;
+         std::vector<FIdleCallback>                                       idleCallbacks;
+ 
+         // pointer focus
+@@ -185,6 +205,8 @@ namespace Aquamarine {
+             Hyprutils::Memory::CSharedPointer<CCWlCompositor>             compositor;
+             Hyprutils::Memory::CSharedPointer<CCZwpLinuxDmabufV1>         dmabuf;
+             Hyprutils::Memory::CSharedPointer<CCZwpLinuxDmabufFeedbackV1> dmabufFeedback;
++            std::vector<Hyprutils::Memory::CSharedPointer<CCWlOutput>>    hostOutputs;
++            uint32_t                                                      hostRefreshMhz = 60000;
+ 
+             // control
+             bool dmabufFailed = false;
+@@ -198,6 +220,7 @@ namespace Aquamarine {
+         friend class CBackend;
+         friend class CWaylandKeyboard;
+         friend class CWaylandPointer;
++        friend class CWaylandTouch;
+         friend class CWaylandOutput;
+         friend class CWaylandBuffer;
+     };
+diff --git i/include/aquamarine/output/Output.hpp w/include/aquamarine/output/Output.hpp
+index 5ab263a..8d38600 100644
+--- i/include/aquamarine/output/Output.hpp
++++ w/include/aquamarine/output/Output.hpp
+@@ -257,6 +257,7 @@ namespace Aquamarine {
+         virtual bool                                                      pendingIdleFrame() = 0;
+         virtual uint32_t                                                  commitCapabilities() const;
+         virtual SCommitSubmission                                         commitAsync(const SCommitOptions& options);
++        virtual bool                                                      showsAdoptedPicture() const;
+ 
+         std::string                                                       name, description, make, model, serial;
+         SParsedEDID                                                       parsedEDID;
+diff --git i/src/allocator/DMABufHeap.cpp w/src/allocator/DMABufHeap.cpp
+new file mode 100644
+index 0000000..6d37d5b
+--- /dev/null
++++ w/src/allocator/DMABufHeap.cpp
+@@ -0,0 +1,171 @@
++#include <aquamarine/allocator/DMABufHeap.hpp>
++#include <aquamarine/backend/Backend.hpp>
++
++#include <drm_fourcc.h>
++#include <fcntl.h>
++#include <linux/dma-buf.h>
++#include <linux/dma-heap.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++using namespace Aquamarine;
++using namespace Hyprutils::Memory;
++
++namespace {
++
++constexpr uint32_t alignUp(uint32_t value, uint32_t alignment) {
++    return (value + alignment - 1U) & ~(alignment - 1U);
++}
++
++uint32_t bppForFormat(uint32_t format) {
++    switch (format) {
++        case DRM_FORMAT_ARGB8888:
++        case DRM_FORMAT_XRGB8888:
++        case DRM_FORMAT_ABGR8888:
++        case DRM_FORMAT_XBGR8888:
++            return 4U;
++        default:
++            return 4U;
++    }
++}
++
++} // namespace
++
++CDMABufHeapBuffer::CDMABufHeapBuffer(const SAllocatorBufferParams& params, CWeakPointer<CDMABufHeapAllocator> allocator_)
++    : allocator(allocator_) {
++    if (!allocator || allocator->heapFd < 0 || params.size.x <= 0 || params.size.y <= 0)
++        return;
++
++    const uint32_t width  = static_cast<uint32_t>(params.size.x);
++    const uint32_t height = static_cast<uint32_t>(params.size.y);
++    const uint32_t format = params.format == DRM_FORMAT_INVALID ? DRM_FORMAT_ABGR8888 : params.format;
++    const uint32_t stride = alignUp(width * bppForFormat(format), 64U);
++    const uint64_t bytes  = static_cast<uint64_t>(stride) * static_cast<uint64_t>(height);
++
++    struct dma_heap_allocation_data alloc {};
++    alloc.len      = bytes;
++    alloc.fd_flags = O_RDWR | O_CLOEXEC;
++    if (ioctl(allocator->heapFd, DMA_HEAP_IOCTL_ALLOC, &alloc) != 0)
++        return;
++
++    size             = params.size;
++    opaque           = (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_XBGR8888);
++    attrs.success    = true;
++    attrs.size       = params.size;
++    attrs.format     = format;
++    attrs.modifier   = DRM_FORMAT_MOD_LINEAR;
++    attrs.planes     = 1;
++    attrs.offsets[0] = 0;
++    attrs.strides[0] = stride;
++    attrs.fds[0]     = static_cast<int>(alloc.fd);
++}
++
++CDMABufHeapBuffer::~CDMABufHeapBuffer() {
++    endDataPtr();
++    for (int& fd : attrs.fds) {
++        if (fd >= 0) {
++            close(fd);
++            fd = -1;
++        }
++    }
++}
++
++eBufferCapability CDMABufHeapBuffer::caps() {
++    return BUFFER_CAPABILITY_DATAPTR;
++}
++
++eBufferType CDMABufHeapBuffer::type() {
++    return BUFFER_TYPE_DMABUF;
++}
++
++void CDMABufHeapBuffer::update(const Hyprutils::Math::CRegion&) {}
++
++bool CDMABufHeapBuffer::isSynchronous() {
++    return false;
++}
++
++bool CDMABufHeapBuffer::good() {
++    return attrs.success && attrs.fds[0] >= 0;
++}
++
++SDMABUFAttrs CDMABufHeapBuffer::dmabuf() {
++    return attrs;
++}
++
++std::tuple<uint8_t*, uint32_t, size_t> CDMABufHeapBuffer::beginDataPtr(uint32_t) {
++    if (!good())
++        return {nullptr, 0, 0};
++    if (!mappedPtr) {
++        struct dma_buf_sync sync {
++            .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW,
++        };
++        (void)ioctl(attrs.fds[0], DMA_BUF_IOCTL_SYNC, &sync);
++        mappedSize = static_cast<size_t>(attrs.strides[0]) * static_cast<size_t>(attrs.size.y);
++        void* ptr  = mmap(nullptr, mappedSize, PROT_READ | PROT_WRITE, MAP_SHARED, attrs.fds[0], 0);
++        if (ptr == MAP_FAILED) {
++            mappedSize = 0;
++            return {nullptr, 0, 0};
++        }
++        mappedPtr = ptr;
++    }
++    return {static_cast<uint8_t*>(mappedPtr), attrs.format, mappedSize};
++}
++
++void CDMABufHeapBuffer::endDataPtr() {
++    if (mappedPtr) {
++        munmap(mappedPtr, mappedSize);
++        mappedPtr  = nullptr;
++        mappedSize = 0;
++        if (attrs.fds[0] >= 0) {
++            struct dma_buf_sync sync {
++                .flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW,
++            };
++            (void)ioctl(attrs.fds[0], DMA_BUF_IOCTL_SYNC, &sync);
++        }
++    }
++}
++
++CSharedPointer<CDMABufHeapAllocator> CDMABufHeapAllocator::create(const std::string& heapPath, CWeakPointer<CBackend> backend_) {
++    const char* path = heapPath.empty() ? "/dev/dma_heap/system" : heapPath.c_str();
++    int         fd   = open(path, O_RDONLY | O_CLOEXEC);
++    if (fd < 0)
++        return nullptr;
++    auto allocator  = CSharedPointer<CDMABufHeapAllocator>(new CDMABufHeapAllocator(fd, path, backend_));
++    allocator->self = allocator;
++    return allocator;
++}
++
++CDMABufHeapAllocator::CDMABufHeapAllocator(int heapFd_, std::string heapPath_, CWeakPointer<CBackend> backend_)
++    : heapFd(heapFd_), heapPath(std::move(heapPath_)), backend(backend_) {}
++
++CDMABufHeapAllocator::~CDMABufHeapAllocator() {
++    if (heapFd >= 0) {
++        close(heapFd);
++        heapFd = -1;
++    }
++}
++
++CSharedPointer<IBuffer> CDMABufHeapAllocator::acquire(const SAllocatorBufferParams& params, CSharedPointer<CSwapchain>) {
++    auto buf = CSharedPointer<CDMABufHeapBuffer>(new CDMABufHeapBuffer(params, self));
++    if (!buf->good())
++        return nullptr;
++    buffers.emplace_back(buf);
++    return buf;
++}
++
++CSharedPointer<CBackend> CDMABufHeapAllocator::getBackend() {
++    return backend.lock();
++}
++
++int CDMABufHeapAllocator::drmFD() {
++    return -1;
++}
++
++eAllocatorType CDMABufHeapAllocator::type() {
++    return AQ_ALLOCATOR_TYPE_DMABUF_HEAP;
++}
++
++void CDMABufHeapAllocator::destroyBuffers() {
++    buffers.clear();
++}
+diff --git i/src/backend/Backend.cpp w/src/backend/Backend.cpp
+index dbd7147..6d93bd5 100644
+--- i/src/backend/Backend.cpp
++++ w/src/backend/Backend.cpp
+@@ -4,6 +4,8 @@
+ #include <aquamarine/backend/DRM.hpp>
+ #include <aquamarine/backend/Null.hpp>
+ #include <aquamarine/allocator/GBM.hpp>
++#include <aquamarine/allocator/DMABufHeap.hpp>
++#include <cstdlib>
+ #include <hyprutils/os/FileDescriptor.hpp>
+ #include <ranges>
+ #include <sys/timerfd.h>
+@@ -173,6 +175,16 @@ bool Aquamarine::CBackend::start() {
+         }
+     }
+ 
++    if (!primaryAllocator) {
++        const char*       heapEnv  = getenv("AQ_DMABUF_HEAP");
++        const std::string heapPath = (heapEnv && heapEnv[0] != '\0') ? heapEnv : "/dev/dma_heap/system";
++        if (access(heapPath.c_str(), R_OK) == 0) {
++            primaryAllocator = CDMABufHeapAllocator::create(heapPath, self);
++            if (primaryAllocator)
++                log(AQ_LOG_DEBUG, std::format("Using CDMABufHeapAllocator on {}", heapPath));
++        }
++    }
++
+     if (!primaryAllocator && (implementations.empty() || implementations.at(0)->type() != AQ_BACKEND_NULL)) {
+         log(AQ_LOG_CRITICAL, "Cannot open backend: no allocator available");
+         return false;
+diff --git i/src/backend/Wayland.cpp w/src/backend/Wayland.cpp
+index 6af7b93..5f27f0a 100644
+--- i/src/backend/Wayland.cpp
++++ w/src/backend/Wayland.cpp
+@@ -68,6 +68,7 @@ Aquamarine::CWaylandBackend::~CWaylandBackend() {
+     idleCallbacks.clear();
+ 
+     waylandState.dmabufFeedback.reset();
++    waylandState.hostOutputs.clear();
+     waylandState.dmabuf.reset();
+     waylandState.shm.reset();
+     waylandState.compositor.reset();
+@@ -130,10 +131,28 @@ bool Aquamarine::CWaylandBackend::start() {
+         } else if (NAME == "wl_shm") {
+             TRACE(backend->log(AQ_LOG_TRACE, std::format("  > binding to global: {} (version {}) with id {}", name, 1, id)));
+             waylandState.shm = makeShared<CCWlShm>((wl_proxy*)wl_registry_bind((wl_registry*)waylandState.registry->resource(), id, &wl_shm_interface, 1));
++        } else if (NAME == "wl_output") {
++            const uint32_t bindVer = std::min<uint32_t>(version, 4U);
++            auto           out     = makeShared<CCWlOutput>((wl_proxy*)wl_registry_bind((wl_registry*)waylandState.registry->resource(), id, &wl_output_interface, bindVer));
++            out->setMode([this](CCWlOutput* /*r*/, enum wl_output_mode flags, int32_t /*w*/, int32_t /*h*/, int32_t refresh) {
++                if (refresh <= 0)
++                    return;
++                const bool isCurrent = (static_cast<uint32_t>(flags) & WL_OUTPUT_MODE_CURRENT) != 0U;
++                if (!isCurrent && waylandState.hostRefreshMhz != 60000U)
++                    return;
++                waylandState.hostRefreshMhz = static_cast<uint32_t>(refresh);
++                backend->log(AQ_LOG_DEBUG, std::format("Wayland: host wl_output refresh rate = {} mHz", waylandState.hostRefreshMhz));
++                for (auto& o : outputs) {
++                    if (o && !o->modes.empty())
++                        o->modes.front()->refreshRate = waylandState.hostRefreshMhz;
++                }
++            });
++            waylandState.hostOutputs.emplace_back(std::move(out));
+         } else if (NAME == "zwp_linux_dmabuf_v1") {
+-            TRACE(backend->log(AQ_LOG_TRACE, std::format("  > binding to global: {} (version {}) with id {}", name, 4, id)));
++            const uint32_t dmabufVer = std::min<uint32_t>(version, 4U);
++            TRACE(backend->log(AQ_LOG_TRACE, std::format("  > binding to global: {} (version {}) with id {}", name, dmabufVer, id)));
+             waylandState.dmabuf =
+-                makeShared<CCZwpLinuxDmabufV1>((wl_proxy*)wl_registry_bind((wl_registry*)waylandState.registry->resource(), id, &zwp_linux_dmabuf_v1_interface, 4));
++                makeShared<CCZwpLinuxDmabufV1>((wl_proxy*)wl_registry_bind((wl_registry*)waylandState.registry->resource(), id, &zwp_linux_dmabuf_v1_interface, dmabufVer));
+             if (!initDmabuf()) {
+                 backend->log(AQ_LOG_ERROR, "Wayland backend cannot start: zwp_linux_dmabuf_v1 init failed");
+                 waylandState.dmabufFailed = true;
+@@ -144,6 +163,17 @@ bool Aquamarine::CWaylandBackend::start() {
+ 
+     wl_display_roundtrip(waylandState.display);
+ 
++    if (!waylandState.hostOutputs.empty())
++        wl_display_roundtrip(waylandState.display);
++
++    if (const char* envRefresh = getenv("AQ_WL_REFRESH_MHZ"); envRefresh && *envRefresh) {
++        const long parsed = strtol(envRefresh, nullptr, 10);
++        if (parsed >= 30000 && parsed <= 480000) {
++            waylandState.hostRefreshMhz = static_cast<uint32_t>(parsed);
++            backend->log(AQ_LOG_DEBUG, std::format("Wayland: AQ_WL_REFRESH_MHZ override = {} mHz", waylandState.hostRefreshMhz));
++        }
++    }
++
+     if (!waylandState.xdg || !waylandState.compositor || !waylandState.seat || !waylandState.dmabuf || waylandState.dmabufFailed || !waylandState.shm) {
+         backend->log(AQ_LOG_ERROR, "Wayland backend cannot start: Missing protocols");
+         return false;
+@@ -242,6 +272,18 @@ void Aquamarine::CWaylandBackend::onReady() {
+         }
+         o->applyConfigure();
+     }
++
++    if (!idleCallbacks.empty()) {
++        backend->addIdleEvent(makeShared<std::function<void(void)>>([this]() {
++            auto pending = std::move(idleCallbacks);
++            idleCallbacks.clear();
++            for (auto const& f : pending) {
++                f();
++            }
++        }));
++    }
++    if (waylandState.display)
++        wl_display_flush(waylandState.display);
+ }
+ 
+ Aquamarine::CWaylandKeyboard::CWaylandKeyboard(SP<CCWlKeyboard> keyboard_, Hyprutils::Memory::CWeakPointer<CWaylandBackend> backend_) : keyboard(keyboard_), backend(backend_) {
+@@ -350,22 +392,134 @@ const std::string& Aquamarine::CWaylandPointer::getName() {
+     return name;
+ }
+ 
++Aquamarine::CWaylandTouch::CWaylandTouch(SP<CCWlTouch> touch_, Hyprutils::Memory::CWeakPointer<CWaylandBackend> backend_) : touch(touch_), backend(backend_) {
++    if (!touch || !touch->resource())
++        return;
++
++    backend->backend->log(AQ_LOG_DEBUG, "New wayland touch wl_touch");
++
++    touch->setDown([this](CCWlTouch*, uint32_t serial, uint32_t timeMs, wl_proxy* surface, int32_t id, wl_fixed_t x, wl_fixed_t y) {
++        if (!backend)
++            return;
++        backend->lastEnterSerial = serial;
++        for (auto const& o : backend->outputs) {
++            if (o->waylandState.surface && o->waylandState.surface->resource() == surface) {
++                activeOutput           = o;
++                backend->focusedOutput = o;
++                break;
++            }
++        }
++        if (std::ranges::find(activeTouchIDs, id) == activeTouchIDs.end())
++            activeTouchIDs.emplace_back(id);
++
++        events.down.emit(SDownEvent{
++            .timeMs  = timeMs,
++            .touchID = id,
++            .pos     = normalizePos(x, y),
++        });
++    });
++
++    touch->setMotion([this](CCWlTouch*, uint32_t timeMs, int32_t id, wl_fixed_t x, wl_fixed_t y) {
++        if (!backend)
++            return;
++        events.move.emit(SMotionEvent{
++            .timeMs  = timeMs,
++            .touchID = id,
++            .pos     = normalizePos(x, y),
++        });
++    });
++
++    touch->setUp([this](CCWlTouch*, uint32_t, uint32_t timeMs, int32_t id) {
++        std::erase(activeTouchIDs, id);
++        events.up.emit(SUpEvent{
++            .timeMs  = timeMs,
++            .touchID = id,
++        });
++    });
++
++    touch->setCancel([this](CCWlTouch*) {
++        const auto ids = activeTouchIDs;
++        activeTouchIDs.clear();
++        for (const auto id : ids) {
++            events.cancel.emit(SCancelEvent{
++                .timeMs  = 0,
++                .touchID = id,
++            });
++        }
++        events.frame.emit();
++    });
++
++    touch->setFrame([this](CCWlTouch*) { events.frame.emit(); });
++}
++
++Vector2D Aquamarine::CWaylandTouch::normalizePos(wl_fixed_t x, wl_fixed_t y) const {
++    if (!backend)
++        return {};
++    auto output = activeOutput.lock();
++    if (!output)
++        output = backend->focusedOutput.lock();
++    if (!output && !backend->outputs.empty())
++        output = backend->outputs.front();
++    if (!output)
++        return {};
++
++    Vector2D sz = output->waylandState.surfaceSize;
++    if (sz.x <= 0 || sz.y <= 0)
++        sz = output->waylandState.pendingSize;
++    if ((sz.x <= 0 || sz.y <= 0) && !output->modes.empty())
++        sz = output->modes.front()->pixelSize;
++    if (sz.x <= 0 || sz.y <= 0)
++        return {};
++
++    return Vector2D{
++        std::clamp(wl_fixed_to_double(x) / sz.x, 0.0, 1.0),
++        std::clamp(wl_fixed_to_double(y) / sz.y, 0.0, 1.0),
++    };
++}
++
++Aquamarine::CWaylandTouch::~CWaylandTouch() {
++    ;
++}
++
++const std::string& Aquamarine::CWaylandTouch::getName() {
++    return name;
++}
++
+ void Aquamarine::CWaylandBackend::initSeat() {
+     waylandState.seat->setCapabilities([this](CCWlSeat* r, wl_seat_capability cap) {
+         const bool HAS_KEYBOARD = ((uint32_t)cap) & WL_SEAT_CAPABILITY_KEYBOARD;
+         const bool HAS_POINTER  = ((uint32_t)cap) & WL_SEAT_CAPABILITY_POINTER;
++        const bool HAS_TOUCH    = ((uint32_t)cap) & WL_SEAT_CAPABILITY_TOUCH;
+ 
+         if (HAS_KEYBOARD && keyboards.empty()) {
+             auto k = keyboards.emplace_back(makeShared<CWaylandKeyboard>(makeShared<CCWlKeyboard>(waylandState.seat->sendGetKeyboard()), self));
+-            idleCallbacks.emplace_back([this, k]() { backend->events.newKeyboard.emit(SP<IKeyboard>(k)); });
++            if (backend->ready)
++                backend->events.newKeyboard.emit(SP<IKeyboard>(k));
++            else
++                idleCallbacks.emplace_back([this, k]() { backend->events.newKeyboard.emit(SP<IKeyboard>(k)); });
+         } else if (!HAS_KEYBOARD && !keyboards.empty())
+             keyboards.clear();
+ 
+         if (HAS_POINTER && pointers.empty()) {
+             auto p = pointers.emplace_back(makeShared<CWaylandPointer>(makeShared<CCWlPointer>(waylandState.seat->sendGetPointer()), self));
+-            idleCallbacks.emplace_back([this, p]() { backend->events.newPointer.emit(SP<IPointer>(p)); });
++            if (backend->ready)
++                backend->events.newPointer.emit(SP<IPointer>(p));
++            else
++                idleCallbacks.emplace_back([this, p]() { backend->events.newPointer.emit(SP<IPointer>(p)); });
+         } else if (!HAS_POINTER && !pointers.empty())
+             pointers.clear();
++
++        if (HAS_TOUCH && touches.empty()) {
++            auto t = touches.emplace_back(makeShared<CWaylandTouch>(makeShared<CCWlTouch>(waylandState.seat->sendGetTouch()), self));
++            if (backend->ready)
++                backend->events.newTouch.emit(SP<ITouch>(t));
++            else
++                idleCallbacks.emplace_back([this, t]() { backend->events.newTouch.emit(SP<ITouch>(t)); });
++        } else if (!HAS_TOUCH && !touches.empty())
++            touches.clear();
++
++        if (waylandState.display)
++            wl_display_flush(waylandState.display);
+     });
+ }
+ 
+@@ -374,6 +528,26 @@ void Aquamarine::CWaylandBackend::initShell() {
+ }
+ 
+ bool Aquamarine::CWaylandBackend::initDmabuf() {
++    if (waylandState.dmabuf->version() < 4) {
++        waylandState.dmabuf->setModifier([this](CCZwpLinuxDmabufV1*, uint32_t format, uint32_t modHi, uint32_t modLo) {
++            const uint64_t mod = (static_cast<uint64_t>(modHi) << 32) | static_cast<uint64_t>(modLo);
++            auto           it  = std::ranges::find_if(dmabufFormats, [format](const auto& e) { return e.drmFormat == format; });
++            if (it == dmabufFormats.end()) {
++                dmabufFormats.emplace_back(SDRMFormat{.drmFormat = format, .modifiers = {mod}});
++                return;
++            }
++            if (std::ranges::find(it->modifiers, mod) == it->modifiers.end())
++                it->modifiers.emplace_back(mod);
++        });
++        waylandState.dmabuf->setFormat([this](CCZwpLinuxDmabufV1*, uint32_t format) {
++            auto it = std::ranges::find_if(dmabufFormats, [format](const auto& e) { return e.drmFormat == format; });
++            if (it == dmabufFormats.end())
++                dmabufFormats.emplace_back(SDRMFormat{.drmFormat = format, .modifiers = {DRM_FORMAT_MOD_LINEAR}});
++        });
++        wl_display_roundtrip(waylandState.display);
++        return !dmabufFormats.empty();
++    }
++
+     waylandState.dmabufFeedback = makeShared<CCZwpLinuxDmabufFeedbackV1>(waylandState.dmabuf->sendGetDefaultFeedback());
+     if (!waylandState.dmabufFeedback) {
+         backend->log(AQ_LOG_ERROR, "initDmabuf: failed to get default feedback");
+@@ -533,9 +707,12 @@ Aquamarine::CWaylandOutput::CWaylandOutput(const std::string& name_, Hyprutils::
+         backend->backend->log(AQ_LOG_DEBUG, std::format("Output {}: configure surface with {}", name, serial));
+         r->sendAckConfigure(serial);
+ 
+-        // Retain the acknowledged size for consumers that attach their listeners later.
++        // Retain the acknowledged size and host wl_output refresh rate for consumers that attach their listeners later.
++        const uint32_t refreshMhz = backend->waylandState.hostRefreshMhz > 0 ? backend->waylandState.hostRefreshMhz : 60000U;
+         if (modes.empty())
+-            modes.emplace_back(makeShared<SOutputMode>(SOutputMode{.refreshRate = 60000, .preferred = true}));
++            modes.emplace_back(makeShared<SOutputMode>(SOutputMode{.refreshRate = refreshMhz, .preferred = true}));
++        else
++            modes.front()->refreshRate = refreshMhz;
+         modes.front()->pixelSize = waylandState.pendingSize;
+         applyConfigure();
+     });
+diff --git i/src/output/Output.cpp w/src/output/Output.cpp
+index 649f27d..dcdf710 100644
+--- i/src/output/Output.cpp
++++ w/src/output/Output.cpp
+@@ -264,3 +264,7 @@ void Aquamarine::COutputState::markCommitted(uint32_t properties) {
+         propertyGenerations.at(std::countr_zero(property)) = ++nextGeneration;
+     }
+ }
++
++bool Aquamarine::IOutput::showsAdoptedPicture() const {
++    return false;
++}

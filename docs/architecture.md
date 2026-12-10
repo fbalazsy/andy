@@ -1,0 +1,37 @@
+# Architecture Overview
+
+`andy` runs an unmodified bare-metal ARM64 Linux userspace directly on a phone's stock GKI kernel and `/vendor` HALs, exposing every hardware block through standard Linux and Freedesktop interfaces.
+
+---
+
+## Core Design
+
+1. **Unmodified hardware foundation:** The phone boots its stock GKI kernel, stock `/vendor` partition (modem/RIL/IMS, Camera2 ISP, audio DSP, display/touch), and hardware KeyMint TEE.
+2. **Bare-metal Linux userspace (`andy-linuxd`):** Creates a persistent `CLONE_NEWNS` + `pivot_root` namespace rooted at `/data/andy/arch` with `top-app` EAS `uclamp` scheduling and automatic `cgroup.freeze=1` on screen-off. Zero hypervisor overhead on KGSL hosts; zero `su`.
+3. **Standard Linux APIs only:** No forked GUI apps. Any Wayland compositor (`Hyprland`, `Sway`, `Phosh`, `Plasma Mobile`, `Niri`, `Weston`) works unmodified.
+
+---
+
+## Subsystems
+
+### Display & Input (`AndySurfaceHost`)
+- Fullscreen `HOME` Activity on Display `0` hosting a native C++20/Vulkan `libwayland-server` (`/run/andy/wayland-0`).
+- Linux compositors connect via `AQ_BACKENDS=wayland` / `WLR_BACKENDS=wayland` and present zero-copy `zwp_linux_dmabuf_v1` buffers (`/dev/dma_heap/system` → `AHardwareBuffer` / `VkImage`) at **120 Hz** (`~750 µs` p50 frame latency).
+- Unbuffered 240 Hz touch coalescing maps to `wl_touch`; Android system bars are hidden (`0 px` inset) so edge gestures belong to the Linux compositor.
+
+### D-Bus Hardware & Telephony (`andyd` + `AndyAgentCore`)
+- Static ARM64 musl `andyd` (single-threaded Tokio, single `zbus` connection, zero polling timers) subscribes to `AndyAgentCore` over `SO_PEERCRED`-authenticated `AF_UNIX` (`/run/andy/mcp.sock`).
+- Exports `UPower`, `NetworkManager`, `BlueZ`, `ModemManager1`, `CallAudio`, `SensorProxy`, `login1.Session`, and `Notifications`.
+- Headless `AndyInCallService` holds `ROLE_DIALER` so Android does not draw duplicate call UI over Linux dialers.
+
+### Embedded Android Windows (`andy-app-window`)
+- `andyd` generates `.desktop` entries (`Exec=andy launch <pkg>`) for User 0 Android apps.
+- `andy-app-window` opens a native Wayland `xdg_toplevel` backed by a 1:1 physical-pixel Android `VirtualDisplay` (`flags=0x54d`) streaming via double-buffered `wl_shm_pool` with `wl_surface.frame` VSYNC backpressure (`0%` CPU when occluded).
+- Multi-touch (`uinput`), Wayland IME (`zwp_text_input_v3` via `AndyImeBridgeService`), orientation, and task lifecycle stay synchronized with the compositor.
+
+### Camera2 (`libcamera`) & Audio (`PipeWire`)
+- While `AndySurfaceHost` is focused, it binds `AndyAgentCore` with `BIND_INCLUDE_CAPABILITIES` so `PipelineHandlerAndy` streams all physical Camera2 lenses over a lock-free `OMCA` seqlock `memfd` ring into standard `libcamera` apps, yielding automatically if an Android app opens the camera.
+- `AndyAudioFifoBridge` bridges `PipeWire` PCM streams to Android `AAudio`/`AudioTrack` with VoLTE `AudioFocus` arbitration.
+
+### Multi-SoC GPU & AVF/pKVM (`andy-universal`)
+- Selects native Turnip KGSL (Snapdragon), `venus-gate` hardware Vulkan proxy (ARM Mali/Exynos/Dimensity/Tensor), or AVF/pKVM `AF_VSOCK` `SCM_RIGHTS` virtualization automatically. See [universal-backends.md](universal-backends.md).

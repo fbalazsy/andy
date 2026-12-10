@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Collapse Android SystemUI's StatusBar window on Display 0 to 0dp so its
+         touchableRegion is [0,0][W,0] (0 px) and never intercepts top-edge taps
+         or pull-down swipes intended for the Linux desktop status bar. -->
+    <dimen name="status_bar_height">0dp</dimen>
+    <dimen name="status_bar_height_default">0dp</dimen>
+    <dimen name="status_bar_height_portrait">0dp</dimen>
+    <dimen name="status_bar_height_landscape">0dp</dimen>
+</resources>

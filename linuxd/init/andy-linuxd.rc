@@ -1,0 +1,46 @@
+# Android init script for andy-linuxd (/system_ext/etc/init/andy-linuxd.rc)
+# Starts in parallel with system_server (`class main`) so Hyprland and omamobile-shell
+# are warm before the user unlocks the device.
+
+on post-fs-data
+    # Traverse-only top directory prevents directory listing while allowing scoped mounts.
+    mkdir /data/andy 0711 root root
+    # Native F2FS Arch Linux ARM rootfs `/` (owned by root:root 0755 so andy-linuxd
+    # creates FHS mountpoints and extracts tarballs cleanly without CAP_DAC_OVERRIDE).
+    mkdir /data/andy/arch 0755 root root
+    chown root root /data/andy/arch
+    chmod 0755 /data/andy/arch
+    # Persistent Mesa Turnip/Zink shader cache (gid 1003 = AID_GRAPHICS, shared with SurfaceHost).
+    mkdir /data/andy/cache 0770 10500 1003
+    mkdir /data/andy/cache/mesa 0770 10500 1003
+    # Control and runtime bridge sockets shared across isolated SELinux domains (andy_linuxd, andy_agent_app, andy_surface_host_app).
+    # Mode 1773 (root:10500): owner/Arch group have rwx; other SELinux-authorized priv-apps have sticky wx (-wx, no directory listing); SELinux MAC blocks all untrusted_app.
+    mkdir /data/andy/run 1773 root 10500
+    rm /data/andy/run/linuxd.sock
+    rm /data/andy/run/mcp.sock
+    rm /data/andy/run/wayland-0
+    rm /data/andy/run/aaudio-sink.pipe
+    rm /data/andy/run/aaudio-source.pipe
+    # Ensure SELinux file_contexts labels (andy_data_file / andy_run_file).
+    restorecon_recursive /data/andy
+
+service andy-linuxd /system_ext/bin/andy-linuxd \
+        --rootfs /data/andy/arch \
+        --cgroup-root /sys/fs/cgroup \
+        --top-app-cgroup top-app \
+        --control-sock /data/andy/run/linuxd.sock \
+        --run-dir /data/andy/run \
+        --phone-media /data/media/0 \
+        --mesa-cache /data/andy/cache/mesa \
+        --uid 10500 \
+        --gid 10500
+    class main
+    # Root is needed strictly for CLONE_NEWNS + pivot_root + cgroup delegation;
+    # supplementary system/readproc/graphics/media_rw/10500 groups satisfy Android GKI DAC
+    # (/sys/fs/cgroup & /dev/cpuset system:system, /proc hidepid gid=3009, /data/andy/*) without CAP_DAC_OVERRIDE.
+    # Every spawned Arch child drops immediately to UID 10500 + AID_INET/NET_RAW/GRAPHICS/MEDIA_RW.
+    user root
+    group root system readproc graphics media_rw 10500
+    capabilities SYS_ADMIN SYS_CHROOT SETUID SETGID CHOWN FOWNER KILL
+    task_profiles ServiceCapacityLow
+    shutdown critical

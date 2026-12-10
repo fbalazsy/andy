@@ -1,0 +1,22 @@
+[package]
+name = "andy-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Unified WM/DE-agnostic `andy` Fusion OS substrate binary and `andyd` daemon"
+
+[[bin]]
+name = "andy"
+path = "src/main.rs"
+
+[dependencies]
+andy-bridge = { path = "../andy-bridge" }
+andy-bringup = { path = "../andy-bringup", default-features = false }
+andy-display = { path = "../andy-display" }
+andy-kernel = { path = "../andy-kernel" }
+andyd = { path = "../andyd", default-features = false }
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true

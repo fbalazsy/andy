@@ -1,0 +1,21 @@
+[package]
+name = "andy-snap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Parallel F2FS/POSIX pre-upgrade snapshot, copy_file_range, O(1) inode delta diff, atomic rollback, and crash-loop rescue engine"
+
+[[bin]]
+name = "andy-snap"
+path = "src/main.rs"
+
+[dependencies]
+hex.workspace = true
+libc.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""
+andy-avb — Tier-S custom AVB vbmeta composer and offline verifier.
+
+Builds a self-signed top-level `vbmeta.img` and `avb_custom_key.bin` that chains:
+  - stock OEM partitions kept untouched (e.g. recovery, vbmeta_vendor, boot, dtbo, vendor_boot)
+  - our own signed `vbmeta_system.img` (system, system_ext, product) with rollback index >= stock
+
+SAFETY GUARDRAILS:
+  - Strictly refuses to compose relock vbmeta unless devices/<codename>/device.toml
+    declares tier="tier-s" and relock_allowed=true (prevents bricks on Tier A phones).
+  - Never flashes or touches any device; runs offline `avbtool verify_image` on every output.
+  - Private keys are passed by path only and never printed or logged.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import hashlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+AVB_MAGIC = b"AVB0"
+AVB_HEADER_SIZE = 256
+# Descriptor tags in libavb (avb_descriptor.h)
+AVB_DESC_TAG_PROPERTY = 0
+AVB_DESC_TAG_HASHTREE = 1
+AVB_DESC_TAG_HASH = 2
+AVB_DESC_TAG_KERNEL_CMDLINE = 3
+AVB_DESC_TAG_CHAIN_PARTITION = 4
+
+
+@dataclasses.dataclass
+class ChainDescriptor:
+    partition_name: str
+    rollback_index_location: int
+    flags: int
+    public_key: bytes
+
+    @property
+    def pubkey_sha1(self) -> str:
+        return hashlib.sha1(self.public_key).hexdigest()
+
+
+@dataclasses.dataclass
+class VbmetaParsed:
+    algorithm_type: int
+    rollback_index: int
+    flags: int
+    header_pubkey: bytes
+    chains: List[ChainDescriptor]
+    hash_partitions: List[str]
+    hashtree_partitions: List[str]
+
+
+def parse_vbmeta_binary(path: Path) -> VbmetaParsed:
+    """Parse raw AVB2 vbmeta binary header & descriptors to extract exact chain public keys."""
+    data = path.read_bytes()
+    if len(data) < AVB_HEADER_SIZE or data[:4] != AVB_MAGIC:
+        raise ValueError(f"{path} is not a valid AVB0 vbmeta image")
+
+    # AvbVBMetaImageHeader layout (big-endian):
+    # 0..4 magic, 4..8 req_maj, 8..12 req_min,
+    # 12..20 auth_size, 20..28 aux_size, 28..32 algo_type,
+    # 32..40 hash_off, 40..48 hash_size, 48..56 sig_off, 56..64 sig_size,
+    # 64..72 pubkey_off, 72..80 pubkey_size,
+    # 80..88 pubkey_meta_off, 88..96 pubkey_meta_size,
+    # 96..104 desc_off, 104..112 desc_size,
+    # 112..120 rollback_index, 120..124 flags
+    (
+        auth_size,
+        aux_size,
+        algo_type,
+        _hash_off,
+        _hash_size,
+        _sig_off,
+        _sig_size,
+        pk_off,
+        pk_size,
+        _pkm_off,
+        _pkm_size,
+        desc_off,
+        desc_size,
+        rollback_index,
+        flags,
+    ) = struct.unpack_from(">QQIQQQQQQQQQQQI", data, 12)
+
+    aux_start = AVB_HEADER_SIZE + auth_size
+    if aux_start + aux_size > len(data):
+        raise ValueError(f"{path} truncated auxiliary block")
+    aux = data[aux_start : aux_start + aux_size]
+    header_pubkey = aux[pk_off : pk_off + pk_size]
+
+    chains: List[ChainDescriptor] = []
+    hash_parts: List[str] = []
+    hashtree_parts: List[str] = []
+
+    pos = desc_off
+    end = desc_off + desc_size
+    while pos + 16 <= end:
+        tag, num_bytes_following = struct.unpack_from(">QQ", aux, pos)
+        body_start = pos + 16
+        body_end = body_start + num_bytes_following
+        body = aux[body_start:body_end]
+
+        if tag == AVB_DESC_TAG_CHAIN_PARTITION:
+            # rollback_index_location (u32), part_name_len (u32), pubkey_len (u32), flags (u32), reserved (60B)
+            rb_loc, name_len, key_len, cflags = struct.unpack_from(">IIII", body, 0)
+            offset = 16 + 60
+            part_name = body[offset : offset + name_len].decode("utf-8")
+            pubkey = body[offset + name_len : offset + name_len + key_len]
+            chains.append(ChainDescriptor(part_name, rb_loc, cflags, pubkey))
+        elif tag == AVB_DESC_TAG_HASH:
+            # image_size(8), hash_alg(32), part_name_len(4), salt_len(4), digest_len(4), flags(4), reserved(60)
+            name_len = struct.unpack_from(">I", body, 40)[0]
+            offset = 40 + 16 + 60
+            part_name = body[offset : offset + name_len].decode("utf-8")
+            hash_parts.append(part_name)
+        elif tag == AVB_DESC_TAG_HASHTREE:
+            # dm_verity_ver(4), image_size(8), tree_off(8), tree_size(8), data_blk(4), hash_blk(4),
+            # fec_num_roots(4), fec_off(8), fec_size(8), hash_alg(32), part_name_len(4)...
+            name_len = struct.unpack_from(">I", body, 88)[0]
+            offset = 88 + 16 + 60
+            part_name = body[offset : offset + name_len].decode("utf-8")
+            hashtree_parts.append(part_name)
+
+        pos = body_end
+
+    return VbmetaParsed(
+        algorithm_type=algo_type,
+        rollback_index=rollback_index,
+        flags=flags,
+        header_pubkey=header_pubkey,
+        chains=chains,
+        hash_partitions=hash_parts,
+        hashtree_partitions=hashtree_parts,
+    )
+
+
+def require_avbtool() -> str:
+    exe = shutil.which("avbtool")
+    if not exe:
+        raise RuntimeError("avbtool not found on PATH (install android-tools)")
+    return exe
+
+
+def run_avbtool(args: List[str]) -> str:
+    cmd = [require_avbtool()] + args
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"avbtool {args[0]} failed: {res.stderr.strip() or res.stdout.strip()}")
+    return res.stdout
+
+
+def check_tier_s_allowed(device_toml: Path) -> Tuple[str, str]:
+    data = tomllib.loads(device_toml.read_text(encoding="utf-8"))
+    codename = data.get("identity", {}).get("codename", "unknown")
+    support = data.get("support", {})
+    tier = support.get("tier", "tier-a")
+    relock_allowed = support.get("relock_allowed", False)
+    if tier != "tier-s" or relock_allowed is not True:
+        raise PermissionError(
+            f"REFUSED: device '{codename}' is classified '{tier}' (relock_allowed={relock_allowed}). "
+            "Custom AVB relocking is hard-blocked outside Tier S to prevent bricking."
+        )
+    return codename, support.get("relock_confidence", "unknown")
+
+
+def cmd_inspect(stock_dir: Path) -> int:
+    top = stock_dir / "vbmeta.img"
+    parsed = parse_vbmeta_binary(top)
+    print(f"Top-level vbmeta: {top}")
+    print(f"  rollback_index:  {parsed.rollback_index}")
+    print(f"  flags:           {parsed.flags}")
+    print(f"  pubkey_sha1:     {hashlib.sha1(parsed.header_pubkey).hexdigest()}")
+    print(f"  hash_partitions: {', '.join(parsed.hash_partitions)}")
+    print("  chain_partitions:")
+    for ch in parsed.chains:
+        sub_path = stock_dir / f"{ch.partition_name}.img"
+        sub_rb = ""
+        if sub_path.is_file():
+            try:
+                sub_parsed = parse_vbmeta_binary(sub_path)
+                sub_rb = f" (min_rollback_index={sub_parsed.rollback_index}, hashtrees={sub_parsed.hashtree_partitions})"
+            except ValueError:
+                sub_rb = " (non-vbmeta image)"
+        print(
+            f"    - {ch.partition_name}: slot={ch.rollback_index_location}, "
+            f"pubkey_sha1={ch.pubkey_sha1}{sub_rb}"
+        )
+    return 0
+
+
+def cmd_compose(
+    device_toml: Path,
+    stock_dir: Path,
+    root_key: Path,
+    out_dir: Path,
+    custom_system_vbmeta: Optional[Path] = None,
+    custom_system_pubkey: Optional[Path] = None,
+    verify_against_stock: bool = True,
+) -> Dict[str, Path]:
+    codename, confidence = check_tier_s_allowed(device_toml)
+    stock_vbmeta = stock_dir / "vbmeta.img"
+    parsed = parse_vbmeta_binary(stock_vbmeta)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    custom_key_bin = out_dir / "avb_custom_key.bin"
+    out_vbmeta = out_dir / "vbmeta.img"
+
+    # 1. Extract AVB public key blob for `fastboot flash avb_custom_key`
+    run_avbtool(["extract_public_key", "--key", str(root_key), "--output", str(custom_key_bin)])
+
+    with tempfile.TemporaryDirectory(prefix="andy-avb-") as tmp_str:
+        tmp = Path(tmp_str)
+        make_args = [
+            "make_vbmeta_image",
+            "--algorithm",
+            "SHA256_RSA4096",
+            "--key",
+            str(root_key),
+            "--rollback_index",
+            str(parsed.rollback_index),
+            "--padding_size",
+            "4096",
+            "--output",
+            str(out_vbmeta),
+        ]
+
+        # 2. Re-attach every direct hash partition from verified stock images (boot, dtbo, vendor_boot)
+        for part in parsed.hash_partitions:
+            img = stock_dir / f"{part}.img"
+            if not img.is_file():
+                raise FileNotFoundError(f"Missing required stock partition image: {img}")
+            make_args.extend(["--include_descriptors_from_image", str(img)])
+
+        # 3. Re-attach every chain partition: keep stock public keys for vendor/recovery,
+        #    and substitute our own public key for `vbmeta_system` when provided.
+        #    Rollback-index hygiene (omamobile pattern):
+        #    - Never allocate duplicate rollback_index_locations across chain partitions.
+        #    - Never raise top-level vbmeta rollback_index above stock (preserves A/B stock rollback).
+        #    - Verify custom vbmeta_system rollback_index >= stock vbmeta_system floor.
+        seen_slots: Dict[int, str] = {}
+        chain_key_files: Dict[str, Tuple[int, Path]] = {}
+        for ch in parsed.chains:
+            if ch.rollback_index_location in seen_slots:
+                raise ValueError(
+                    f"Duplicate AVB rollback_index_location {ch.rollback_index_location} "
+                    f"between {seen_slots[ch.rollback_index_location]} and {ch.partition_name}"
+                )
+            seen_slots[ch.rollback_index_location] = ch.partition_name
+            if ch.partition_name == "vbmeta_system" and custom_system_vbmeta is not None:
+                stock_sys_vb = stock_dir / "vbmeta_system.img"
+                if stock_sys_vb.is_file():
+                    stock_sys_rb = parse_vbmeta_binary(stock_sys_vb).rollback_index
+                    custom_sys_rb = parse_vbmeta_binary(custom_system_vbmeta).rollback_index
+                    if custom_sys_rb < stock_sys_rb:
+                        raise ValueError(
+                            f"REFUSED: custom vbmeta_system rollback_index ({custom_sys_rb}) "
+                            f"is below stock floor ({stock_sys_rb}) — would fail AVB verification after relock"
+                        )
+            if ch.partition_name == "vbmeta_system" and custom_system_pubkey is not None:
+                key_file = custom_system_pubkey
+            else:
+                key_file = tmp / f"{ch.partition_name}.avbpubkey"
+                key_file.write_bytes(ch.public_key)
+            chain_key_files[ch.partition_name] = (ch.rollback_index_location, key_file)
+            make_args.extend(
+                [
+                    "--chain_partition",
+                    f"{ch.partition_name}:{ch.rollback_index_location}:{key_file}",
+                ]
+            )
+
+        run_avbtool(make_args)
+
+        # 4. Offline cryptographic verification via avbtool verify_image!
+        if verify_against_stock:
+            verify_dir = tmp / "verify"
+            verify_dir.mkdir()
+            shutil.copy2(out_vbmeta, verify_dir / "vbmeta.img")
+            for part in parsed.hash_partitions:
+                (verify_dir / f"{part}.img").symlink_to((stock_dir / f"{part}.img").resolve())
+            for ch in parsed.chains:
+                if ch.partition_name == "vbmeta_system" and custom_system_vbmeta is not None:
+                    (verify_dir / "vbmeta_system.img").symlink_to(custom_system_vbmeta.resolve())
+                else:
+                    src = stock_dir / f"{ch.partition_name}.img"
+                    if src.is_file():
+                        (verify_dir / f"{ch.partition_name}.img").symlink_to(src.resolve())
+            # Also symlink logical hashtree partitions referenced by vbmeta_system / vbmeta_vendor
+            for logical in ("system", "system_ext", "product", "vendor", "vendor_dlkm", "odm"):
+                src = stock_dir / f"{logical}.img"
+                if src.is_file():
+                    (verify_dir / f"{logical}.img").symlink_to(src.resolve())
+
+            # Cross-check that avb_custom_key.bin matches the embedded header pubkey byte-for-byte
+            out_parsed = parse_vbmeta_binary(out_vbmeta)
+            if out_parsed.header_pubkey != custom_key_bin.read_bytes():
+                raise RuntimeError("Generated avb_custom_key.bin does not match vbmeta.img header public key")
+
+            verify_args = [
+                "verify_image",
+                "--image",
+                str(verify_dir / "vbmeta.img"),
+                "--key",
+                str(root_key),
+            ]
+            for part_name, (slot, kf) in chain_key_files.items():
+                verify_args.extend(["--expected_chain_partition", f"{part_name}:{slot}:{kf}"])
+            run_avbtool(verify_args)
+
+            # Also verify each chained vbmeta image matches its expected chain public key
+            for part_name, (_slot, kf) in chain_key_files.items():
+                chain_img = verify_dir / f"{part_name}.img"
+                if chain_img.is_file():
+                    try:
+                        sub_parsed = parse_vbmeta_binary(chain_img)
+                        if sub_parsed.header_pubkey != kf.read_bytes():
+                            raise RuntimeError(
+                                f"Chained image {part_name}.img public key mismatches chain descriptor!"
+                            )
+                    except ValueError:
+                        # Non-vbmeta chained partition (e.g. recovery.img with AVB footer): verify via avbtool
+                        run_avbtool(["verify_image", "--image", str(chain_img)])
+
+    print(
+        f"Composed & offline-verified Tier-S vbmeta for '{codename}' (relock_confidence={confidence}):\n"
+        f"  vbmeta:         {out_vbmeta}\n"
+        f"  avb_custom_key: {custom_key_bin}"
+    )
+    return {"vbmeta": out_vbmeta, "avb_custom_key": custom_key_bin}
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="andy-avb",
+        description="Tier-S custom AVB vbmeta composer and offline verifier.",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_ins = sub.add_parser("inspect", help="Inspect stock vbmeta chain descriptors and rollback indexes")
+    p_ins.add_argument("stock_dir", type=Path)
+
+    p_cmp = sub.add_parser("compose", help="Compose & offline-verify custom-key Tier-S vbmeta.img")
+    p_cmp.add_argument("--device-toml", type=Path, required=True)
+    p_cmp.add_argument("--stock-dir", type=Path, required=True)
+    p_cmp.add_argument("--root-key", type=Path, required=True)
+    p_cmp.add_argument("--out-dir", type=Path, required=True)
+    p_cmp.add_argument("--system-vbmeta", type=Path, default=None)
+    p_cmp.add_argument("--system-pubkey", type=Path, default=None)
+    p_cmp.add_argument("--no-verify", action="store_true")
+
+    args = parser.parse_args(argv)
+    try:
+        if args.cmd == "inspect":
+            return cmd_inspect(args.stock_dir)
+        if args.cmd == "compose":
+            cmd_compose(
+                device_toml=args.device_toml,
+                stock_dir=args.stock_dir,
+                root_key=args.root_key,
+                out_dir=args.out_dir,
+                custom_system_vbmeta=args.system_vbmeta,
+                custom_system_pubkey=args.system_pubkey,
+                verify_against_stock=not args.no_verify,
+            )
+            return 0
+    except PermissionError as exc:
+        print(f"andy-avb: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"andy-avb error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

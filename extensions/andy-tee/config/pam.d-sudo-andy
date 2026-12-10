@@ -1,0 +1,6 @@
+# /etc/pam.d/sudo drop-in for omandy physical TEE fingerprint authentication.
+# Falls back to standard unix password if OmandyAgentCore is unreachable.
+auth    sufficient   pam_exec.so quiet expose_authtok /usr/local/bin/omandy-tee-auth pam --pubkey /run/omandy/tee-approval.pub --mcp /run/omandy/mcp.sock --timeout-secs 60
+auth    include      system-auth
+account include      system-auth
+session include      system-auth

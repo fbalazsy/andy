@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Enable simultaneous per-display window focus so embedded Android apps on VirtualDisplays
+         retain live window focus, IME InputConnection, and Back/Forward key routing while Display 0
+         (AndySurfaceHost) receives continuous touch input for the Linux compositor and OSK. -->
+    <bool name="config_perDisplayFocusEnabled">true</bool>
+</resources>

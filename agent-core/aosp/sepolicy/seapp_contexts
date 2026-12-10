@@ -1,0 +1,2 @@
+# Assign platform-signed AgentCore priv-app to its isolated User 0 SELinux domain.
+user=_app seinfo=platform name=org.andy.agentcore domain=andy_agent_app type=app_data_file levelFrom=user

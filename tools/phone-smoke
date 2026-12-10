@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""
+andy phone-smoke — read-only, PII-masked hardware & platform integrity smoke suite
+(adapted from omamobile's tools/phone-smoke pattern).
+
+Works against any ADB-connected Android device (ARM64 KVM or physical device) or offline
+against an MCP HTTP endpoint (--mcp-url). Outputs Markdown table or --json, separating
+hard gates (non-zero exit) from informational hardware evidence rows.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+from dataclasses import asdict, dataclass
+from typing import List, Optional
+
+
+MASK_PATTERNS = [
+    (re.compile(r"\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b"), "<MAC>"),
+    (re.compile(r"\b\d{15,17}\b"), "<ID>"),
+]
+
+
+@dataclass
+class CheckRow:
+    name: str
+    category: str  # gate | evidence
+    status: str    # PASS | FAIL | WARN | SKIP
+    detail: str
+
+
+def mask(text: str) -> str:
+    out = text.strip()
+    for pat, repl in MASK_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+def adb_shell(cmd: str, serial: Optional[str]) -> Optional[str]:
+    if not shutil.which("adb"):
+        return None
+    base = ["adb"] + (["-s", serial] if serial else []) + ["shell", cmd]
+    r = subprocess.run(base, capture_output=True, text=True, check=False, timeout=10)
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip()
+
+
+def run_smoke(serial: Optional[str], mcp_url: Optional[str], require_release_keys: bool) -> List[CheckRow]:
+    rows: List[CheckRow] = []
+
+    if serial != "none":
+        device = adb_shell("getprop ro.product.vendor.device", serial) or adb_shell("getprop ro.product.device", serial)
+        if not device:
+            rows.append(CheckRow("adb_connect", "gate", "FAIL", "No authorized adb device reachable"))
+        else:
+            rows.append(CheckRow("device", "evidence", "PASS", mask(device)))
+            sdk = adb_shell("getprop ro.build.version.sdk", serial) or "unknown"
+            rel = adb_shell("getprop ro.build.version.release", serial) or "unknown"
+            rows.append(CheckRow("android_os", "evidence", "PASS", f"Android {rel} (API {sdk})"))
+
+            # Platform integrity / security cleanliness gates
+            su_found = adb_shell("which su 2>/dev/null || ls /system/bin/su /system/xbin/su 2>/dev/null || true", serial) or ""
+            rows.append(CheckRow(
+                "root_absent", "gate",
+                "PASS" if not su_found else "FAIL",
+                "no su binary" if not su_found else f"FOUND su: {mask(su_found)}",
+            ))
+
+            a11y = adb_shell("settings get secure enabled_accessibility_services", serial) or ""
+            a11y_clean = a11y in ("", "null", "None")
+            rows.append(CheckRow(
+                "accessibility_empty", "gate",
+                "PASS" if a11y_clean else "FAIL",
+                "[]" if a11y_clean else mask(a11y),
+            ))
+
+            tags = adb_shell("getprop ro.build.tags", serial) or "unknown"
+            dbg = adb_shell("getprop ro.debuggable", serial) or "unknown"
+            rel_ok = (tags == "release-keys" and dbg == "0")
+            rows.append(CheckRow(
+                "release_keys_and_non_debuggable",
+                "gate" if require_release_keys else "evidence",
+                "PASS" if rel_ok else ("FAIL" if require_release_keys else "WARN"),
+                f"ro.build.tags={tags}, ro.debuggable={dbg}",
+            ))
+
+            vb = adb_shell("getprop ro.boot.verifiedbootstate", serial) or "unknown"
+            locked = adb_shell("getprop ro.boot.flash.locked", serial) or "unknown"
+            rows.append(CheckRow(
+                "verified_boot", "evidence",
+                "PASS" if vb in ("green", "yellow") and locked == "1" else "WARN",
+                f"state={vb}, flash.locked={locked}",
+            ))
+
+            slot = adb_shell("getprop ro.boot.slot_suffix", serial) or "n/a"
+            ks = adb_shell("pm list features | grep -E 'hardware_keystore|fingerprint' | tr '\\n' ' '", serial) or ""
+            rows.append(CheckRow("slot_and_keystore", "evidence", "PASS", f"slot={slot} {mask(ks)}"))
+
+            # Check andy packages if present
+            andy_pkgs = adb_shell("pm list packages org.andy", serial) or ""
+            rows.append(CheckRow(
+                "andy_packages", "evidence",
+                "PASS" if "org.andy.agentcore" in andy_pkgs else "WARN",
+                mask(andy_pkgs.replace("\n", ", ")) or "not installed (stock OS)",
+            ))
+
+            # Counted fatal crash ceiling in current boot logcat
+            crashes = adb_shell("logcat -d -b crash 2>/dev/null | grep -c 'FATAL EXCEPTION' || true", serial) or "0"
+            n_crash = int(crashes) if crashes.isdigit() else 0
+            rows.append(CheckRow(
+                "crash_buffer_ceiling", "evidence",
+                "PASS" if n_crash <= 2 else "WARN",
+                f"FATAL EXCEPTION count={n_crash} (ceiling=2)",
+            ))
+
+    if mcp_url:
+        try:
+            with urllib.request.urlopen(f"{mcp_url.rstrip('/')}/health", timeout=3) as resp:
+                body = resp.read().decode("utf-8", "ignore")
+                ok = resp.status == 200 and '"ok"' in body
+                rows.append(CheckRow("agent_core_mcp_health", "gate", "PASS" if ok else "FAIL", mask(body)))
+        except Exception as exc:
+            rows.append(CheckRow("agent_core_mcp_health", "gate", "FAIL", str(exc)))
+
+    return rows
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="andy read-only PII-masked smoke test")
+    ap.add_argument("--serial", default=None, help="ADB serial (or 'none' to skip ADB)")
+    ap.add_argument("--mcp-url", default=None, help="Optional agent-core HTTP URL (e.g. http://127.0.0.1:8443)")
+    ap.add_argument("--require-release-keys", action="store_true", help="Fail gate if ro.build.tags!=release-keys or ro.debuggable!=0 (production release-keys gate)")
+    ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    args = ap.parse_args()
+
+    rows = run_smoke(args.serial, args.mcp_url, args.require_release_keys)
+    failed_gates = [r for r in rows if r.category == "gate" and r.status == "FAIL"]
+
+    if args.json:
+        print(json.dumps({"ok": len(failed_gates) == 0, "checks": [asdict(r) for r in rows]}, indent=2))
+    else:
+        print("| Check | Kind | Status | Detail |")
+        print("|---|---|---|---|")
+        for r in rows:
+            print(f"| `{r.name}` | {r.category} | **{r.status}** | {r.detail} |")
+    return 1 if failed_gates else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Suppress 50%-alpha grey scrim when Android InsetsPolicy transiently reveals StatusBar -->
+    <color name="system_bar_background_semi_transparent">#00000000</color>
+</resources>

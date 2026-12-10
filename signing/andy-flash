@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""
+andy-flash — "Every Stop Before Unlock" guided preflight & flash plan engine
+(combines omandy Tier-S/A safety invariants with omamobile's pre-unlock gating & resumable state).
+
+ABSOLUTE SAFETY INVARIANTS:
+  1. NEVER executes `fastboot flashing unlock`, `fastboot flashing lock`, `fastboot -w`,
+     or `fastboot flash` automatically. This tool validates everything offline/read-only
+     and prints the exact quoted commands for the device owner's explicit "yes".
+  2. HARD-BLOCKS relock plan generation for any device outside Tier S (`relock_allowed=true`).
+  3. Persists only anonymized `sha256(serial)[:8]` in mode-0600 state files (zero raw serials/PII).
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime as dt
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from typing import Dict, List, Optional
+
+
+@dataclasses.dataclass
+class DeviceSpec:
+    codename: str
+    manufacturer: str
+    model: str
+    tier: str
+    relock_allowed: bool
+    relock_confidence: str
+    dynamic_partitions: bool
+    vndk_version: str
+
+
+def load_device_spec(device_toml: Path) -> DeviceSpec:
+    data = tomllib.loads(device_toml.read_text(encoding="utf-8"))
+    ident = data.get("identity", {})
+    sup = data.get("support", {})
+    tr = data.get("treble", {})
+    return DeviceSpec(
+        codename=str(ident.get("codename", "unknown")),
+        manufacturer=str(ident.get("manufacturer", "unknown")),
+        model=str(ident.get("model", "unknown")),
+        tier=str(sup.get("tier", "tier-a")),
+        relock_allowed=bool(sup.get("relock_allowed", False)),
+        relock_confidence=str(sup.get("relock_confidence", "forbidden")),
+        dynamic_partitions=bool(tr.get("dynamic_partitions", False)),
+        vndk_version=str(tr.get("vndk_version", "")),
+    )
+
+
+def verify_stock_rollback_dir(stock_dir: Path) -> List[str]:
+    required = ["vbmeta.img", "vbmeta_system.img", "vbmeta_vendor.img", "system.img", "system_ext.img", "product.img", "boot.img"]
+    missing = [f for f in required if not (stock_dir / f).is_file()]
+    return missing
+
+
+def verify_release_bundle(bundle_dir: Path, tier: str) -> List[str]:
+    errors: List[str] = []
+    if not (bundle_dir / "system.img").is_file():
+        errors.append(f"Missing {bundle_dir / 'system.img'}")
+    if tier == "tier-s":
+        for req in ("vbmeta.img", "vbmeta_system.img", "avb_custom_key.bin"):
+            if not (bundle_dir / req).is_file():
+                errors.append(f"Tier-S relock bundle missing {bundle_dir / req}")
+        key_bin = bundle_dir / "avb_custom_key.bin"
+        if key_bin.is_file() and key_bin.stat().st_size != 1032:
+            errors.append(f"avb_custom_key.bin unexpected size {key_bin.stat().st_size} (expected 1032 bytes for RSA-4096)")
+    return errors
+
+
+def save_state(state_path: Path, payload: Dict[str, object]) -> None:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = state_path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2)
+        fh.write("\n")
+    os.replace(tmp, state_path)
+
+
+def render_flash_plan(
+    spec: DeviceSpec,
+    bundle_dir: Path,
+    stock_dir: Optional[Path],
+    slot: str,
+    want_relock: bool,
+) -> str:
+    if want_relock and (spec.tier != "tier-s" or not spec.relock_allowed):
+        raise PermissionError(
+            f"REFUSED: device '{spec.codename}' is {spec.tier} (relock_allowed={spec.relock_allowed}). "
+            "Relocking is hard-blocked outside Tier S to prevent permanent bricking."
+        )
+
+    lines = [
+        f"# andy Guided Flash Plan — {spec.manufacturer} {spec.model} ({spec.codename})",
+        f"# Tier: {spec.tier.upper()} | Relock: {'ALLOWED (' + spec.relock_confidence + ')' if spec.relock_allowed else 'HARD-BLOCKED'} | Active slot: {slot}",
+        "# NOTE: Review EVERY command carefully. Execute ONLY after explicit owner confirmation ('yes').",
+        "",
+        "## Step 1 — Pre-unlock verification (bootloader locked, zero writes)",
+        "fastboot getvar product",
+        "fastboot getvar current-slot",
+        "fastboot flashing get_unlock_ability   # MUST return 1 before unlocking or relocking",
+        "",
+        "## Step 2 — Bootloader unlock (WIPES userdata! Only if currently locked & backup verified)",
+        "fastboot flashing unlock",
+        "",
+        "## Step 3 — Flash andy partitions in fastbootd",
+        "fastboot reboot fastboot",
+        f"fastboot flash system {bundle_dir / 'system.img'}",
+    ]
+    if (bundle_dir / "system_ext.img").is_file():
+        lines.append(f"fastboot flash system_ext {bundle_dir / 'system_ext.img'}")
+    if (bundle_dir / "product.img").is_file():
+        lines.append(f"fastboot flash product {bundle_dir / 'product.img'}")
+
+    lines.extend([
+        "fastboot reboot bootloader",
+    ])
+    if (bundle_dir / "vbmeta_system.img").is_file():
+        lines.append(f"fastboot flash vbmeta_system {bundle_dir / 'vbmeta_system.img'}")
+    if (bundle_dir / "vbmeta.img").is_file():
+        lines.append(f"fastboot flash vbmeta {bundle_dir / 'vbmeta.img'}")
+    elif spec.tier == "tier-a":
+        lines.append("fastboot --disable-verity --disable-verification flash vbmeta <stock_vbmeta.img>")
+
+    lines.extend([
+        "fastboot erase userdata   # let Android init/recovery format f2fs with hardware metadata_encryption",
+        "fastboot erase metadata",
+        "fastboot reboot",
+        "",
+        "## Step 4 — Verify unlocked boot BEFORE any relock",
+        "# Boot device, run tools/phone-smoke --require-release-keys, verify Wi-Fi/radio/UDFPS.",
+    ])
+
+    if want_relock:
+        lines.extend([
+            "",
+            "## Step 5 — Tier-S Custom AVB Relock (ONLY after Step 4 passes cleanly & explicit owner 'yes')",
+            "fastboot flashing get_unlock_ability   # MUST be 1; NEVER disable 'OEM unlocking' in Android!",
+            "fastboot erase avb_custom_key",
+            f"fastboot flash avb_custom_key {bundle_dir / 'avb_custom_key.bin'}",
+            "fastboot flashing lock",
+            "# Device will show Yellow Verified Boot screen and wipe userdata once on lock.",
+            "# Final gate: install & test banking & hardware-key apps.",
+        ])
+
+    if stock_dir is not None:
+        lines.extend([
+            "",
+            f"## Emergency Rollback to Verified Stock ({stock_dir.name})",
+            "fastboot reboot fastboot",
+            f"fastboot flash system {stock_dir / 'system.img'}",
+            f"fastboot flash system_ext {stock_dir / 'system_ext.img'}",
+            f"fastboot flash product {stock_dir / 'product.img'}",
+            "fastboot reboot bootloader",
+            "fastboot erase avb_custom_key",
+            f"fastboot flash vbmeta_system {stock_dir / 'vbmeta_system.img'}",
+            f"fastboot flash vbmeta {stock_dir / 'vbmeta.img'}",
+            "fastboot erase userdata",
+            "fastboot erase metadata",
+            "fastboot reboot",
+        ])
+
+    return "\n".join(lines) + "\n"
+
+
+def probe_adb_identity() -> Optional[Dict[str, str]]:
+    if not shutil.which("adb"):
+        return None
+    r = subprocess.run(["adb", "get-state"], capture_output=True, text=True, check=False)
+    if r.returncode != 0 or r.stdout.strip() != "device":
+        return None
+    serial = subprocess.run(["adb", "get-serialno"], capture_output=True, text=True, check=False).stdout.strip()
+    codename = subprocess.run(["adb", "shell", "getprop", "ro.product.vendor.device"], capture_output=True, text=True, check=False).stdout.strip()
+    slot = subprocess.run(["adb", "shell", "getprop", "ro.boot.slot_suffix"], capture_output=True, text=True, check=False).stdout.strip() or "_a"
+    locked = subprocess.run(["adb", "shell", "getprop", "ro.boot.flash.locked"], capture_output=True, text=True, check=False).stdout.strip()
+    return {
+        "serial_hash": hashlib.sha256(serial.encode()).hexdigest()[:8],
+        "codename": codename,
+        "slot": slot,
+        "flash_locked": locked,
+    }
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="andy-flash", description="Read-only preflight & guided flash plan generator")
+    ap.add_argument("--device-toml", type=Path, required=True)
+    ap.add_argument("--bundle-dir", type=Path, required=True)
+    ap.add_argument("--stock-dir", type=Path, default=None)
+    ap.add_argument("--slot", default=None, help="Target slot (_a or _b); auto-detected via adb if connected")
+    ap.add_argument("--relock", action="store_true", help="Include Tier-S custom AVB relock steps (hard-blocked on Tier A)")
+    ap.add_argument("--state-file", type=Path, default=Path.home() / ".local/state/andy/flash-state.json")
+    ap.add_argument("--offline", action="store_true", help="Skip live adb identity check")
+    args = ap.parse_args(argv)
+
+    spec = load_device_spec(args.device_toml)
+    errors: List[str] = []
+
+    errors.extend(verify_release_bundle(args.bundle_dir, spec.tier if args.relock else "tier-a"))
+    if args.stock_dir is not None:
+        missing_stock = verify_stock_rollback_dir(args.stock_dir)
+        if missing_stock:
+            errors.append(f"Stock rollback dir incomplete; missing: {', '.join(missing_stock)}")
+
+    live = None if args.offline else probe_adb_identity()
+    slot = args.slot or (live["slot"] if live else "_a")
+    if live and live["codename"].lower() != spec.codename.lower():
+        errors.append(f"Connected device codename '{live['codename']}' != device.toml '{spec.codename}'")
+
+    if errors:
+        print("andy-flash PREFLIGHT BLOCKED (nothing written to device):", file=sys.stderr)
+        for e in errors:
+            print(f"  - {e}", file=sys.stderr)
+        return 1
+
+    try:
+        plan = render_flash_plan(spec, args.bundle_dir, args.stock_dir, slot, want_relock=args.relock)
+    except PermissionError as exc:
+        print(f"andy-flash: {exc}", file=sys.stderr)
+        return 2
+
+    save_state(args.state_file, {
+        "codename": spec.codename,
+        "tier": spec.tier,
+        "slot": slot,
+        "serial_hash": live["serial_hash"] if live else "offline",
+        "stock_rollback_verified": args.stock_dir is not None,
+        "relock_planned": args.relock,
+        "device_written": False,
+        "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+    })
+    print(plan, end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
