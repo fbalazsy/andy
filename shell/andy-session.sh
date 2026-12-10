@@ -185,7 +185,18 @@ if [[ ! -x "$ANDY_BIN" && -x /system_ext/bin/andy ]]; then
     ANDY_BIN=/system_ext/bin/andy
 fi
 
-# 2. Zero-Python epoll lazy socket activation for PipeWire -> AAudio (0 idle RAM)
+# 2. Zero-Python epoll lazy socket activation for PipeWire -> AAudio (0 idle RAM).
+#    On Qualcomm KGSL kernels, disable PipeWire client module-rt so direct-KGSL
+#    Vulkan clients (e.g. Qt Quick / Quickshell) never trigger a kernel SIGKILL
+#    while preserving full PipeWire audio/volume/stream support.
+if [[ -c /dev/kgsl-3d0 && "$DRY_RUN" -eq 0 ]]; then
+    mkdir -p "$XDG_CONFIG_HOME/pipewire/client.conf.d"
+    cat > "$XDG_CONFIG_HOME/pipewire/client.conf.d/10-andy-no-rt.conf" <<'PW_EOF'
+context.properties = {
+    module.rt = false
+}
+PW_EOF
+fi
 if [[ -x "$ANDY_BIN" ]]; then
     run "$ANDY_BIN" activate --socket "$XDG_RUNTIME_DIR/pipewire-0" -- pipewire &
 fi
