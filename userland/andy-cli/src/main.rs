@@ -110,8 +110,10 @@ fn run_dbus_applet(rest: &[String]) -> ExitCode {
     match rest.first().map(String::as_str) {
         Some("hold") => run_dbus_hold(&rest[1..]),
         Some("watch-prop") => run_dbus_watch_prop(&rest[1..]),
+        Some("watch-mm") => run_dbus_watch_mm(&rest[1..]),
+        Some("watch-exec") => run_dbus_watch_exec(&rest[1..]),
         _ => {
-            eprintln!("Usage:\n  andy dbus hold [--system|--session] <bus.name>\n  andy dbus watch-prop [--system|--session] <dest> <path> <iface> <prop> [--prefix <str>] [--default <val>]");
+            eprintln!("Usage:\n  andy dbus hold [--system|--session] <bus.name>\n  andy dbus watch-prop [--system|--session] <dest> <path> <iface> <prop> [--prefix <str>] [--default <val>]\n  andy dbus watch-mm [--system|--session]\n  andy dbus watch-exec [--system|--session] [--hold <bus.name>] --match <rule>... -- <cmd> [args...]");
             ExitCode::from(2)
         }
     }
@@ -307,6 +309,279 @@ fn run_dbus_watch_prop(rest: &[String]) -> ExitCode {
                     if !emit(&s, &mut last) { break; }
                 }
                 else => break,
+            }
+        }
+        ExitCode::SUCCESS
+    })
+}
+
+fn mm_tech_label(bits: u32) -> &'static str {
+    if bits & (1 << 15) != 0 {
+        "5G"
+    } else if bits & ((1 << 14) | (1 << 16) | (1 << 17)) != 0 {
+        "LTE"
+    } else if bits & (1 << 9) != 0 {
+        "H+"
+    } else if bits & ((1 << 6) | (1 << 7) | (1 << 8)) != 0 {
+        "H"
+    } else if bits & (1 << 5) != 0 {
+        "3G"
+    } else if bits & (1 << 4) != 0 {
+        "E"
+    } else if bits & (1 << 3) != 0 {
+        "G"
+    } else if bits & ((1 << 1) | (1 << 2)) != 0 {
+        "2G"
+    } else {
+        ""
+    }
+}
+
+fn run_dbus_watch_mm(rest: &[String]) -> ExitCode {
+    let use_session = rest.iter().any(|a| a == "--session");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build current_thread tokio runtime");
+    rt.block_on(async move {
+        use futures_lite::StreamExt;
+        use std::collections::HashMap;
+        use std::io::Write;
+        use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value as ZValue};
+
+        let conn = if use_session {
+            zbus::Connection::session().await
+        } else {
+            zbus::Connection::system().await
+        };
+        let conn = match conn {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("andy dbus watch-mm: connect failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+
+        let query_mm = |conn: zbus::Connection| async move {
+            type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+            let no_modem = "{\"modem\":false,\"state\":\"none\",\"strength\":-1,\"tech\":\"\",\"roaming\":false}".to_string();
+            let reply = conn
+                .call_method(
+                    Some("org.freedesktop.ModemManager1"),
+                    "/org/freedesktop/ModemManager1",
+                    Some("org.freedesktop.DBus.ObjectManager"),
+                    "GetManagedObjects",
+                    &(),
+                )
+                .await;
+            let Ok(msg) = reply else { return no_modem; };
+            let Ok(objs) = msg.body().deserialize::<ManagedObjects>() else { return no_modem; };
+            let mut paths: Vec<&OwnedObjectPath> = objs.keys().collect();
+            paths.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+            for path in paths {
+                let Some(ifaces) = objs.get(path) else { continue; };
+                let Some(modem) = ifaces.get("org.freedesktop.ModemManager1.Modem") else { continue; };
+                let gpp = ifaces.get("org.freedesktop.ModemManager1.Modem.Modem3gpp");
+                let raw_state: i32 = modem
+                    .get("State")
+                    .and_then(|v| i32::try_from(v).ok())
+                    .unwrap_or(0);
+                let fail_reason: u32 = modem
+                    .get("StateFailedReason")
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(0);
+                let state = if raw_state == -1 && (fail_reason == 2 || fail_reason == 3) {
+                    "no-sim"
+                } else {
+                    match raw_state {
+                        -1 => "failed",
+                        2 => "locked",
+                        3 | 4 => "off",
+                        8 | 9 | 10 => "registered",
+                        11 => "connected",
+                        _ => "searching",
+                    }
+                };
+                let registered = matches!(state, "registered" | "connected");
+                let (pct, recent) = modem
+                    .get("SignalQuality")
+                    .and_then(|v| {
+                        let zv = ZValue::from(v.try_clone().ok()?);
+                        if let ZValue::Structure(s) = zv {
+                            let fields = s.fields();
+                            let p = fields.first().and_then(|f| u32::try_from(f).ok()).unwrap_or(0);
+                            let r = fields.get(1).and_then(|f| bool::try_from(f).ok()).unwrap_or(false);
+                            Some((p, r))
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or((0, false));
+                let strength: i32 = if registered && recent {
+                    (pct.min(100)) as i32
+                } else {
+                    -1
+                };
+                let access_bits: u32 = modem
+                    .get("AccessTechnologies")
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(0);
+                let tech = if registered { mm_tech_label(access_bits) } else { "" };
+                let reg_state: u32 = gpp
+                    .and_then(|g| g.get("RegistrationState"))
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(0);
+                let roaming = registered && matches!(reg_state, 5 | 7 | 10);
+                let data = state == "connected";
+                return serde_json::json!({
+                    "modem": true,
+                    "state": state,
+                    "strength": strength,
+                    "tech": tech,
+                    "roaming": roaming,
+                    "data": data,
+                })
+                .to_string();
+            }
+            no_modem
+        };
+
+        let mut last = String::new();
+        let emit = |line: &str, last: &mut String| -> bool {
+            if line == last.as_str() {
+                return true;
+            }
+            *last = line.to_string();
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{line}").is_ok() && out.flush().is_ok()
+        };
+
+        let Ok(dbus_proxy) = zbus::fdo::DBusProxy::new(&conn).await else {
+            return ExitCode::FAILURE;
+        };
+        for rule_str in [
+            "type='signal',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path_namespace='/org/freedesktop/ModemManager1'",
+            "type='signal',interface='org.freedesktop.DBus.ObjectManager',member='InterfacesAdded',path_namespace='/org/freedesktop/ModemManager1'",
+            "type='signal',interface='org.freedesktop.DBus.ObjectManager',member='InterfacesRemoved',path_namespace='/org/freedesktop/ModemManager1'",
+            "type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.ModemManager1'",
+        ] {
+            if let Ok(rule) = zbus::MatchRule::try_from(rule_str) {
+                let _ = dbus_proxy.add_match_rule(rule).await;
+            }
+        }
+
+        let initial = query_mm(conn.clone()).await;
+        if !emit(&initial, &mut last) {
+            return ExitCode::SUCCESS;
+        }
+
+        let mut stream = zbus::MessageStream::from(&conn);
+        while let Some(Ok(msg)) = stream.next().await {
+            if msg.message_type() == zbus::message::Type::Signal {
+                let line = query_mm(conn.clone()).await;
+                if !emit(&line, &mut last) {
+                    break;
+                }
+            }
+        }
+        ExitCode::SUCCESS
+    })
+}
+
+fn run_dbus_watch_exec(rest: &[String]) -> ExitCode {
+    let mut use_system = false;
+    let mut hold_name: Option<String> = None;
+    let mut matches: Vec<String> = Vec::new();
+    let mut cmd: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--system" => { use_system = true; i += 1; }
+            "--session" => { use_system = false; i += 1; }
+            "--hold" if i + 1 < rest.len() => { hold_name = Some(rest[i + 1].clone()); i += 2; }
+            "--match" if i + 1 < rest.len() => { matches.push(rest[i + 1].clone()); i += 2; }
+            "--" => { cmd = rest[i + 1..].to_vec(); break; }
+            _ => { i += 1; }
+        }
+    }
+    if cmd.is_empty() {
+        eprintln!("Usage: andy dbus watch-exec [--system|--session] [--hold <bus.name>] --match <rule>... -- <cmd> [args...]");
+        return ExitCode::from(2);
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build current_thread tokio runtime");
+    rt.block_on(async move {
+        use futures_lite::StreamExt;
+        use std::io::Write;
+        use std::process::Command;
+
+        let conn = if use_system {
+            zbus::Connection::system().await
+        } else {
+            zbus::Connection::session().await
+        };
+        let conn = match conn {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("andy dbus watch-exec: connect failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+
+        if let Some(ref name) = hold_name {
+            let _ = conn
+                .request_name_with_flags(
+                    name.as_str(),
+                    zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+                )
+                .await;
+        }
+
+        let Ok(dbus_proxy) = zbus::fdo::DBusProxy::new(&conn).await else {
+            return ExitCode::FAILURE;
+        };
+        for rule_str in &matches {
+            if let Ok(rule) = zbus::MatchRule::try_from(rule_str.as_str()) {
+                let _ = dbus_proxy.add_match_rule(rule).await;
+            }
+        }
+
+        let mut last = String::new();
+        let invoke = |member: &str, last: &mut String| -> bool {
+            let Ok(output) = Command::new(&cmd[0])
+                .args(&cmd[1..])
+                .arg(member)
+                .output()
+            else {
+                return true;
+            };
+            let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if line.is_empty() || line == last.as_str() {
+                return true;
+            }
+            *last = line.clone();
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{line}").is_ok() && out.flush().is_ok()
+        };
+
+        if !invoke("", &mut last) {
+            return ExitCode::SUCCESS;
+        }
+
+        let mut stream = zbus::MessageStream::from(&conn);
+        while let Some(Ok(msg)) = stream.next().await {
+            if msg.message_type() == zbus::message::Type::Signal {
+                let member = msg
+                    .header()
+                    .member()
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
+                if !invoke(&member, &mut last) {
+                    break;
+                }
             }
         }
         ExitCode::SUCCESS
