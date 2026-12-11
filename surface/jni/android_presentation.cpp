@@ -21,6 +21,13 @@
 #include <drm_fourcc.h>
 #endif
 #include <linux/dma-buf.h>
+#ifndef DMA_BUF_IOCTL_EXPORT_SYNC_FILE
+struct andy_dma_buf_export_sync_file {
+    uint32_t flags;
+    int32_t  fd;
+};
+#define ANDY_DMA_BUF_IOCTL_EXPORT_SYNC_FILE _IOWR(DMA_BUF_BASE, 2, struct andy_dma_buf_export_sync_file)
+#endif
 #include <memory>
 #include <mutex>
 #include <poll.h>
@@ -631,14 +638,10 @@ struct ZeroCopyVulkanPresenter {
         if (pm_count > 0) {
             vkGetPhysicalDeviceSurfacePresentModesKHR(phys_device, surface, &pm_count, pms.data());
         }
-        // Prefer MAILBOX for ultra-low latency non-blocking 120 Hz presentation (WaylandHost paces via Choreographer).
+        // Use FIFO for tear-free, uniform 120 Hz VSYNC frame pacing during vertical scrolling
+        // (MAILBOX can drop/replace frames unevenly and cause visible micro-stutter).
         VkPresentModeKHR chosen_pm = VK_PRESENT_MODE_FIFO_KHR;
-        for (auto pm : pms) {
-            if (pm == VK_PRESENT_MODE_MAILBOX_KHR) {
-                chosen_pm = pm;
-                break;
-            }
-        }
+        (void)pms;
 
         uint32_t image_count = std::max(caps.minImageCount, 3U);
         if (caps.maxImageCount > 0 && image_count > caps.maxImageCount) {
@@ -1172,21 +1175,47 @@ struct ZeroCopyVulkanPresenter {
             }
         }
 
+        int owned_acq_fd = -1;
+        int eff_acq_fd   = acquire_fence_fd;
+        if (eff_acq_fd < 0 && desc.num_planes > 0 && desc.planes[0].fd >= 0) {
+#ifdef DMA_BUF_IOCTL_EXPORT_SYNC_FILE
+            struct dma_buf_export_sync_file exp{};
+            exp.flags = DMA_BUF_SYNC_READ;
+            exp.fd    = -1;
+            if (ioctl(desc.planes[0].fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &exp) == 0 && exp.fd >= 0) {
+                owned_acq_fd = exp.fd;
+                eff_acq_fd   = owned_acq_fd;
+            }
+#else
+            struct andy_dma_buf_export_sync_file exp{};
+            exp.flags = DMA_BUF_SYNC_READ;
+            exp.fd    = -1;
+            if (ioctl(desc.planes[0].fd, ANDY_DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &exp) == 0 && exp.fd >= 0) {
+                owned_acq_fd = exp.fd;
+                eff_acq_fd   = owned_acq_fd;
+            }
+#endif
+        }
+
         const bool ok = submit_and_present(
             window,
-            acquire_fence_fd,
+            eff_acq_fd,
             out_release_fence_fd,
             [this, entry, &desc](VkCommandBuffer cmd, VkImage dst_swap) {
                 VkImageSubresourceRange rng{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
                 if (entry->is_image) {
-                    VkImageMemoryBarrier src_b{};
-                    src_b.sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                    src_b.oldLayout        = entry->layout_ready ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
-                    src_b.newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-                    src_b.srcAccessMask    = VK_ACCESS_MEMORY_WRITE_BIT;
-                    src_b.dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT;
-                    src_b.image            = entry->image;
-                    src_b.subresourceRange = rng;
+                    // Acquire external DMA-BUF ownership so Adreno invalidates UCHE/L2 cache lines
+                    // written by the external compositor (prevents horizontal stale-tile artifacts).
+                    VkImageMemoryBarrier src_acq{};
+                    src_acq.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                    src_acq.oldLayout           = entry->layout_ready ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+                    src_acq.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                    src_acq.srcAccessMask       = 0;
+                    src_acq.dstAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+                    src_acq.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+                    src_acq.dstQueueFamilyIndex = queue_family;
+                    src_acq.image               = entry->image;
+                    src_acq.subresourceRange    = rng;
                     vkCmdPipelineBarrier(
                         cmd,
                         VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
@@ -1197,7 +1226,7 @@ struct ZeroCopyVulkanPresenter {
                         0,
                         nullptr,
                         1,
-                        &src_b);
+                        &src_acq);
                     entry->layout_ready = true;
 
                     VkImageBlit blit{};
@@ -1216,6 +1245,29 @@ struct ZeroCopyVulkanPresenter {
                         1,
                         &blit,
                         VK_FILTER_NEAREST);
+
+                    // Release ownership back to the external producer for the next frame cycle.
+                    VkImageMemoryBarrier src_rel{};
+                    src_rel.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                    src_rel.oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                    src_rel.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                    src_rel.srcAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+                    src_rel.dstAccessMask       = 0;
+                    src_rel.srcQueueFamilyIndex = queue_family;
+                    src_rel.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+                    src_rel.image               = entry->image;
+                    src_rel.subresourceRange    = rng;
+                    vkCmdPipelineBarrier(
+                        cmd,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                        0,
+                        0,
+                        nullptr,
+                        0,
+                        nullptr,
+                        1,
+                        &src_rel);
                 } else {
                     VkImageMemoryBarrier stg_dst{};
                     stg_dst.sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1283,6 +1335,9 @@ struct ZeroCopyVulkanPresenter {
                 }
             });
 
+        if (owned_acq_fd >= 0) {
+            close(owned_acq_fd);
+        }
         if (ok) {
             const uint32_t elapsed = static_cast<uint32_t>(steady_now_us() - t0);
             telemetry.record(entry->is_image ? "vk_dmabuf_zerocopy" : "vk_dmabuf_buf_zerocopy", elapsed, cache_hit);
