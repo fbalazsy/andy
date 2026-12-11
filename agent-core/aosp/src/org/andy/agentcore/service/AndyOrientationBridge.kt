@@ -344,10 +344,15 @@ class AndyOrientationBridge(
 
                 override fun onTaskMovedToFront(taskInfo: ActivityManager.RunningTaskInfo) {
                     handleTaskInfoUpdate(taskInfo)
+                    val pkg = taskInfo.topActivity?.packageName ?: taskInfo.baseActivity?.packageName
+                    if (!pkg.isNullOrEmpty()) {
+                        AndyVirtualWindowManager.onTaskEvent(pkg, removed = false)
+                    }
                 }
 
                 override fun onTaskRemoved(taskId: Int) {
-                    taskIdToPackage.remove(taskId)
+                    val pkg = taskIdToPackage.remove(taskId)
+                    AndyVirtualWindowManager.onTaskEvent(pkg, removed = true)
                 }
             }
             val atmCls = Class.forName("android.app.ActivityTaskManager")

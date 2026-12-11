@@ -973,7 +973,11 @@ static void recompute_vd_size(AppWin* app, bool send_resize) {
         target_w = (uint32_t)(((uint64_t)lw * (uint64_t)app->scale_120 + 60ULL) / 120ULL);
         target_h = (uint32_t)(((uint64_t)lh * (uint64_t)app->scale_120 + 60ULL) / 120ULL);
     } else if (app->output_phys_w > 0) {
-        target_w = app->output_phys_w;
+        uint32_t phys_w = app->output_phys_w;
+        uint32_t phys_h = app->output_phys_h > 0 ? app->output_phys_h : app->output_phys_w;
+        uint32_t phys_short = phys_w < phys_h ? phys_w : phys_h;
+        uint32_t phys_long  = phys_w > phys_h ? phys_w : phys_h;
+        target_w = (lw > lh) ? phys_long : phys_short;
         target_h = (uint32_t)(((uint64_t)lh * (uint64_t)target_w + (uint64_t)(lw / 2)) / (uint64_t)lw);
     } else {
         uint32_t sc = app->output_int_scale > 0 ? app->output_int_scale : 2U;
@@ -1006,7 +1010,7 @@ static void recompute_vd_size(AppWin* app, bool send_resize) {
         }
         uint32_t dw = (target_w > app->vd_w) ? (target_w - app->vd_w) : (app->vd_w - target_w);
         uint32_t dh = (target_h > app->vd_h) ? (target_h - app->vd_h) : (app->vd_h - target_h);
-        if (dw == 0 && dh <= 128U) {
+        if (dw == 0 && dh <= 48U) {
             return;
         }
         /* Detect when the user explicitly tapped Hide on the Linux OSK while an Android
@@ -1088,6 +1092,8 @@ static void xdg_toplevel_configure(void* data, struct xdg_toplevel* tl, int32_t 
         if (app->viewport) {
             wp_viewport_set_destination(app->viewport, w, h);
         }
+        recompute_vd_size(app, app->mcp_fd >= 0);
+    } else if (became_active) {
         recompute_vd_size(app, app->mcp_fd >= 0);
     }
 

@@ -104,6 +104,17 @@ object AndyVirtualWindowManager {
 
     private val activePackages = ConcurrentHashMap<String, Int>()
     private val activeImeNotifiers = ConcurrentHashMap<String, (Boolean, Int) -> Unit>()
+    private val activeTaskCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
+
+    fun onTaskEvent(pkg: String?, removed: Boolean) {
+        if (!pkg.isNullOrEmpty()) {
+            activeTaskCallbacks[pkg]?.invoke(removed)
+        } else if (removed) {
+            for (cb in activeTaskCallbacks.values) {
+                cb.invoke(true)
+            }
+        }
+    }
     private val imeSerialCounter = AtomicInteger(1)
     private val virtualDeviceLock = Any()
     @Volatile
@@ -658,9 +669,8 @@ object AndyVirtualWindowManager {
                 }, delayMs)
             }
 
-            // Close the Wayland window automatically if the Android app finishes all of its own
-            // Activities/Tasks (e.g. Back at root Activity in Duo Mobile or finishAffinity()),
-            // preventing empty zombie Wayland windows from blocking subsequent launches.
+            // Event-driven liveness & display-pinning: triggered strictly by TaskStackListener
+            // (onTaskMovedToFront / onTaskRemoved) and KIND_BACK — ZERO periodic polling!
             val emptyTaskStrikes = AtomicInteger(0)
             val livenessChecker = object : Runnable {
                 override fun run() {
@@ -669,7 +679,6 @@ object AndyVirtualWindowManager {
                     AndyOrientationBridge.activeInstance?.refreshTaskOrientation(pkg, displayId)
                     if (hasLiveTaskForSession(context, pkg, displayId)) {
                         emptyTaskStrikes.set(0)
-                        handler.postDelayed(this, 850L)
                     } else if (emptyTaskStrikes.incrementAndGet() >= 2) {
                         Log.i(TAG, "All tasks finished for $pkg on VirtualDisplay id=$displayId; closing Wayland window")
                         alive.set(false)
@@ -680,7 +689,12 @@ object AndyVirtualWindowManager {
                     }
                 }
             }
-            handler.postDelayed(livenessChecker, 2600L)
+            activeTaskCallbacks[pkg] = { removed ->
+                if (alive.get()) {
+                    handler.removeCallbacks(livenessChecker)
+                    handler.postDelayed(livenessChecker, if (removed) 150L else 50L)
+                }
+            }
 
             val din = DataInputStream(rawIn)
             val pkt = ByteArray(24)
@@ -856,6 +870,7 @@ object AndyVirtualWindowManager {
             alive.set(false)
             activePackages.remove(pkg)
             activeImeNotifiers.remove(pkg)
+            activeTaskCallbacks.remove(pkg)
             AndyOrientationBridge.activeInstance?.notifySessionClosed(pkg)
             // Stop package BEFORE releasing VirtualDisplay so WindowManager never reparents tasks to Display 0
             runCatching {

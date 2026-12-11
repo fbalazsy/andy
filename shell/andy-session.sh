@@ -190,8 +190,9 @@ fi
 #    Vulkan clients (e.g. Qt Quick / Quickshell) never trigger a kernel SIGKILL
 #    while preserving full PipeWire audio/volume/stream support.
 if [[ -c /dev/kgsl-3d0 && "$DRY_RUN" -eq 0 ]]; then
-    mkdir -p "$XDG_CONFIG_HOME/pipewire/client.conf.d"
-    cat > "$XDG_CONFIG_HOME/pipewire/client.conf.d/10-andy-no-rt.conf" <<'PW_EOF'
+    _pw_cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/client.conf.d"
+    mkdir -p "$_pw_cfg_dir"
+    cat > "$_pw_cfg_dir/10-andy-no-rt.conf" <<'PW_EOF'
 context.properties = {
     module.rt = false
 }
@@ -211,15 +212,13 @@ if [[ -x "$ANDY_BIN" ]]; then
         --linuxd-socket "$ANDY_LINUXD_SOCKET" &
 fi
 
-# 3b. Lazy 0-idle-RAM Vulkan 1.4 gate (`andy-universal venus-gate` -> `virgl_test_server --venus`)
-#     for Vulkan-only / closed-GPU hosts, plus 0%-idle-CPU forking `virgl_test_server --use-egl-surfaceless`
-#     on Qualcomm KGSL hosts (eliminating the `--no-fork --multi-clients` poll spinloop while providing
-#     100% crash-free hardware Adreno Turnip+Zink GL acceleration for multi-surface layer shells).
+# 3b. Optional `virgl_test_server` fallback (only when explicitly requested via ANDY_ENABLE_VIRGL_GL=1;
+#     Qualcomm KGSL hosts run Hyprland, Quickshell, and apps directly on Adreno Turnip Vulkan at 120 Hz).
 ANDY_UNIV_BIN="$(command -v andy-universal || true)"
 if [[ -z "$ANDY_UNIV_BIN" && -x /system_ext/bin/andy-universal ]]; then
     ANDY_UNIV_BIN=/system_ext/bin/andy-universal
 fi
-if [[ -c /dev/kgsl-3d0 && -x /usr/bin/virgl_test_server && -r /usr/share/vulkan/icd.d/freedreno_icd.json ]]; then
+if [[ "${ANDY_ENABLE_VIRGL_GL:-0}" == "1" && -c /dev/kgsl-3d0 && -x /usr/bin/virgl_test_server && -r /usr/share/vulkan/icd.d/freedreno_icd.json ]]; then
     export ANDY_VIRGL_GL_SOCK="${ANDY_VIRGL_GL_SOCK:-$XDG_RUNTIME_DIR/virgl-gl.sock}"
     if [[ "$DRY_RUN" -eq 0 ]]; then
         rm -f "$ANDY_VIRGL_GL_SOCK" 2>/dev/null || true
