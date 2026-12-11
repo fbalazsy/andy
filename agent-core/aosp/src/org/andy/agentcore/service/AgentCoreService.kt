@@ -1288,6 +1288,11 @@ class AgentCoreService : Service() {
             "phone.theme.apply" to "Record and apply theme palette",
             "phone.payment.stage_pay_by_square" to "Stage SBA 1.1.0 payment via payme.sk deeplink into Example Bank for fingerprint confirm",
             "phone.biometric.approve" to "Prompt physical UDFPS BiometricPrompt and sign challenge in hardware KeyMint/TEE",
+            "phone.location.get" to "Read Android GPS/Location enabled state",
+            "phone.location.set" to "Toggle Android GPS/Location enabled state",
+            "phone.nfc.get" to "Read Android hardware NFC adapter state",
+            "phone.nfc.set" to "Toggle Android hardware NFC adapter enabled state",
+            "phone.fingerprint.status" to "Read hardware fingerprint sensor availability and enrolled count",
             "phone.audit.tail" to "Read recent agent-core audit log entries",
         )
         val arr = JSONArray()
@@ -2055,6 +2060,102 @@ class AgentCoreService : Service() {
                         return toolErr(res.optString("error", "Biometric approval rejected"))
                     }
                     toolOk("Hardware biometric signature verified", res)
+                }
+                "phone.location.get" -> {
+                    val lm = getSystemService(android.location.LocationManager::class.java)
+                    val available = lm != null && (
+                        packageManager.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS) ||
+                            packageManager.hasSystemFeature(PackageManager.FEATURE_LOCATION)
+                    )
+                    val enabled = runCatching { lm?.isLocationEnabled == true }.getOrDefault(false)
+                    val gpsOn = runCatching {
+                        lm?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) == true
+                    }.getOrDefault(enabled)
+                    val payload = JSONObject()
+                        .put("available", available)
+                        .put("enabled", enabled)
+                        .put("gps", gpsOn)
+                    toolOk("location=${if (enabled) "on" else "off"}", payload)
+                }
+                "phone.location.set" -> {
+                    val want = args.optBoolean("enabled", true)
+                    val lm = getSystemService(android.location.LocationManager::class.java)
+                    var applied = false
+                    if (lm != null) {
+                        applied = runCatching {
+                            val m = lm.javaClass.getMethod(
+                                "setLocationEnabledForUser",
+                                Boolean::class.javaPrimitiveType,
+                                android.os.UserHandle::class.java,
+                            )
+                            m.invoke(lm, want, android.os.Process.myUserHandle())
+                            true
+                        }.getOrDefault(false)
+                    }
+                    if (!applied) {
+                        @Suppress("DEPRECATION")
+                        val mode = if (want) {
+                            Settings.Secure.LOCATION_MODE_HIGH_ACCURACY
+                        } else {
+                            Settings.Secure.LOCATION_MODE_OFF
+                        }
+                        @Suppress("DEPRECATION")
+                        applied = runCatching {
+                            Settings.Secure.putInt(contentResolver, Settings.Secure.LOCATION_MODE, mode)
+                        }.getOrDefault(false)
+                    }
+                    val nowEnabled = runCatching { lm?.isLocationEnabled == true }.getOrDefault(want)
+                    toolOk(
+                        "location=${if (nowEnabled) "on" else "off"}",
+                        JSONObject().put("available", lm != null).put("enabled", nowEnabled).put("applied", applied),
+                    )
+                }
+                "phone.nfc.get" -> {
+                    val nfc = runCatching { android.nfc.NfcAdapter.getDefaultAdapter(this) }.getOrNull()
+                    val available = nfc != null || packageManager.hasSystemFeature(PackageManager.FEATURE_NFC)
+                    val enabled = runCatching { nfc?.isEnabled == true }.getOrDefault(false)
+                    toolOk(
+                        "nfc=${if (enabled) "on" else "off"}",
+                        JSONObject().put("available", available).put("enabled", enabled),
+                    )
+                }
+                "phone.nfc.set" -> {
+                    val want = args.optBoolean("enabled", true)
+                    val nfc = runCatching { android.nfc.NfcAdapter.getDefaultAdapter(this) }.getOrNull()
+                    if (nfc == null) return toolErr("NFC adapter unavailable")
+                    val ok = runCatching {
+                        val m = nfc.javaClass.getMethod(if (want) "enable" else "disable")
+                        (m.invoke(nfc) as? Boolean) ?: true
+                    }.getOrDefault(false)
+                    toolOk(
+                        "nfc=${if (want) "on" else "off"}",
+                        JSONObject().put("available", true).put("enabled", want).put("applied", ok),
+                    )
+                }
+                "phone.fingerprint.status" -> {
+                    val hasFeature = packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+                    var detected = hasFeature
+                    var count = 0
+                    runCatching {
+                        val fmCls = Class.forName("android.hardware.fingerprint.FingerprintManager")
+                        val fm = getSystemService(fmCls)
+                        if (fm != null) {
+                            detected = (fmCls.getMethod("isHardwareDetected").invoke(fm) as? Boolean) ?: hasFeature
+                            val list = runCatching {
+                                fmCls.getMethod("getEnrolledFingerprints").invoke(fm) as? List<*>
+                            }.getOrNull()
+                            if (list != null) {
+                                count = list.size
+                            } else {
+                                val hasEnrolled = (fmCls.getMethod("hasEnrolledFingerprints").invoke(fm) as? Boolean) ?: false
+                                count = if (hasEnrolled) 1 else 0
+                            }
+                        }
+                    }
+                    toolOk(
+                        "fingerprint available=$detected enrolled=$count",
+                        JSONObject().put("available", detected).put("count", count),
+                    )
                 }
                 "phone.audit.tail" -> {
                     val limit = args.optInt("limit", 25).coerceIn(1, 256)
