@@ -12,6 +12,7 @@ trap 'rm -rf "$TMP_GEN"' EXIT
 for proto in \
     "$WP_DIR/stable/xdg-shell/xdg-shell.xml:xdg-shell" \
     "$WP_DIR/stable/viewporter/viewporter.xml:viewporter" \
+    "$WP_DIR/stable/linux-dmabuf/linux-dmabuf-v1.xml:linux-dmabuf-v1" \
     "$WP_DIR/staging/fractional-scale/fractional-scale-v1.xml:fractional-scale-v1" \
     "$WP_DIR/unstable/text-input/text-input-unstable-v3.xml:text-input-unstable-v3"; do
     xml="${proto%%:*}"
@@ -25,6 +26,7 @@ ${CC:-cc} -O2 -Wall -Wextra -Wno-unused-parameter \
     "$HERE/andy_app_window.c" \
     "$TMP_GEN/xdg-shell-protocol.c" \
     "$TMP_GEN/viewporter-protocol.c" \
+    "$TMP_GEN/linux-dmabuf-v1-protocol.c" \
     "$TMP_GEN/fractional-scale-v1-protocol.c" \
     "$TMP_GEN/text-input-unstable-v3-protocol.c" \
     -lwayland-client -lxkbcommon -lpthread \

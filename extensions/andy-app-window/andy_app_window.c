@@ -30,13 +30,15 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "fractional-scale-v1-client-protocol.h"
+#include "linux-dmabuf-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-#define FRAME_MAGIC_LE     0x46444E41U /* 'A','N','D','F' (framed fallback) */
-#define FRAME_SHM_MAGIC_LE 0x53444E41U /* 'A','N','D','S' (20B header-only SharedMemory slot) */
-#define FRAME_IME_MAGIC_LE 0x4B444E41U /* 'A','N','D','K' (20B server->client IME state) */
+#define FRAME_MAGIC_LE        0x46444E41U /* 'A','N','D','F' (framed fallback) */
+#define FRAME_SHM_MAGIC_LE    0x53444E41U /* 'A','N','D','S' (20B header-only SharedMemory slot) */
+#define FRAME_DMABUF_MAGIC_LE 0x44444E41U /* 'A','N','D','D' (20B header + 1 SCM_RIGHTS dma_buf fd) */
+#define FRAME_IME_MAGIC_LE    0x4B444E41U /* 'A','N','D','K' (20B server->client IME state) */
 #define INPUT_MAGIC_LE     0x49444E41U /* 'A','N','D','I' */
 
 #define KIND_TOUCH          1
@@ -99,6 +101,7 @@ typedef struct {
     struct wl_registry*       registry;
     struct wl_compositor*     compositor;
     struct wl_shm*            shm;
+    struct zwp_linux_dmabuf_v1* dmabuf;
     struct xdg_wm_base*       xdg_wm_base;
     struct wp_viewporter*     viewporter;
     struct wp_fractional_scale_manager_v1* frac_scale_mgr;
@@ -164,6 +167,9 @@ typedef struct {
     uint32_t                  stage_stride;
     int                       stage_shm_slot;
     bool                      stage_is_shm;
+    int                       stage_dmabuf_fd;
+    uint32_t                  stage_dmabuf_fmt;
+    bool                      stage_is_dmabuf;
     bool                      stage_dirty;
 
     /* Zero-copy SharedMemory pool from AndyAgentCore */
@@ -434,6 +440,14 @@ static void write_frame_stat(AppWin* app, bool is_shm, const uint8_t* px, uint32
     rename(tmp_path, app->stat_path);
 }
 
+static void dmabuf_buf_release(void* data, struct wl_buffer* buf) {
+    (void)data;
+    wl_buffer_destroy(buf);
+}
+static const struct wl_buffer_listener dmabuf_buf_listener = {
+    .release = dmabuf_buf_release,
+};
+
 static void present_staged_frame(AppWin* app) {
     if (!app->configured || !app->surface || !app->shm) return;
     /* Wait for Wayland compositor VSYNC callback before committing next frame:
@@ -445,15 +459,40 @@ static void present_staged_frame(AppWin* app) {
         pthread_mutex_unlock(&app->stage_mu);
         return;
     }
-    uint32_t w      = app->stage_w;
-    uint32_t h      = app->stage_h;
-    uint32_t stride = app->stage_stride;
-    bool     is_shm = app->stage_is_shm;
-    int      slot   = app->stage_shm_slot;
+    uint32_t w          = app->stage_w;
+    uint32_t h          = app->stage_h;
+    uint32_t stride     = app->stage_stride;
+    bool     is_shm     = app->stage_is_shm;
+    bool     is_dmabuf  = app->stage_is_dmabuf;
+    int      dmabuf_fd  = app->stage_dmabuf_fd;
+    uint32_t dmabuf_fmt = app->stage_dmabuf_fmt;
+    int      slot       = app->stage_shm_slot;
 
     struct wl_buffer* attach_buf = NULL;
     const uint8_t*    stat_px    = NULL;
-    if (is_shm) {
+    if (is_dmabuf) {
+        app->stage_dmabuf_fd = -1;
+        app->stage_is_dmabuf = false;
+        app->stage_dirty     = false;
+        pthread_mutex_unlock(&app->stage_mu);
+
+        if (!app->dmabuf || dmabuf_fd < 0) {
+            if (dmabuf_fd >= 0) close(dmabuf_fd);
+            send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
+            return;
+        }
+        struct zwp_linux_buffer_params_v1* params = zwp_linux_dmabuf_v1_create_params(app->dmabuf);
+        zwp_linux_buffer_params_v1_add(params, dmabuf_fd, 0, 0, stride, 0, 0);
+        attach_buf = zwp_linux_buffer_params_v1_create_immed(
+            params, (int32_t)w, (int32_t)h, dmabuf_fmt, 0);
+        zwp_linux_buffer_params_v1_destroy(params);
+        close(dmabuf_fd);
+        if (!attach_buf) {
+            send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
+            return;
+        }
+        wl_buffer_add_listener(attach_buf, &dmabuf_buf_listener, NULL);
+    } else if (is_shm) {
         if (!remote_shmbuf_ensure(app, slot, w, h, stride)) {
             app->stage_dirty = false;
             pthread_mutex_unlock(&app->stage_mu);
@@ -537,6 +576,53 @@ static void present_staged_frame(AppWin* app) {
     }
 }
 
+static bool read_all_with_fd(int fd, void* buf, size_t len, int* out_fd) {
+    if (out_fd) *out_fd = -1;
+    uint8_t* p = (uint8_t*)buf;
+    size_t got = 0;
+    while (got < len) {
+        struct iovec iov = { .iov_base = p + got, .iov_len = len - got };
+        union {
+            char cbuf[CMSG_SPACE(sizeof(int) * 2)];
+            struct cmsghdr align;
+        } u;
+        memset(&u, 0, sizeof(u));
+        struct msghdr msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.msg_iov        = &iov;
+        msg.msg_iovlen     = 1;
+        msg.msg_control    = u.cbuf;
+        msg.msg_controllen = sizeof(u.cbuf);
+        ssize_t n = recvmsg(fd, &msg, MSG_CMSG_CLOEXEC);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (out_fd && *out_fd >= 0) { close(*out_fd); *out_fd = -1; }
+            return false;
+        }
+        if (n == 0) {
+            if (out_fd && *out_fd >= 0) { close(*out_fd); *out_fd = -1; }
+            return false;
+        }
+        for (struct cmsghdr* cm = CMSG_FIRSTHDR(&msg); cm != NULL; cm = CMSG_NXTHDR(&msg, cm)) {
+            if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS &&
+                cm->cmsg_len >= CMSG_LEN(sizeof(int))) {
+                int rfd = -1;
+                memcpy(&rfd, CMSG_DATA(cm), sizeof(int));
+                if (rfd >= 0) {
+                    if (out_fd) {
+                        if (*out_fd >= 0) close(*out_fd);
+                        *out_fd = rfd;
+                    } else {
+                        close(rfd);
+                    }
+                }
+            }
+        }
+        got += (size_t)n;
+    }
+    return true;
+}
+
 static void* frame_reader_thread(void* arg) {
     AppWin* app = (AppWin*)arg;
     struct FrameHdr hdr;
@@ -544,7 +630,43 @@ static void* frame_reader_thread(void* arg) {
     size_t tmp_cap = 0;
 
     while (app->running && !g_stop) {
-        if (!read_all(app->mcp_fd, &hdr, sizeof(hdr))) break;
+        int recv_fd = -1;
+        if (!read_all_with_fd(app->mcp_fd, &hdr, sizeof(hdr), &recv_fd)) break;
+        if (hdr.magic == FRAME_DMABUF_MAGIC_LE) {
+            if (recv_fd < 0 || hdr.width == 0 || hdr.height == 0 || hdr.stride == 0) {
+                if (recv_fd >= 0) close(recv_fd);
+                /* b = -1 tells AndyVirtualWindowManager to fall back cleanly to wl_shm */
+                send_input(app, KIND_ACK_FRAME, 1, -1, 0.0f, 0.0f);
+                continue;
+            }
+            bool coalesced = false;
+            pthread_mutex_lock(&app->stage_mu);
+            coalesced = app->stage_dirty;
+            if (app->stage_dmabuf_fd >= 0) {
+                close(app->stage_dmabuf_fd);
+            }
+            app->stage_w          = hdr.width;
+            app->stage_h          = hdr.height;
+            app->stage_stride     = hdr.stride;
+            app->stage_dmabuf_fd  = recv_fd;
+            app->stage_dmabuf_fmt = hdr.len;
+            app->stage_is_dmabuf  = true;
+            app->stage_is_shm     = false;
+            app->stage_dirty      = true;
+            pthread_mutex_unlock(&app->stage_mu);
+
+            if (coalesced) {
+                send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
+            }
+            uint64_t one = 1;
+            ssize_t ignored = write(app->frame_efd, &one, sizeof(one));
+            (void)ignored;
+            continue;
+        }
+        if (recv_fd >= 0) {
+            close(recv_fd);
+            recv_fd = -1;
+        }
         if (hdr.magic == FRAME_IME_MAGIC_LE) {
             pthread_mutex_lock(&app->stage_mu);
             app->ime_wanted  = (hdr.width != 0);
@@ -1231,6 +1353,8 @@ static void registry_global(void* data, struct wl_registry* reg, uint32_t id,
         app->compositor = wl_registry_bind(reg, id, &wl_compositor_interface, version < 4 ? version : 4);
     } else if (strcmp(iface, wl_shm_interface.name) == 0) {
         app->shm = wl_registry_bind(reg, id, &wl_shm_interface, 1);
+    } else if (strcmp(iface, zwp_linux_dmabuf_v1_interface.name) == 0) {
+        app->dmabuf = wl_registry_bind(reg, id, &zwp_linux_dmabuf_v1_interface, version < 4 ? version : 4);
     } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
         app->xdg_wm_base = wl_registry_bind(reg, id, &xdg_wm_base_interface, 1);
         xdg_wm_base_add_listener(app->xdg_wm_base, &xdg_wm_base_listener, app);
@@ -1313,6 +1437,7 @@ int main(int argc, char** argv) {
     app.mcp_fd = -1;
     app.frame_efd = -1;
     app.remote_shm_fd = -1;
+    app.stage_dmabuf_fd = -1;
     app.remote_bufs[0].fd = -1;
     app.remote_bufs[1].fd = -1;
     app.bufs[0].fd = -1;
@@ -1399,8 +1524,8 @@ int main(int argc, char** argv) {
     char req[512];
     int req_len = snprintf(
         req, sizeof(req),
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"app/stream\",\"params\":{\"package\":\"%s\",\"width\":%u,\"height\":%u,\"dpi\":0}}\n",
-        app.pkg, app.vd_w, app.vd_h);
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"app/stream\",\"params\":{\"package\":\"%s\",\"width\":%u,\"height\":%u,\"dpi\":0,\"dmabuf\":%s}}\n",
+        app.pkg, app.vd_w, app.vd_h, app.dmabuf ? "true" : "false");
     if (!write_all(app.mcp_fd, req, (size_t)req_len)) {
         fprintf(stderr, "andy-app-window: failed to send app/stream handshake\n");
         return 1;
@@ -1479,6 +1604,7 @@ int main(int argc, char** argv) {
         if (!app.remote_shm_pool) {
             close(app.remote_shm_fd);
             app.remote_shm_fd = -1;
+    app.stage_dmabuf_fd = -1;
         }
     }
 
@@ -1553,6 +1679,8 @@ int main(int argc, char** argv) {
     }
     if (app.remote_shm_pool) wl_shm_pool_destroy(app.remote_shm_pool);
     if (app.remote_shm_fd >= 0) close(app.remote_shm_fd);
+    if (app.stage_dmabuf_fd >= 0) close(app.stage_dmabuf_fd);
+    if (app.dmabuf) zwp_linux_dmabuf_v1_destroy(app.dmabuf);
     shmbuf_destroy(&app.bufs[0]);
     shmbuf_destroy(&app.bufs[1]);
     free(app.stage_pixels);

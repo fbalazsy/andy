@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.hardware.HardwareBuffer
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
@@ -56,7 +57,10 @@ object AndyVirtualWindowManager {
     private const val TAG = "AndyVirtualWin"
     private const val FRAME_MAGIC_LE = 0x46444E41     // 'A','N','D','F' (fallback raw stream)
     private const val FRAME_SHM_MAGIC_LE = 0x53444E41 // 'A','N','D','S' (20B header-only SharedMemory slot)
+    private const val FRAME_DMABUF_MAGIC_LE = 0x44444E41 // 'A','N','D','D' (20B header + 1 SCM_RIGHTS dma_buf fd)
     private const val FRAME_IME_MAGIC_LE = 0x4B444E41 // 'A','N','D','K' (20B server->client IME state)
+    private const val DRM_FORMAT_ABGR8888 = 0x34324241 // 'A','B','2','4' (RGBA8888 little-endian)
+    private const val DRM_FORMAT_XBGR8888 = 0x34324258 // 'X','B','2','4' (RGBX8888 little-endian)
     private const val INPUT_MAGIC_LE = 0x49444E41     // 'A','N','D','I'
 
     // Default fallback capacity; dynamically sized per session to max(Display0, requested) RGBA8888
@@ -413,6 +417,11 @@ object AndyVirtualWindowManager {
         var frameBuf: ByteArray? = null
         val hdrBuf = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
 
+        // Zero-copy GPU-to-GPU DMA-BUF path: enabled when client advertises zwp_linux_dmabuf_v1
+        // and libandy_vd_dmabuf.so is loaded. Automatically degrades to single-memcpy wl_shm if
+        // the host SELinux policy strips SCM_RIGHTS gralloc fds (client reports KIND_ACK_FRAME b=-1).
+        val useDmabuf = AtomicBoolean(params.optBoolean("dmabuf", false) && AndyDmabufBridge.isAvailable())
+
         // Allocate double-buffered regular shared backing file in `/data/andy/run` (`/run/andy` in Linux)
         // so `fstat(fd).st_size == SHM_TOTAL_BYTES` for Wayland `wl_shm_create_pool` (unlike `/dev/ashmem`
         // whose `st_size == 0` is rejected by `libwayland-server`) and with zero MLS `SCM_RIGHTS` FD barrier.
@@ -450,6 +459,44 @@ object AndyVirtualWindowManager {
             }
             val img = runCatching { ir.acquireLatestImage() }.getOrNull() ?: return
             try {
+                if (useDmabuf.get()) {
+                    val hb = runCatching { img.hardwareBuffer }.getOrNull()
+                    if (hb != null) {
+                        try {
+                            val info = AndyDmabufBridge.extract(hb)
+                            if (info != null) {
+                                try {
+                                    val drmFmt = if (info.ahbFormat == HardwareBuffer.RGBX_8888) {
+                                        DRM_FORMAT_XBGR8888
+                                    } else {
+                                        DRM_FORMAT_ABGR8888
+                                    }
+                                    frameCredits.decrementAndGet()
+                                    synchronized(outLock) {
+                                        if (alive.get()) {
+                                            bufOut.flush()
+                                            hdrBuf.clear()
+                                            hdrBuf.putInt(FRAME_DMABUF_MAGIC_LE)
+                                            hdrBuf.putInt(info.width)
+                                            hdrBuf.putInt(info.height)
+                                            hdrBuf.putInt(info.stridePixels * 4)
+                                            hdrBuf.putInt(drmFmt)
+                                            sock.setFileDescriptorsForSend(arrayOf(info.pfd.fileDescriptor))
+                                            rawOut.write(hdrBuf.array(), 0, 20)
+                                            rawOut.flush()
+                                            sock.setFileDescriptorsForSend(null)
+                                        }
+                                    }
+                                    return
+                                } finally {
+                                    runCatching { info.pfd.close() }
+                                }
+                            }
+                        } finally {
+                            runCatching { hb.close() }
+                        }
+                    }
+                }
                 val w = img.width
                 val h = img.height
                 val plane = img.planes[0]
@@ -547,8 +594,21 @@ object AndyVirtualWindowManager {
         }
 
         fun createReader(w: Int, h: Int): ImageReader {
-            return ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3).apply {
-                setOnImageAvailableListener({ ir -> drainLatestImage(ir) }, handler)
+            val ir = if (useDmabuf.get()) {
+                ImageReader.newInstance(
+                    w,
+                    h,
+                    PixelFormat.RGBA_8888,
+                    4,
+                    HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
+                        HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
+                        HardwareBuffer.USAGE_CPU_READ_RARELY,
+                )
+            } else {
+                ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
+            }
+            return ir.apply {
+                setOnImageAvailableListener({ r -> drainLatestImage(r) }, handler)
             }
         }
 
@@ -735,6 +795,9 @@ object AndyVirtualWindowManager {
 
                 when (kind) {
                     KIND_ACK_FRAME -> {
+                        if (b == -1 && useDmabuf.compareAndSet(true, false)) {
+                            Log.i(TAG, "Client reported DMA-BUF fd unavailable for $pkg; falling back cleanly to wl_shm")
+                        }
                         val c = frameCredits.incrementAndGet()
                         if (c > 2) frameCredits.set(2)
                         if (pendingDirty.getAndSet(false)) {

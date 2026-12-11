@@ -90,6 +90,9 @@ allow andy_linuxd media_rw_data_file:file { create_file_perms link };
 # Hardware 3D GPU (Adreno 730 Turnip) and zero-copy dma-buf heap device access.
 allow andy_linuxd gpu_device:chr_file { getattr ioctl map open read write };
 allow andy_linuxd dmabuf_system_heap_device:chr_file { getattr ioctl open read };
+# Allow andy-app-window / Wayland compositor to import gralloc DMA-BUF fds from AndyAgentCore
+# VirtualDisplay ImageReader HardwareBuffers for zero-copy GPU-to-GPU Android app rendering.
+allow andy_linuxd hal_graphics_allocator:fd use;
 allow andy_linuxd null_device:chr_file rw_file_perms;
 allow andy_linuxd zero_device:chr_file rw_file_perms;
 allow andy_linuxd random_device:chr_file r_file_perms;

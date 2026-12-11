@@ -13,8 +13,27 @@ android_app {
     optimize: {
         enabled: false,
     },
+    jni_libs: [
+        "libandy_vd_dmabuf",
+    ],
     required: [
         "privapp_whitelist_org.andy.agentcore",
+        "libandy_vd_dmabuf",
+    ],
+}
+
+cc_library_shared {
+    name: "libandy_vd_dmabuf",
+    system_ext_specific: true,
+    srcs: ["jni/andy_vd_dmabuf.c"],
+    shared_libs: [
+        "libandroid",
+        "libnativewindow",
+    ],
+    cflags: [
+        "-O2",
+        "-Wall",
+        "-Wextra",
     ],
 }
 
