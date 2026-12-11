@@ -94,6 +94,19 @@ typedef struct {
 } ShmBuf;
 
 typedef struct {
+    struct wl_buffer* buffer;
+    ino_t             ino;
+    uint32_t          w;
+    uint32_t          h;
+    uint32_t          stride;
+    uint32_t          fmt;
+    uint64_t          last_used;
+    bool              busy;
+} DmabufCacheSlot;
+
+#define DMABUF_CACHE_SLOTS 8
+
+typedef struct {
     char                      pkg[256];
     char                      app_id[300];
     char                      title[256];
@@ -186,6 +199,12 @@ typedef struct {
     /* Double-buffered Wayland wl_shm buffers (placeholder + non-SHM fallback) */
     ShmBuf                    bufs[2];
     int                       cur_buf;
+
+    /* Zero-copy DMA-BUF wl_buffer cache keyed by kernel dmabuf inode (0 EGLImage churn/frame) */
+    DmabufCacheSlot           dmabuf_cache[DMABUF_CACHE_SLOTS];
+    uint64_t                  dmabuf_use_seq;
+    uint64_t                  dmabuf_hits;
+    uint64_t                  dmabuf_misses;
 
     /* Pointer emulation state (mouse/docked mode) */
     bool                      ptr_down;
@@ -441,12 +460,79 @@ static void write_frame_stat(AppWin* app, bool is_shm, const uint8_t* px, uint32
 }
 
 static void dmabuf_buf_release(void* data, struct wl_buffer* buf) {
-    (void)data;
-    wl_buffer_destroy(buf);
+    DmabufCacheSlot* slot = (DmabufCacheSlot*)data;
+    if (slot) {
+        slot->busy = false;
+    } else {
+        wl_buffer_destroy(buf);
+    }
 }
 static const struct wl_buffer_listener dmabuf_buf_listener = {
     .release = dmabuf_buf_release,
 };
+
+static struct wl_buffer* dmabuf_cache_acquire(AppWin* app, int dmabuf_fd,
+                                              uint32_t w, uint32_t h,
+                                              uint32_t stride, uint32_t fmt) {
+    struct stat st;
+    ino_t ino = (fstat(dmabuf_fd, &st) == 0) ? st.st_ino : 0;
+    app->dmabuf_use_seq++;
+
+    if (ino != 0) {
+        for (int i = 0; i < DMABUF_CACHE_SLOTS; i++) {
+            DmabufCacheSlot* s = &app->dmabuf_cache[i];
+            if (s->buffer && s->ino == ino && s->w == w && s->h == h &&
+                s->stride == stride && s->fmt == fmt) {
+                close(dmabuf_fd);
+                s->last_used = app->dmabuf_use_seq;
+                s->busy = true;
+                app->dmabuf_hits++;
+                return s->buffer;
+            }
+        }
+    }
+
+    struct zwp_linux_buffer_params_v1* params = zwp_linux_dmabuf_v1_create_params(app->dmabuf);
+    zwp_linux_buffer_params_v1_add(params, dmabuf_fd, 0, 0, stride, 0, 0);
+    struct wl_buffer* buf = zwp_linux_buffer_params_v1_create_immed(
+        params, (int32_t)w, (int32_t)h, fmt, 0);
+    zwp_linux_buffer_params_v1_destroy(params);
+    close(dmabuf_fd);
+    if (!buf) return NULL;
+    app->dmabuf_misses++;
+
+    if (ino != 0) {
+        int pick = -1;
+        uint64_t oldest = UINT64_MAX;
+        for (int i = 0; i < DMABUF_CACHE_SLOTS; i++) {
+            if (!app->dmabuf_cache[i].buffer) {
+                pick = i;
+                break;
+            }
+            if (!app->dmabuf_cache[i].busy && app->dmabuf_cache[i].last_used < oldest) {
+                oldest = app->dmabuf_cache[i].last_used;
+                pick = i;
+            }
+        }
+        if (pick >= 0) {
+            DmabufCacheSlot* s = &app->dmabuf_cache[pick];
+            if (s->buffer) wl_buffer_destroy(s->buffer);
+            s->buffer    = buf;
+            s->ino       = ino;
+            s->w         = w;
+            s->h         = h;
+            s->stride    = stride;
+            s->fmt       = fmt;
+            s->last_used = app->dmabuf_use_seq;
+            s->busy      = true;
+            wl_buffer_add_listener(buf, &dmabuf_buf_listener, s);
+            return buf;
+        }
+    }
+
+    wl_buffer_add_listener(buf, &dmabuf_buf_listener, NULL);
+    return buf;
+}
 
 static void present_staged_frame(AppWin* app) {
     if (!app->configured || !app->surface || !app->shm) return;
@@ -481,17 +567,11 @@ static void present_staged_frame(AppWin* app) {
             send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
             return;
         }
-        struct zwp_linux_buffer_params_v1* params = zwp_linux_dmabuf_v1_create_params(app->dmabuf);
-        zwp_linux_buffer_params_v1_add(params, dmabuf_fd, 0, 0, stride, 0, 0);
-        attach_buf = zwp_linux_buffer_params_v1_create_immed(
-            params, (int32_t)w, (int32_t)h, dmabuf_fmt, 0);
-        zwp_linux_buffer_params_v1_destroy(params);
-        close(dmabuf_fd);
+        attach_buf = dmabuf_cache_acquire(app, dmabuf_fd, w, h, stride, dmabuf_fmt);
         if (!attach_buf) {
             send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
             return;
         }
-        wl_buffer_add_listener(attach_buf, &dmabuf_buf_listener, NULL);
     } else if (is_shm) {
         if (!remote_shmbuf_ensure(app, slot, w, h, stride)) {
             app->stage_dirty = false;
@@ -1678,6 +1758,12 @@ int main(int argc, char** argv) {
         munmap(app.remote_shm_map, app.remote_total_bytes);
     }
     if (app.remote_shm_pool) wl_shm_pool_destroy(app.remote_shm_pool);
+    for (int i = 0; i < DMABUF_CACHE_SLOTS; i++) {
+        if (app.dmabuf_cache[i].buffer) {
+            wl_buffer_destroy(app.dmabuf_cache[i].buffer);
+            app.dmabuf_cache[i].buffer = NULL;
+        }
+    }
     if (app.remote_shm_fd >= 0) close(app.remote_shm_fd);
     if (app.stage_dmabuf_fd >= 0) close(app.stage_dmabuf_fd);
     if (app.dmabuf) zwp_linux_dmabuf_v1_destroy(app.dmabuf);
