@@ -518,12 +518,29 @@ class AndyBridgeService : Service() {
         }.onFailure {
             Log.w(TAG, "RoleManager ROLE_SMS assignment fallback: ${it.message}")
         }
+        runCatching {
+            Settings.Secure.putString(contentResolver, "sms_default_application", packageName)
+        }
     }
 
     private fun hasSubscribers(): Boolean = subscribers.isNotEmpty()
 
     private fun enqueueSmsBroadcast(smsObj: JSONObject) {
         executor.execute {
+            // Wake/unfreeze Linux container if screen is off so andyd + omatel-agent
+            // receive incoming SMS immediately instead of waiting for next screen-on.
+            runCatching {
+                android.net.LocalSocket().use { sock ->
+                    sock.connect(
+                        android.net.LocalSocketAddress(
+                            "/data/andy/run/linuxd.sock",
+                            android.net.LocalSocketAddress.Namespace.FILESYSTEM,
+                        ),
+                    )
+                    sock.outputStream.write("{\"cmd\":\"screen_on\"}\n".toByteArray())
+                    sock.outputStream.flush()
+                }
+            }
             broadcastPhoneEvent("sms_received", smsObj)
         }
     }
