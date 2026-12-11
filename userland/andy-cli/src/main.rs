@@ -6,6 +6,8 @@
 //! 100% independent of any window manager or ricing profile (zero Hyprland coupling,
 //! zero `omandy` defaults, zero benchmark/demo bloat).
 
+mod orient;
+
 use andy_bridge::router::{classify_uri, RouteDecision, RouterConfig};
 use andy_bringup::doctor::run_bringup_doctor;
 use andy_bringup::dsu::prepare_dsu_dualboot_package;
@@ -56,6 +58,7 @@ fn main() -> ExitCode {
         "andy-dsu" | "dsu" => run_dsu_applet(&rest),
         "andy-activate" | "activate" => run_activate_applet(&rest),
         "dbus" => run_dbus_applet(&rest),
+        "orient-daemon" => orient::run_orient_daemon(&rest),
         "andy-doctor" | "doctor" => {
             let report = run_bringup_doctor();
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
