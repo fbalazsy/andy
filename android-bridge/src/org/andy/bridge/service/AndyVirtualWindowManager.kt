@@ -413,7 +413,7 @@ object AndyVirtualWindowManager {
         var nextSlot = 0
         val outLock = Any()
         val bufOut = BufferedOutputStream(rawOut, 64 * 1024)
-        var rowBuf = ByteArray(curW * 4)
+        var rowBuf = ByteArray(0)
         var frameBuf: ByteArray? = null
         val hdrBuf = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
 
@@ -427,26 +427,28 @@ object AndyVirtualWindowManager {
         // whose `st_size == 0` is rejected by `libwayland-server`) and with zero MLS `SCM_RIGHTS` FD barrier.
         var useShm = false
         val safePkg = pkg.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        runCatching {
-            val f = File("/data/andy/run/vd-$safePkg.shm")
-            if (f.exists()) f.delete()
-            val raf = RandomAccessFile(f, "rw")
-            raf.setLength(shmTotalBytes.toLong())
-            Os.chmod(f.absolutePath, 438 /* 0666: libwayland-server shm_create_pool mmaps PROT_READ | PROT_WRITE */)
-            val mapped = raf.channel.map(FileChannel.MapMode.READ_WRITE, 0L, shmTotalBytes.toLong())
-            shmFile = f
-            shmRaf = raf
-            shmMap = mapped
-            clientShmPath = "/run/andy/vd-$safePkg.shm"
-            useShm = true
-        }.onFailure {
-            Log.w(TAG, "Shared file pool unavailable (${it.message}), using framed socket fallback")
-            runCatching { shmRaf?.close() }
-            runCatching { shmFile?.delete() }
-            shmRaf = null
-            shmFile = null
-            shmMap = null
-            clientShmPath = null
+        if (!useDmabuf.get()) {
+            runCatching {
+                val f = File("/data/andy/run/vd-$safePkg.shm")
+                if (f.exists()) f.delete()
+                val raf = RandomAccessFile(f, "rw")
+                raf.setLength(shmTotalBytes.toLong())
+                Os.chmod(f.absolutePath, 438 /* 0666: libwayland-server shm_create_pool mmaps PROT_READ | PROT_WRITE */)
+                val mapped = raf.channel.map(FileChannel.MapMode.READ_WRITE, 0L, shmTotalBytes.toLong())
+                shmFile = f
+                shmRaf = raf
+                shmMap = mapped
+                clientShmPath = "/run/andy/vd-$safePkg.shm"
+                useShm = true
+            }.onFailure {
+                Log.w(TAG, "Shared file pool unavailable (${it.message}), using framed socket fallback")
+                runCatching { shmRaf?.close() }
+                runCatching { shmFile?.delete() }
+                shmRaf = null
+                shmFile = null
+                shmMap = null
+                clientShmPath = null
+            }
         }
 
         fun drainLatestImage(ir: ImageReader) {
