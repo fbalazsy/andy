@@ -326,7 +326,19 @@ class AndyBridgeService : Service() {
         ensureNotificationListenerEnabled()
         ensureDefaultDialerRole()
         ensureDefaultSmsRole()
-        executor.execute { logSimSmsDiagnostics() }
+        // Clear any stale Android 15/16 implicit ZenRule (ZEN_MODE_NO_INTERRUPTIONS) on startup
+        // so media/ring streams are never held muted across reboots.
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm != null && nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) {
+                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+            }
+        }
+        executor.execute {
+            runCatching { Thread.sleep(3000L) }
+            ensureCarrierSmsOver3gppFallback()
+            logSimSmsDiagnostics()
+        }
         AndyNotificationListenerService.onChangedCallback = {
             if (running) {
                 executor.execute {
@@ -521,6 +533,42 @@ class AndyBridgeService : Service() {
         }
         runCatching {
             Settings.Secure.putString(contentResolver, "sms_default_application", packageName)
+        }
+    }
+
+    /**
+     * On carriers where VoLTE is not carrier-provisioned (`carrier_volte_provisioned_bool=false`)
+     * but the default CarrierConfig leaves `imssms.sms_over_ims_supported_bool=true`, IMS can
+     * advertise SMS-over-IP (`+g.3gpp.smsip`) and stall incoming 3GPP SMS on the carrier SMSC.
+     * Override `imssms.sms_over_ims_supported_bool=false` for that subscription so incoming SMS
+     * route cleanly over 3GPP CS/SGs while keeping VoLTE voice intact.
+     */
+    private fun ensureCarrierSmsOver3gppFallback() {
+        runCatching {
+            val ccm = getSystemService(android.telephony.CarrierConfigManager::class.java) ?: return
+            val subId = SubscriptionManager.getDefaultSmsSubscriptionId()
+                .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                ?: SubscriptionManager.getDefaultVoiceSubscriptionId()
+                .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                ?: return
+            val cfg = ccm.getConfigForSubId(subId) ?: return
+            val volteProvisioned = cfg.getBoolean("carrier_volte_provisioned_bool", false)
+            val smsOverIms = cfg.getBoolean("imssms.sms_over_ims_supported_bool", false)
+            if (!volteProvisioned && smsOverIms) {
+                val override = android.os.PersistableBundle().apply {
+                    putBoolean("imssms.sms_over_ims_supported_bool", false)
+                }
+                val m = ccm.javaClass.getMethod(
+                    "overrideConfig",
+                    Int::class.javaPrimitiveType,
+                    android.os.PersistableBundle::class.java,
+                    Boolean::class.javaPrimitiveType,
+                )
+                m.invoke(ccm, subId, override, true)
+                Log.i(TAG, "Disabled unprovisioned SMS-over-IMS for subId=$subId (routing SMS over 3GPP CS/SGs)")
+            }
+        }.onFailure {
+            Log.w(TAG, "ensureCarrierSmsOver3gppFallback skipped: ${it.message}")
         }
     }
 

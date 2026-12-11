@@ -876,8 +876,11 @@ internal fun AndyBridgeService.dispatchTool(caller: String, tool: String, args: 
                 val stream = resolveAudioStream(am, streamArg)
                 when {
                     action == "raise" || action.startsWith("+") -> {
-                        if (stream == AudioManager.STREAM_RING && am.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+                        if (stream == AudioManager.STREAM_RING || (streamArg == "auto" && am.ringerMode == AudioManager.RINGER_MODE_SILENT)) {
                             applyRingerMode(am, AudioManager.RINGER_MODE_NORMAL)
+                        }
+                        if (am.isStreamMute(stream)) {
+                            runCatching { am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0) }
                         }
                         am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
                     }
@@ -972,7 +975,7 @@ internal fun AndyBridgeService.dispatchTool(caller: String, tool: String, args: 
                         val nm = getSystemService(NotificationManager::class.java)
                         if (nm != null && nm.isNotificationPolicyAccessGranted) {
                             nm.setInterruptionFilter(
-                                if (dndWant) NotificationManager.INTERRUPTION_FILTER_NONE
+                                if (dndWant) NotificationManager.INTERRUPTION_FILTER_PRIORITY
                                 else NotificationManager.INTERRUPTION_FILTER_ALL,
                             )
                         }
@@ -1168,6 +1171,19 @@ internal fun AndyBridgeService.setAudioStreamPercent(am: AudioManager, stream: I
     } else {
         (min + ((pct * span + 50) / 100)).coerceIn(min, max)
     }
+    if (pct > 0) {
+        if (am.isStreamMute(stream)) {
+            runCatching { am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0) }
+        }
+        if (stream == AudioManager.STREAM_MUSIC) {
+            runCatching {
+                val nm = getSystemService(android.app.NotificationManager::class.java)
+                if (nm != null && nm.currentInterruptionFilter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL) {
+                    nm.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
+                }
+            }
+        }
+    }
     runCatching { am.setStreamVolume(stream, target, 0) }
 }
 
@@ -1188,6 +1204,17 @@ internal fun AndyBridgeService.setVibrationPreference(kind: String, enabled: Boo
 }
 
 internal fun AndyBridgeService.applyRingerMode(am: AudioManager, targetMode: Int) {
+    if (targetMode != AudioManager.RINGER_MODE_SILENT) {
+        // Clear Android DND (zen_mode) so STREAM_RING, STREAM_NOTIFICATION, and STREAM_MUSIC
+        // are not held muted by ZEN_MODE_IMPORTANT_INTERRUPTIONS.
+        runCatching {
+            val nm = getSystemService(android.app.NotificationManager::class.java)
+            if (nm != null && nm.currentInterruptionFilter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL) {
+                nm.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
+            }
+        }
+        runCatching { Settings.Global.putInt(contentResolver, "zen_mode", 0) }
+    }
     runCatching { am.ringerMode = targetMode }
     if (am.ringerMode != targetMode) {
         runCatching {
@@ -1204,6 +1231,15 @@ internal fun AndyBridgeService.applyRingerMode(am: AudioManager, targetMode: Int
         }
         AudioManager.RINGER_MODE_NORMAL -> {
             setVibrationPreference("ring", true)
+            for (s in intArrayOf(
+                AudioManager.STREAM_RING,
+                AudioManager.STREAM_NOTIFICATION,
+                AudioManager.STREAM_MUSIC,
+            )) {
+                if (am.isStreamMute(s)) {
+                    runCatching { am.adjustStreamVolume(s, AudioManager.ADJUST_UNMUTE, 0) }
+                }
+            }
             if (am.getStreamVolume(AudioManager.STREAM_RING) <= 0) {
                 val max = am.getStreamMaxVolume(AudioManager.STREAM_RING).coerceAtLeast(1)
                 runCatching { am.setStreamVolume(AudioManager.STREAM_RING, (max / 2).coerceAtLeast(1), 0) }

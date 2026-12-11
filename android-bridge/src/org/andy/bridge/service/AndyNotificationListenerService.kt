@@ -36,6 +36,22 @@ class AndyNotificationListenerService : NotificationListenerService() {
             if ((pkg == "org.andy.bridge" || pkg == "org.andy.agentcore") && sbn.id == BROKER_ONGOING_ID) {
                 return true
             }
+            // Native Linux telephony stack (ModemManager1 + omatel-agent + omamobile.call + omaphone)
+            // already surfaces incoming calls, active call controls, and missed call notifications.
+            // Suppress duplicate Android Telecom/Phone call banners so only one native UI appears.
+            if (pkg == "com.android.server.telecom" || pkg == "com.android.phone") {
+                val notif = sbn.notification
+                val ch = notif?.channelId ?: ""
+                val tag = sbn.tag ?: ""
+                if (notif?.category == Notification.CATEGORY_CALL ||
+                    notif?.category == Notification.CATEGORY_MISSED_CALL ||
+                    ch.contains("Telecom", ignoreCase = true) ||
+                    ch.contains("Call", ignoreCase = true) ||
+                    tag.contains("MissedCall", ignoreCase = true)
+                ) {
+                    return true
+                }
+            }
             if (pkg == "android" || pkg == "com.android.systemui") {
                 val notif = sbn.notification
                 val ch = notif?.channelId ?: ""
