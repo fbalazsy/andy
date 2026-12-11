@@ -532,7 +532,7 @@ static void present_staged_frame(AppWin* app) {
     wl_display_flush(app->display);
 
     app->frames_presented++;
-    if (app->frames_presented <= 15 || (app->frames_presented % 20) == 0) {
+    if (app->frames_presented == 2 || app->frames_presented == 5 || (app->frames_presented % 300) == 0) {
         write_frame_stat(app, is_shm, stat_px, w, h, stride);
     }
 }

@@ -60,7 +60,8 @@ object AndyVirtualWindowManager {
     private const val INPUT_MAGIC_LE = 0x49444E41     // 'A','N','D','I'
 
     // Default fallback capacity; dynamically sized per session to max(Display0, requested) RGBA8888
-    private const val MIN_SHM_SLOT_BYTES = 1080 * 2412 * 4 // 10,419,840 bytes (~9.94 MiB per slot; fits both 1080x2412 & 2412x1080)
+    // including 256-byte Adreno GPU rowStride alignment (e.g. 1152*4 = 4608B stride at 1080x2412).
+    private const val MIN_SHM_SLOT_BYTES = 1152 * 2412 * 4 // 11,114,496 bytes (~10.6 MiB per slot)
     private const val MAX_VD_WIDTH = 3200
     private const val MAX_VD_HEIGHT = 3200
 
@@ -460,11 +461,14 @@ object AndyVirtualWindowManager {
                 if (pixelStride != 4 || tightBytes <= 0) return
 
                 val mapped = shmMap
+                val stridedBytes = rowStride * h
+                val lastRowEnd = (h - 1) * rowStride + tightRow
                 if (useShm && mapped != null && tightBytes <= shmSlotBytes) {
                     frameCredits.decrementAndGet()
                     val slot = nextSlot and 1
                     nextSlot = (nextSlot + 1) and 1
                     val baseOff = slot * shmSlotBytes
+                    val outStride: Int
                     synchronized(outLock) {
                         if (!alive.get()) return
                         if (rowStride == tightRow) {
@@ -472,6 +476,16 @@ object AndyVirtualWindowManager {
                             src.limit(tightBytes)
                             mapped.position(baseOff)
                             mapped.put(src)
+                            outStride = tightRow
+                        } else if (stridedBytes <= shmSlotBytes && src.capacity() >= lastRowEnd) {
+                            // Fast single-memcpy strided path: wl_shm_pool_create_buffer natively
+                            // supports arbitrary rowStride, eliminating 2,188 Java per-row copies/frame.
+                            val copyBytes = minOf(stridedBytes, src.capacity())
+                            src.position(0)
+                            src.limit(copyBytes)
+                            mapped.position(baseOff)
+                            mapped.put(src)
+                            outStride = rowStride
                         } else {
                             if (rowBuf.size < tightRow) rowBuf = ByteArray(tightRow)
                             for (y in 0 until h) {
@@ -480,12 +494,13 @@ object AndyVirtualWindowManager {
                                 mapped.position(baseOff + y * tightRow)
                                 mapped.put(rowBuf, 0, tightRow)
                             }
+                            outStride = tightRow
                         }
                         hdrBuf.clear()
                         hdrBuf.putInt(FRAME_SHM_MAGIC_LE)
                         hdrBuf.putInt(w)
                         hdrBuf.putInt(h)
-                        hdrBuf.putInt(tightRow)
+                        hdrBuf.putInt(outStride)
                         hdrBuf.putInt(slot)
                         bufOut.write(hdrBuf.array(), 0, 20)
                         bufOut.flush()
