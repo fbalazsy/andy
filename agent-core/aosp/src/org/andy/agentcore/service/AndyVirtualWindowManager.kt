@@ -729,8 +729,15 @@ object AndyVirtualWindowManager {
                 writeJsonLine(bufOut, ackObj)
             }
 
+            // Remove any stale RecentTasks for `pkg` from previous VirtualDisplay sessions so
+            // multi-instance apps (e.g. Chrome's 5-window hard cap) never accumulate ghost windows
+            // across open/close cycles.
+            removePackageRecentTasks(context, pkg)
+
             // Launch the Android Activity directly onto the VirtualDisplay via top-app proxy.
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            // Never set FLAG_ACTIVITY_MULTIPLE_TASK: multi-instance apps like Chrome have a hard
+            // 5-window cap and would spawn a new persistent window on every VirtualDisplay session.
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val opts = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
             val launched = launchOnDisplay(launchIntent, opts)
             Log.i(TAG, "Launched $pkg onto VirtualDisplay id=$displayId ok=$launched")
@@ -950,7 +957,9 @@ object AndyVirtualWindowManager {
             activeImeNotifiers.remove(pkg)
             activeTaskCallbacks.remove(pkg)
             AndyOrientationBridge.activeInstance?.notifySessionClosed(pkg)
-            // Stop package BEFORE releasing VirtualDisplay so WindowManager never reparents tasks to Display 0
+            // Stop package and remove its RecentTasks BEFORE releasing VirtualDisplay so
+            // WindowManager never reparents tasks to Display 0 or leaks multi-instance windows.
+            removePackageRecentTasks(context, pkg)
             runCatching {
                 val am = context.getSystemService(ActivityManager::class.java)
                 ActivityManager::class.java
@@ -968,6 +977,44 @@ object AndyVirtualWindowManager {
             runCatching { shmFile?.delete() }
             shmMap = null
             Log.i(TAG, "Closed VirtualDisplay session for $pkg")
+        }
+    }
+
+    /**
+     * Removes any stale Android RecentTasks belonging to [pkg] so multi-instance apps
+     * (such as Chrome's 5-window cap) never leak ghost windows across VirtualDisplay sessions.
+     */
+    private fun removePackageRecentTasks(context: Context, pkg: String) {
+        runCatching {
+            val atmCls = Class.forName("android.app.ActivityTaskManager")
+            val iAtm = atmCls.getMethod("getService").invoke(null) ?: return
+            val removeTask = iAtm.javaClass.getMethod("removeTask", Int::class.javaPrimitiveType)
+            val slice = iAtm.javaClass.getMethod(
+                "getRecentTasks",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            ).invoke(iAtm, 64, ActivityManager.RECENT_WITH_EXCLUDED, 0)
+            val list = slice?.javaClass?.getMethod("getList")?.invoke(slice) as? List<*> ?: return
+            var removed = 0
+            for (item in list) {
+                val r = item as? ActivityManager.RecentTaskInfo ?: continue
+                val basePkg = r.baseIntent?.component?.packageName
+                    ?: r.baseIntent?.`package`
+                    ?: r.origActivity?.packageName
+                    ?: r.baseActivity?.packageName
+                if (basePkg == pkg) {
+                    val tid = if (r.persistentId > 0) r.persistentId else r.id
+                    if (tid > 0 && runCatching { removeTask.invoke(iAtm, tid) as? Boolean }.getOrDefault(false) == true) {
+                        removed++
+                    }
+                }
+            }
+            if (removed > 0) {
+                Log.i(TAG, "Removed $removed stale RecentTask(s) for $pkg")
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "removePackageRecentTasks($pkg) failed: ${e.cause?.message ?: e.message}")
         }
     }
 
