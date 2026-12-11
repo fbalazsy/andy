@@ -51,7 +51,9 @@ fn main() -> ExitCode {
         "wifi" => run_wifi_applet(&rest),
         "camera" => run_camera_applet(&rest),
         "status" | "tools" | "launch" | "pay" | "clipboard" | "tether" | "biometric"
-        | "notifications" | "call" | "modem" | "airplane" => run_mcp_cli_applet(&applet, &rest),
+        | "notifications" | "call" | "modem" | "airplane" | "hardware" => {
+            run_mcp_cli_applet(&applet, &rest)
+        }
         "andy-session" | "boot" | "session" => run_session_applet(&rest),
         "andy-dsu" | "dsu" => run_dsu_applet(&rest),
         "andy-activate" | "activate" => run_activate_applet(&rest),
@@ -1221,6 +1223,10 @@ fn run_mcp_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                 "params": { "name": "phone.airplane.set", "arguments": { "enabled": enabled } }
             })
         }
+        "hardware" => serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "phone.hardware.info", "arguments": {} }
+        }),
         "biometric" => {
             let Some(challenge) = args.first() else {
                 eprintln!("Usage: andy biometric <challenge> [title]");

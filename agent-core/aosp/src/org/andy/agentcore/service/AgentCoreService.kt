@@ -33,6 +33,9 @@ import android.util.Base64
 import java.io.ByteArrayOutputStream
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
+import android.view.Display
+import android.view.RoundedCorner
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -1248,6 +1251,7 @@ class AgentCoreService : Service() {
             "phone.sensor.claim" to "Claim or release physical orientation sensor streaming for net.hadess.SensorProxy",
             "phone.camera.list" to "List physical Camera2 sensors and capabilities for libcamera PipelineHandlerAndy",
             "phone.camera.capture" to "Capture an upright hardware-ISP JPEG photo to DCIM/Camera",
+            "phone.hardware.info" to "Read raw physical display geometry (resolution, refresh rate, cutout rects, rounded corners, status bar height) and physical Camera2 sensors",
             "phone.modem.status" to "Read cellular SIM, operator, signal, 5G/LTE tech, and active call state",
             "phone.modem.data_set" to "Enable or disable cellular mobile data via MODIFY_PHONE_STATE",
             "phone.modem.roaming_set" to "Enable or disable cellular data roaming",
@@ -1445,6 +1449,15 @@ class AgentCoreService : Service() {
                 "phone.camera.capture" -> {
                     val res = AndyCamera2Bridge.captureStillJson(this, args)
                     toolOk("Captured ${res.optInt("width")}x${res.optInt("height")} photo -> ${res.optString("path")}", res)
+                }
+                "phone.hardware.info" -> {
+                    val hw = buildHardwareInfoJson()
+                    val disp = hw.optJSONObject("display")
+                    val cams = hw.optJSONArray("cameras")
+                    toolOk(
+                        "${hw.optString("device")}: ${disp?.optInt("widthPx")}x${disp?.optInt("heightPx")}@${disp?.optInt("refreshHz")}Hz, ${cams?.length() ?: 0} cameras",
+                        hw,
+                    )
                 }
                 "phone.bt.set" -> {
                     val powered = if (args.has("powered")) args.getBoolean("powered") else args.getBoolean("enabled")
@@ -2684,6 +2697,73 @@ class AgentCoreService : Service() {
             addr.hostAddress?.let { arr.put(it) }
         }
         return arr
+    }
+
+    private fun buildHardwareInfoJson(): JSONObject {
+        val dm = getSystemService(DisplayManager::class.java)
+        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val mode = display?.mode
+        val widthPx = mode?.physicalWidth ?: resources.displayMetrics.widthPixels
+        val heightPx = mode?.physicalHeight ?: resources.displayMetrics.heightPixels
+        val maxHz = runCatching {
+            display?.supportedModes
+                ?.filter { it.physicalWidth == widthPx && it.physicalHeight == heightPx }
+                ?.maxOfOrNull { it.refreshRate }
+                ?: mode?.refreshRate
+                ?: 60f
+        }.getOrDefault(mode?.refreshRate ?: 60f)
+
+        val cutoutRects = JSONArray()
+        var safeInsetTop = 0
+        var safeInsetBottom = 0
+        var safeInsetLeft = 0
+        var safeInsetRight = 0
+        runCatching {
+            val cutout = display?.cutout
+            if (cutout != null) {
+                safeInsetTop = cutout.safeInsetTop
+                safeInsetBottom = cutout.safeInsetBottom
+                safeInsetLeft = cutout.safeInsetLeft
+                safeInsetRight = cutout.safeInsetRight
+                for (r in cutout.boundingRects) {
+                    cutoutRects.put(
+                        JSONObject()
+                            .put("left", r.left)
+                            .put("top", r.top)
+                            .put("right", r.right)
+                            .put("bottom", r.bottom),
+                    )
+                }
+            }
+        }
+
+        val corners = JSONObject()
+            .put("topLeft", runCatching { display?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0 }.getOrDefault(0))
+            .put("topRight", runCatching { display?.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius ?: 0 }.getOrDefault(0))
+            .put("bottomLeft", runCatching { display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0 }.getOrDefault(0))
+            .put("bottomRight", runCatching { display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0 }.getOrDefault(0))
+
+        val statusBarHeightPx = runCatching {
+            val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) resources.getDimensionPixelSize(resId) else 0
+        }.getOrDefault(0)
+
+        val displayObj = JSONObject()
+            .put("widthPx", widthPx)
+            .put("heightPx", heightPx)
+            .put("refreshHz", Math.round(maxHz))
+            .put("statusBarHeightPx", statusBarHeightPx)
+            .put("safeInsetTop", safeInsetTop)
+            .put("safeInsetBottom", safeInsetBottom)
+            .put("safeInsetLeft", safeInsetLeft)
+            .put("safeInsetRight", safeInsetRight)
+            .put("cutoutRects", cutoutRects)
+            .put("cornerRadiusPx", corners)
+
+        return JSONObject()
+            .put("device", Build.DEVICE ?: "unknown")
+            .put("display", displayObj)
+            .put("cameras", AndyCamera2Bridge.listCamerasJson(this))
     }
 
     private fun toolOk(text: String, structured: Any?): JSONObject {
