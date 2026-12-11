@@ -38,6 +38,7 @@
         <permission name="android.permission.CONTROL_INCALL_EXPERIENCE" />
         <permission name="android.permission.MANAGE_ROLE_HOLDERS" />
         <permission name="android.permission.SEND_SMS" />
+        <permission name="com.qualcomm.permission.USE_QCRIL_MSG_TUNNEL" />
         <permission name="android.permission.ACCESS_MESSAGES_ON_ICC" />
         <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
         <permission name="android.permission.ADD_TRUSTED_DISPLAY" />

@@ -336,6 +336,7 @@ class AndyBridgeService : Service() {
         }
         executor.execute {
             runCatching { Thread.sleep(3000L) }
+            signalModemUiReady()
             ensureCarrierSmsOver3gppFallback()
             logSimSmsDiagnostics()
         }
@@ -533,6 +534,71 @@ class AndyBridgeService : Service() {
         }
         runCatching {
             Settings.Secure.putString(contentResolver, "sms_default_application", packageName)
+        }
+    }
+
+    /**
+     * Signal radio OEM hook tunnel (`QCRIL_EVT_HOOK_SET_ATEL_UI_STATUS = 0x8001A`, payload `1`)
+     * on platforms that ship `com.qualcomm.qcrilmsgtunnel`. When modem power-on optimization is
+     * enabled, the RIL buffers incoming MT SMS until the UI-ready hook is acknowledged.
+     */
+    private fun signalModemUiReady() {
+        runCatching {
+            val intent = android.content.Intent().apply {
+                component = android.content.ComponentName(
+                    "com.qualcomm.qcrilmsgtunnel",
+                    "com.qualcomm.qcrilmsgtunnel.QcrilMsgTunnelService",
+                )
+            }
+            if (packageManager.resolveService(intent, 0) == null) {
+                return
+            }
+            val conn = object : android.content.ServiceConnection {
+                override fun onServiceConnected(
+                    name: android.content.ComponentName?,
+                    service: android.os.IBinder?,
+                ) {
+                    if (service == null) return
+                    executor.execute {
+                        try {
+                            val req = java.nio.ByteBuffer.allocate(17)
+                                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                                .put("QOEMHOOK".toByteArray(Charsets.US_ASCII))
+                                .putInt(0x0008001A)
+                                .putInt(1)
+                                .put(1.toByte())
+                                .array()
+                            val descriptor = "com.qualcomm.qcrilmsgtunnel.IQcrilMsgTunnel"
+                            for (slot in 0..1) {
+                                val data = android.os.Parcel.obtain()
+                                val reply = android.os.Parcel.obtain()
+                                try {
+                                    data.writeInterfaceToken(descriptor)
+                                    data.writeByteArray(req)
+                                    data.writeInt(256)
+                                    data.writeInt(slot)
+                                    service.transact(android.os.IBinder.FIRST_CALL_TRANSACTION, data, reply, 0)
+                                    reply.readException()
+                                    val rc = reply.readInt()
+                                    Log.i(TAG, "signalModemUiReady: slot=$slot SET_ATEL_UI_STATUS(1) rc=$rc")
+                                } catch (t: Throwable) {
+                                    Log.w(TAG, "signalModemUiReady: slot=$slot failed: ${t.message}")
+                                } finally {
+                                    data.recycle()
+                                    reply.recycle()
+                                }
+                            }
+                        } finally {
+                            runCatching { unbindService(this) }
+                        }
+                    }
+                }
+
+                override fun onServiceDisconnected(name: android.content.ComponentName?) {}
+            }
+            bindService(intent, conn, android.content.Context.BIND_AUTO_CREATE)
+        }.onFailure {
+            Log.w(TAG, "signalModemUiReady skipped: ${it.message}")
         }
     }
 
