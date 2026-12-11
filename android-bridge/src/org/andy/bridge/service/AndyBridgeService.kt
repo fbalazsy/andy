@@ -241,6 +241,7 @@ class AndyBridgeService : Service() {
     private var stateReceiver: BroadcastReceiver? = null
     private var packageReceiver: BroadcastReceiver? = null
     private var brightnessObserver: ContentObserver? = null
+    private var smsInboxObserver: ContentObserver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var wifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var telephonyCallback: TelephonyCallback? = null
@@ -552,11 +553,65 @@ class AndyBridgeService : Service() {
                 queued.add(pendingIncomingSms.removeFirst())
             }
         }
-        if (queued.isEmpty()) return
         executor.execute {
             for (smsObj in queued) {
                 broadcastPhoneEvent("sms_received", smsObj)
             }
+            replayUnreadInboxSms()
+        }
+    }
+
+    /**
+     * Replays any unread rows in `content://sms/inbox` (`read=0`) to connected Linux
+     * subscribers and marks them `read=1` once handed off, guaranteeing zero lost SMS
+     * across process restarts, early boot, or alternate TelephonyProvider insertion paths.
+     */
+    private fun replayUnreadInboxSms() {
+        if (!hasSubscribers()) return
+        runCatching {
+            val cols = arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+            )
+            val idsToMark = mutableListOf<Long>()
+            contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                cols,
+                "${Telephony.Sms.READ} = 0",
+                null,
+                "${Telephony.Sms.DATE} ASC",
+            )?.use { cur ->
+                val idIdx = cur.getColumnIndexOrThrow(Telephony.Sms._ID)
+                val addrIdx = cur.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                val bodyIdx = cur.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                val dateIdx = cur.getColumnIndexOrThrow(Telephony.Sms.DATE)
+                while (cur.moveToNext()) {
+                    val rowId = cur.getLong(idIdx)
+                    val sender = cur.getString(addrIdx)?.trim().orEmpty()
+                    val body = cur.getString(bodyIdx).orEmpty()
+                    val ts = cur.getLong(dateIdx)
+                    if (sender.isNotEmpty() || body.isNotEmpty()) {
+                        onIncomingSms(this, sender, body, ts)
+                    }
+                    idsToMark.add(rowId)
+                }
+            }
+            for (rowId in idsToMark) {
+                val cv = android.content.ContentValues().apply {
+                    put(Telephony.Sms.READ, 1)
+                    put(Telephony.Sms.SEEN, 1)
+                }
+                contentResolver.update(
+                    Telephony.Sms.Inbox.CONTENT_URI,
+                    cv,
+                    "${Telephony.Sms._ID} = ?",
+                    arrayOf(rowId.toString()),
+                )
+            }
+        }.onFailure {
+            Log.w(TAG, "replayUnreadInboxSms failed: ${it.message}")
         }
     }
 
@@ -729,6 +784,19 @@ class AndyBridgeService : Service() {
                 obs,
             )
         }.onSuccess { brightnessObserver = obs }
+
+        val smsObs = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                executor.execute { replayUnreadInboxSms() }
+            }
+        }
+        runCatching {
+            contentResolver.registerContentObserver(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                true,
+                smsObs,
+            )
+        }.onSuccess { smsInboxObserver = smsObs }
 
         val cb = object : ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
@@ -976,6 +1044,8 @@ class AndyBridgeService : Service() {
         stateReceiver?.let { runCatching { unregisterReceiver(it) } }
         packageReceiver?.let { runCatching { unregisterReceiver(it) } }
         brightnessObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
+        smsInboxObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
+        smsInboxObserver = null
         networkCallback?.let { cb ->
             runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
         }
