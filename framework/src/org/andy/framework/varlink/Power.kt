@@ -448,21 +448,21 @@ interface PowerService {
     /** Turns battery saver on or off. */
     fun setPowerSave(params: PowerIdl.SetPowerSaveParams, call: CallContext): PowerIdl.SetPowerSaveReply
     /** Reboots the device. */
-    fun reboot(params: PowerIdl.RebootParams, call: CallContext): PowerIdl.RebootReply = throw VarlinkError.notImplemented("org.andy.Power.Reboot")
+    fun reboot(params: PowerIdl.RebootParams, call: CallContext): PowerIdl.RebootReply
     /** Shuts the device down. */
-    fun powerOff(params: PowerIdl.PowerOffParams, call: CallContext): PowerIdl.PowerOffReply = throw VarlinkError.notImplemented("org.andy.Power.PowerOff")
+    fun powerOff(params: PowerIdl.PowerOffParams, call: CallContext): PowerIdl.PowerOffReply
     /** Streams state changes. The first reply carries the current state, every further reply one change. */
     fun monitor(params: PowerIdl.MonitorParams, call: CallContext, emit: (PowerIdl.MonitorReply) -> Boolean): Unit
     /** Returns the active platform power/performance profile. */
-    fun getProfile(params: PowerIdl.GetProfileParams, call: CallContext): PowerIdl.GetProfileReply = throw VarlinkError.notImplemented("org.andy.Power.GetProfile")
+    fun getProfile(params: PowerIdl.GetProfileParams, call: CallContext): PowerIdl.GetProfileReply
     /** Selects the platform power/performance profile. */
-    fun setProfile(params: PowerIdl.SetProfileParams, call: CallContext): PowerIdl.SetProfileReply = throw VarlinkError.notImplemented("org.andy.Power.SetProfile")
+    fun setProfile(params: PowerIdl.SetProfileParams, call: CallContext): PowerIdl.SetProfileReply
     /** Returns overall thermal throttling status and per-zone temperatures. */
-    fun getThermalState(params: PowerIdl.GetThermalStateParams, call: CallContext): PowerIdl.GetThermalStateReply = throw VarlinkError.notImplemented("org.andy.Power.GetThermalState")
+    fun getThermalState(params: PowerIdl.GetThermalStateParams, call: CallContext): PowerIdl.GetThermalStateReply
     /** Acquires a host wake lock preventing suspend while a session task is active. */
-    fun inhibit(params: PowerIdl.InhibitParams, call: CallContext): PowerIdl.InhibitReply = throw VarlinkError.notImplemented("org.andy.Power.Inhibit")
+    fun inhibit(params: PowerIdl.InhibitParams, call: CallContext): PowerIdl.InhibitReply
     /** Releases a previously acquired wake lock cookie. */
-    fun uninhibit(params: PowerIdl.UninhibitParams, call: CallContext): PowerIdl.UninhibitReply = throw VarlinkError.notImplemented("org.andy.Power.Uninhibit")
+    fun uninhibit(params: PowerIdl.UninhibitParams, call: CallContext): PowerIdl.UninhibitReply
     /** Configures an optional battery charge limit percentage (0 disables the limit). */
     fun setChargingLimit(params: PowerIdl.SetChargingLimitParams, call: CallContext): PowerIdl.SetChargingLimitReply = throw VarlinkError.notImplemented("org.andy.Power.SetChargingLimit")
     /** Enables or disables reverse wireless charging where supported. */
@@ -472,7 +472,7 @@ interface PowerService {
 internal class PowerDispatcher(private val impl: PowerService) : InterfaceDispatcher {
     override val name = "org.andy.Power"
     override val version = 1
-    override val methods = mapOf<String, String>("GetBattery" to "implemented", "GetPowerSave" to "implemented", "SetPowerSave" to "implemented", "Reboot" to "planned", "PowerOff" to "planned", "Monitor" to "implemented", "GetProfile" to "planned", "SetProfile" to "planned", "GetThermalState" to "planned", "Inhibit" to "planned", "Uninhibit" to "planned", "SetChargingLimit" to "planned", "SetReverseWireless" to "planned")
+    override val methods = mapOf<String, String>("GetBattery" to "implemented", "GetPowerSave" to "implemented", "SetPowerSave" to "implemented", "Reboot" to "implemented", "PowerOff" to "implemented", "Monitor" to "implemented", "GetProfile" to "implemented", "SetProfile" to "implemented", "GetThermalState" to "implemented", "Inhibit" to "implemented", "Uninhibit" to "implemented", "SetChargingLimit" to "planned", "SetReverseWireless" to "planned")
     override val confirm = setOf<String>("Reboot", "PowerOff")
     override val description = PowerDescription.TEXT
 
@@ -532,12 +532,10 @@ method GetPowerSave() -> (enabled: bool)
 method SetPowerSave(enabled: bool) -> ()
 
 # Reboots the device.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method Reboot() -> ()
 
 # Shuts the device down.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method PowerOff() -> ()
 
@@ -546,23 +544,18 @@ method PowerOff() -> ()
 method Monitor() -> (event: Event)
 
 # Returns the active platform power/performance profile.
-# [planned]
 method GetProfile() -> (profile: PowerProfile)
 
 # Selects the platform power/performance profile.
-# [planned]
 method SetProfile(profile: PowerProfile) -> ()
 
 # Returns overall thermal throttling status and per-zone temperatures.
-# [planned]
 method GetThermalState() -> (thermal: ThermalState)
 
 # Acquires a host wake lock preventing suspend while a session task is active.
-# [planned]
 method Inhibit(who: string, why: string) -> (cookie: int)
 
 # Releases a previously acquired wake lock cookie.
-# [planned]
 method Uninhibit(cookie: int) -> ()
 
 # Configures an optional battery charge limit percentage (0 disables the limit).

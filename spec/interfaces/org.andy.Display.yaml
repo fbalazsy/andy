@@ -80,7 +80,7 @@ methods:
     android:
       api: [android.hardware.display.DisplayManager#getDisplays, android.view.Display#getCutout, android.view.Display#getRoundedCorner]
     authorization: none
-    status: planned
+    status: implemented
   SetRefreshRate:
     description: Sets minimum and peak refresh rate bounds in Hz.
     parameters: {minHz: float, peakHz: float}
@@ -88,7 +88,7 @@ methods:
       api: [android.provider.Settings.System#putFloat]
       permission: [android.permission.WRITE_SETTINGS]
     authorization: none
-    status: planned
+    status: implemented
   SetColorMode:
     description: Selects the active display color mode.
     parameters: {mode: ColorMode}
@@ -96,7 +96,7 @@ methods:
       api: [android.hardware.display.ColorDisplayManager#setColorMode]
       permission: [android.permission.CONTROL_DISPLAY_COLOR_TRANSFORMS]
     authorization: none
-    status: planned
+    status: implemented
   SetNightLight:
     description: Enables or disables night display color temperature transform.
     parameters: {enabled: bool, colorTemperatureK: '?int'}
@@ -104,7 +104,7 @@ methods:
       api: [android.hardware.display.ColorDisplayManager#setNightDisplayActivated, android.hardware.display.ColorDisplayManager#setNightDisplayColorTemperature]
       permission: [android.permission.CONTROL_DISPLAY_COLOR_TRANSFORMS]
     authorization: none
-    status: planned
+    status: implemented
   SetExtraDim:
     description: Enables or disables extra-dim brightness attenuation.
     parameters: {enabled: bool, intensityPercent: '?int'}
@@ -112,7 +112,7 @@ methods:
       api: [android.hardware.display.ColorDisplayManager#setReduceBrightColorsActivated]
       permission: [android.permission.CONTROL_DISPLAY_COLOR_TRANSFORMS]
     authorization: none
-    status: planned
+    status: implemented
   SetAutoBrightness:
     description: Enables or disables adaptive screen brightness.
     parameters: {enabled: bool}
@@ -120,7 +120,7 @@ methods:
       api: [android.provider.Settings.System#putInt]
       permission: [android.permission.WRITE_SETTINGS]
     authorization: none
-    status: planned
+    status: implemented
   SetPowerState:
     description: Requests display power state (on, doze, off).
     parameters: {state: PowerState}
@@ -128,4 +128,4 @@ methods:
       api: [android.os.PowerManager#goToSleep, android.os.PowerManager#wakeUp]
       permission: [android.permission.DEVICE_POWER]
     authorization: none
-    status: planned
+    status: implemented

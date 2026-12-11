@@ -65,6 +65,7 @@ pub struct ProjectionState {
     pub wifi: network::WifiState,
     pub dns_servers: Vec<String>,
     pub bluetooth: bluetooth::State,
+    pub bluetooth_discoverable: bool,
     pub brightness: display::Brightness,
     pub orientation: display::Orientation,
     pub readings: sensors::Readings,
@@ -123,6 +124,7 @@ impl Default for ProjectionState {
                 discovering: false,
                 devices: Vec::new(),
             },
+            bluetooth_discoverable: false,
             brightness: display::Brightness { percent: 0, current: 0, max: 255 },
             orientation: display::Orientation::Undefined,
             readings: sensors::Readings {

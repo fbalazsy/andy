@@ -86,27 +86,27 @@ Linux: ``module-andy-aaudio`` (PipeWire 1.4), ``org.mpris.MediaPlayer2.Player`` 
      - none
      - Sends a media key to the active media session.
    * - ``ListDevices() -> (devices: []AudioDevice)``
-     - planned
+     - implemented
      - none
      - Lists available audio input and output endpoints.
    * - ``SetOutputRoute(route: OutputRoute) -> ()``
-     - planned
+     - implemented
      - none
      - Selects the preferred audio communication/output device route.
    * - ``SetMicMuted(muted: bool) -> ()``
-     - planned
+     - implemented
      - none
      - Sets the system-wide microphone mute state.
    * - ``RequestFocus(usage: Stream, duckable: bool) -> (granted: bool)``
-     - planned
+     - implemented
      - none
      - Requests Android AudioFocus on behalf of a Linux PipeWire stream.
    * - ``AbandonFocus() -> ()``
-     - planned
+     - implemented
      - none
      - Releases previously requested Android AudioFocus.
    * - ``Monitor() -> (event: AudioEvent)``
-     - planned
+     - implemented
      - none
      - Streams volume, ringer, DND, mic-mute and active route changes.
 
@@ -167,35 +167,35 @@ Linux: ``org.bluez`` (BlueZ 5.83)
      - none
      - Streams state changes. The first reply carries the current state, every further reply one change.
    * - ``SetDiscovery(active: bool) -> ()``
-     - planned
+     - implemented
      - none
      - Starts or stops Bluetooth device discovery.
    * - ``SetDiscoverable(discoverable: bool, timeoutSec: ?int) -> ()``
-     - planned
+     - implemented
      - none
      - Controls adapter discoverability with an optional timeout in seconds.
    * - ``Pair(address: string) -> ()``
-     - planned
+     - implemented
      - none
      - Initiates bonding with a remote Bluetooth device.
    * - ``CancelPairing(address: string) -> ()``
-     - planned
+     - implemented
      - none
      - Cancels an in-progress bonding attempt.
    * - ``RemoveDevice(address: string) -> ()``
-     - planned
+     - implemented
      - none
      - Removes bonding information for a remote device.
    * - ``Connect(address: string, profile: ?BtProfile) -> ()``
-     - planned
+     - implemented
      - none
      - Connects to a bonded device (optionally restricted to one profile).
    * - ``Disconnect(address: string, profile: ?BtProfile) -> ()``
-     - planned
+     - implemented
      - none
      - Disconnects a connected device (optionally restricted to one profile).
    * - ``SetAlias(alias: string) -> ()``
-     - planned
+     - implemented
      - none
      - Sets the user-visible adapter alias name.
 
@@ -356,31 +356,31 @@ Linux: ``org.freedesktop.login1.Session`` (systemd 258), ``net.hadess.SensorProx
      - none
      - Streams state changes. The first reply carries the current state, every further reply one change.
    * - ``GetInfo() -> (displays: []DisplayInfo)``
-     - planned
+     - implemented
      - none
      - Returns geometry, refresh rates, HDR/WCG flags, display cutout rectangles and rounded corner radius for active displays.
    * - ``SetRefreshRate(minHz: float, peakHz: float) -> ()``
-     - planned
+     - implemented
      - none
      - Sets minimum and peak refresh rate bounds in Hz.
    * - ``SetColorMode(mode: ColorMode) -> ()``
-     - planned
+     - implemented
      - none
      - Selects the active display color mode.
    * - ``SetNightLight(enabled: bool, colorTemperatureK: ?int) -> ()``
-     - planned
+     - implemented
      - none
      - Enables or disables night display color temperature transform.
    * - ``SetExtraDim(enabled: bool, intensityPercent: ?int) -> ()``
-     - planned
+     - implemented
      - none
      - Enables or disables extra-dim brightness attenuation.
    * - ``SetAutoBrightness(enabled: bool) -> ()``
-     - planned
+     - implemented
      - none
      - Enables or disables adaptive screen brightness.
    * - ``SetPowerState(state: PowerState) -> ()``
-     - planned
+     - implemented
      - none
      - Requests display power state (on, doze, off).
 
@@ -433,23 +433,23 @@ Linux: ``org.sigxcpu.Feedback`` (feedbackd 0.4)
      - Auth
      - Description
    * - ``GetCapabilities() -> (capabilities: Capabilities)``
-     - planned
+     - implemented
      - none
      - Returns actuator presence, amplitude control and supported effects.
    * - ``Vibrate(durationMs: int, amplitude: ?int) -> ()``
-     - planned
+     - implemented
      - none
      - Plays a one-shot vibration of the given duration and optional amplitude (1..255).
    * - ``PlayEffect(effect: Effect) -> ()``
-     - planned
+     - implemented
      - none
      - Plays a predefined tactile effect.
    * - ``PlayWaveform(timingsMs: []int, amplitudes: ?[]int, repeatIndex: ?int) -> ()``
-     - planned
+     - implemented
      - none
      - Plays a timed vibration waveform with optional per-segment amplitudes.
    * - ``Cancel() -> ()``
-     - planned
+     - implemented
      - none
      - Stops any active vibration.
 
@@ -482,7 +482,7 @@ Linux: ``zwp_input_method_v2`` (wayland-protocols)
      - none
      - Destroys a previously created virtual input device.
    * - ``SetWakeGesture(gesture: (single_tap, double_tap), enabled: bool) -> ()``
-     - planned
+     - implemented
      - none
      - Enables or disables touch-to-wake gestures (single tap or double tap).
 
@@ -706,11 +706,11 @@ Linux: ``org.freedesktop.UPower`` (UPower 1.90), ``org.freedesktop.login1.Manage
      - none
      - Turns battery saver on or off.
    * - ``Reboot() -> ()``
-     - planned
+     - implemented
      - confirm
      - Reboots the device.
    * - ``PowerOff() -> ()``
-     - planned
+     - implemented
      - confirm
      - Shuts the device down.
    * - ``Monitor() -> (event: Event)``
@@ -718,23 +718,23 @@ Linux: ``org.freedesktop.UPower`` (UPower 1.90), ``org.freedesktop.login1.Manage
      - none
      - Streams state changes. The first reply carries the current state, every further reply one change.
    * - ``GetProfile() -> (profile: PowerProfile)``
-     - planned
+     - implemented
      - none
      - Returns the active platform power/performance profile.
    * - ``SetProfile(profile: PowerProfile) -> ()``
-     - planned
+     - implemented
      - none
      - Selects the platform power/performance profile.
    * - ``GetThermalState() -> (thermal: ThermalState)``
-     - planned
+     - implemented
      - none
      - Returns overall thermal throttling status and per-zone temperatures.
    * - ``Inhibit(who: string, why: string) -> (cookie: int)``
-     - planned
+     - implemented
      - none
      - Acquires a host wake lock preventing suspend while a session task is active.
    * - ``Uninhibit(cookie: int) -> ()``
-     - planned
+     - implemented
      - none
      - Releases a previously acquired wake lock cookie.
    * - ``SetChargingLimit(limitPercent: int) -> ()``
@@ -996,7 +996,7 @@ Linux: ``org.freedesktop.ModemManager1`` (ModemManager 1.24), ``org.mobian_proje
      - none
      - Debug dump of SIM message storage.
    * - ``ListSims() -> (sims: []SimSlot, defaultVoiceSubId: int, defaultSmsSubId: int, defaultDataSubId: int)``
-     - planned
+     - implemented
      - none
      - Lists physical and eSIM subscription slots with emergency number tables.
    * - ``SetDefaultSub(kind: (voice, sms, data), subId: int) -> ()``
@@ -1008,7 +1008,7 @@ Linux: ``org.freedesktop.ModemManager1`` (ModemManager 1.24), ``org.mobian_proje
      - confirm
      - Unlocks a SIM slot with a PIN code.
    * - ``GetImsState(subId: ?int) -> (ims: ImsState)``
-     - planned
+     - implemented
      - none
      - Returns IMS registration and VoLTE/VoWiFi/VoNR capability state.
    * - ``SetPreferredNetworkMode(subId: ?int, mode: string) -> ()``
@@ -1016,15 +1016,15 @@ Linux: ``org.freedesktop.ModemManager1`` (ModemManager 1.24), ``org.mobian_proje
      - none
      - Sets the preferred cellular radio generation (e.g. nr_lte, lte, wcdma, gsm).
    * - ``HoldCall(id: int, held: bool) -> ()``
-     - planned
+     - implemented
      - none
      - Places an active call on hold or resumes a held call.
    * - ``MergeCalls(id: int) -> ()``
-     - planned
+     - implemented
      - none
      - Merges active and held calls into a multiparty conference.
    * - ``GetSignalMetrics(subId: ?int) -> (signal: SignalMetrics)``
-     - planned
+     - implemented
      - none
      - Returns detailed cellular RF signal strength metrics (dBm, RSRP, RSRQ, SNR).
    * - ``ScanNetworks(subId: ?int) -> (operators: []NetworkOperator)``
@@ -1036,7 +1036,7 @@ Linux: ``org.freedesktop.ModemManager1`` (ModemManager 1.24), ``org.mobian_proje
      - confirm
      - Sends a USSD network request and returns the carrier response text.
    * - ``DeleteSms(id: int) -> ()``
-     - planned
+     - implemented
      - none
      - Deletes an SMS message from Android TelephonyProvider storage.
    * - ``ListApns(subId: ?int) -> (apns: []Apn)``

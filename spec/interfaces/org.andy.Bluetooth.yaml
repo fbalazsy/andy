@@ -47,7 +47,7 @@ methods:
       api: [android.bluetooth.BluetoothAdapter#startDiscovery, android.bluetooth.BluetoothAdapter#cancelDiscovery]
       permission: [android.permission.BLUETOOTH_SCAN]
     authorization: none
-    status: planned
+    status: implemented
   SetDiscoverable:
     description: Controls adapter discoverability with an optional timeout in seconds.
     parameters: {discoverable: bool, timeoutSec: '?int'}
@@ -55,7 +55,7 @@ methods:
       api: [android.bluetooth.BluetoothAdapter#setScanMode]
       permission: [android.permission.BLUETOOTH_PRIVILEGED]
     authorization: none
-    status: planned
+    status: implemented
   Pair:
     description: Initiates bonding with a remote Bluetooth device.
     parameters: {address: string}
@@ -63,7 +63,7 @@ methods:
       api: [android.bluetooth.BluetoothDevice#createBond]
       permission: [android.permission.BLUETOOTH_CONNECT]
     authorization: none
-    status: planned
+    status: implemented
   CancelPairing:
     description: Cancels an in-progress bonding attempt.
     parameters: {address: string}
@@ -71,7 +71,7 @@ methods:
       api: [android.bluetooth.BluetoothDevice#cancelBondProcess]
       permission: [android.permission.BLUETOOTH_PRIVILEGED]
     authorization: none
-    status: planned
+    status: implemented
   RemoveDevice:
     description: Removes bonding information for a remote device.
     parameters: {address: string}
@@ -79,7 +79,7 @@ methods:
       api: [android.bluetooth.BluetoothDevice#removeBond]
       permission: [android.permission.BLUETOOTH_PRIVILEGED]
     authorization: none
-    status: planned
+    status: implemented
   Connect:
     description: Connects to a bonded device (optionally restricted to one profile).
     parameters: {address: string, profile: '?BtProfile'}
@@ -87,7 +87,7 @@ methods:
       api: [android.bluetooth.BluetoothAdapter#connectAllEnabledProfiles]
       permission: [android.permission.BLUETOOTH_PRIVILEGED]
     authorization: none
-    status: planned
+    status: implemented
   Disconnect:
     description: Disconnects a connected device (optionally restricted to one profile).
     parameters: {address: string, profile: '?BtProfile'}
@@ -95,7 +95,7 @@ methods:
       api: [android.bluetooth.BluetoothAdapter#disconnectAllEnabledProfiles]
       permission: [android.permission.BLUETOOTH_PRIVILEGED]
     authorization: none
-    status: planned
+    status: implemented
   SetAlias:
     description: Sets the user-visible adapter alias name.
     parameters: {alias: string}
@@ -103,4 +103,4 @@ methods:
       api: [android.bluetooth.BluetoothAdapter#setName]
       permission: [android.permission.BLUETOOTH_CONNECT]
     authorization: none
-    status: planned
+    status: implemented

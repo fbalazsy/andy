@@ -22,33 +22,25 @@ method SetPowered(powered: bool) -> ()
 method Monitor() -> (event: Event)
 
 # Starts or stops Bluetooth device discovery.
-# [planned]
 method SetDiscovery(active: bool) -> ()
 
 # Controls adapter discoverability with an optional timeout in seconds.
-# [planned]
 method SetDiscoverable(discoverable: bool, timeoutSec: ?int) -> ()
 
 # Initiates bonding with a remote Bluetooth device.
-# [planned]
 method Pair(address: string) -> ()
 
 # Cancels an in-progress bonding attempt.
-# [planned]
 method CancelPairing(address: string) -> ()
 
 # Removes bonding information for a remote device.
-# [planned]
 method RemoveDevice(address: string) -> ()
 
 # Connects to a bonded device (optionally restricted to one profile).
-# [planned]
 method Connect(address: string, profile: ?BtProfile) -> ()
 
 # Disconnects a connected device (optionally restricted to one profile).
-# [planned]
 method Disconnect(address: string, profile: ?BtProfile) -> ()
 
 # Sets the user-visible adapter alias name.
-# [planned]
 method SetAlias(alias: string) -> ()

@@ -73,7 +73,6 @@ method Monitor() -> (event: Event)
 method GetSmsDiagnostics() -> ()
 
 # Lists physical and eSIM subscription slots with emergency number tables.
-# [planned]
 method ListSims() -> (sims: []SimSlot, defaultVoiceSubId: int, defaultSmsSubId: int, defaultDataSubId: int)
 
 # Sets default voice, SMS or mobile-data SIM subscription ID.
@@ -86,7 +85,6 @@ method SetDefaultSub(kind: (voice, sms, data), subId: int) -> ()
 method UnlockSimPin(slotIndex: int, pin: string) -> (remainingRetries: int)
 
 # Returns IMS registration and VoLTE/VoWiFi/VoNR capability state.
-# [planned]
 method GetImsState(subId: ?int) -> (ims: ImsState)
 
 # Sets the preferred cellular radio generation (e.g. nr_lte, lte, wcdma, gsm).
@@ -94,15 +92,12 @@ method GetImsState(subId: ?int) -> (ims: ImsState)
 method SetPreferredNetworkMode(subId: ?int, mode: string) -> ()
 
 # Places an active call on hold or resumes a held call.
-# [planned]
 method HoldCall(id: int, held: bool) -> ()
 
 # Merges active and held calls into a multiparty conference.
-# [planned]
 method MergeCalls(id: int) -> ()
 
 # Returns detailed cellular RF signal strength metrics (dBm, RSRP, RSRQ, SNR).
-# [planned]
 method GetSignalMetrics(subId: ?int) -> (signal: SignalMetrics)
 
 # Scans for available cellular network operators.
@@ -115,7 +110,6 @@ method ScanNetworks(subId: ?int) -> (operators: []NetworkOperator)
 method SendUssd(code: string, subId: ?int) -> (response: string)
 
 # Deletes an SMS message from Android TelephonyProvider storage.
-# [planned]
 method DeleteSms(id: int) -> ()
 
 # Lists configured cellular Access Point Names for a subscription.

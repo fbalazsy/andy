@@ -185,6 +185,45 @@ class AndyInCallService : InCallService() {
             }
             return true
         }
+
+        fun holdCall(id: Long, held: Boolean): Boolean {
+            val target = trackedCalls.firstOrNull { callIds[it] == id }
+                ?: if (id == 0L) {
+                    trackedCalls.firstOrNull {
+                        @Suppress("DEPRECATION")
+                        val s = it.state
+                        s == Call.STATE_ACTIVE || s == Call.STATE_HOLDING
+                    }
+                } else null
+                ?: return false
+            return runCatching {
+                if (held) target.hold() else target.unhold()
+                true
+            }.getOrDefault(false)
+        }
+
+        fun mergeCalls(id: Long): Boolean {
+            val primary = trackedCalls.firstOrNull { callIds[it] == id }
+                ?: trackedCalls.firstOrNull {
+                    @Suppress("DEPRECATION")
+                    it.state == Call.STATE_ACTIVE
+                }
+                ?: return false
+            val other = primary.conferenceableCalls.firstOrNull()
+                ?: trackedCalls.firstOrNull {
+                    @Suppress("DEPRECATION")
+                    it !== primary && (it.state == Call.STATE_HOLDING || it.state == Call.STATE_ACTIVE)
+                }
+            return runCatching {
+                if (other != null) {
+                    primary.conference(other)
+                    true
+                } else {
+                    primary.mergeConference()
+                    true
+                }
+            }.getOrDefault(false)
+        }
     }
 
     private var proximityLock: PowerManager.WakeLock? = null

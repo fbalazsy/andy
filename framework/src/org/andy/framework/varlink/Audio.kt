@@ -461,23 +461,23 @@ interface AudioService {
     /** Sends a media key to the active media session. */
     fun sendMediaKey(params: AudioIdl.SendMediaKeyParams, call: CallContext): AudioIdl.SendMediaKeyReply
     /** Lists available audio input and output endpoints. */
-    fun listDevices(params: AudioIdl.ListDevicesParams, call: CallContext): AudioIdl.ListDevicesReply = throw VarlinkError.notImplemented("org.andy.Audio.ListDevices")
+    fun listDevices(params: AudioIdl.ListDevicesParams, call: CallContext): AudioIdl.ListDevicesReply
     /** Selects the preferred audio communication/output device route. */
-    fun setOutputRoute(params: AudioIdl.SetOutputRouteParams, call: CallContext): AudioIdl.SetOutputRouteReply = throw VarlinkError.notImplemented("org.andy.Audio.SetOutputRoute")
+    fun setOutputRoute(params: AudioIdl.SetOutputRouteParams, call: CallContext): AudioIdl.SetOutputRouteReply
     /** Sets the system-wide microphone mute state. */
-    fun setMicMuted(params: AudioIdl.SetMicMutedParams, call: CallContext): AudioIdl.SetMicMutedReply = throw VarlinkError.notImplemented("org.andy.Audio.SetMicMuted")
+    fun setMicMuted(params: AudioIdl.SetMicMutedParams, call: CallContext): AudioIdl.SetMicMutedReply
     /** Requests Android AudioFocus on behalf of a Linux PipeWire stream. */
-    fun requestFocus(params: AudioIdl.RequestFocusParams, call: CallContext): AudioIdl.RequestFocusReply = throw VarlinkError.notImplemented("org.andy.Audio.RequestFocus")
+    fun requestFocus(params: AudioIdl.RequestFocusParams, call: CallContext): AudioIdl.RequestFocusReply
     /** Releases previously requested Android AudioFocus. */
-    fun abandonFocus(params: AudioIdl.AbandonFocusParams, call: CallContext): AudioIdl.AbandonFocusReply = throw VarlinkError.notImplemented("org.andy.Audio.AbandonFocus")
+    fun abandonFocus(params: AudioIdl.AbandonFocusParams, call: CallContext): AudioIdl.AbandonFocusReply
     /** Streams volume, ringer, DND, mic-mute and active route changes. */
-    fun monitor(params: AudioIdl.MonitorParams, call: CallContext, emit: (AudioIdl.MonitorReply) -> Boolean): Unit = throw VarlinkError.notImplemented("org.andy.Audio.Monitor")
+    fun monitor(params: AudioIdl.MonitorParams, call: CallContext, emit: (AudioIdl.MonitorReply) -> Boolean): Unit
 }
 
 internal class AudioDispatcher(private val impl: AudioService) : InterfaceDispatcher {
     override val name = "org.andy.Audio"
     override val version = 1
-    override val methods = mapOf<String, String>("GetVolume" to "implemented", "SetVolume" to "implemented", "GetRinger" to "implemented", "SetRinger" to "implemented", "SendMediaKey" to "implemented", "ListDevices" to "planned", "SetOutputRoute" to "planned", "SetMicMuted" to "planned", "RequestFocus" to "planned", "AbandonFocus" to "planned", "Monitor" to "planned")
+    override val methods = mapOf<String, String>("GetVolume" to "implemented", "SetVolume" to "implemented", "GetRinger" to "implemented", "SetRinger" to "implemented", "SendMediaKey" to "implemented", "ListDevices" to "implemented", "SetOutputRoute" to "implemented", "SetMicMuted" to "implemented", "RequestFocus" to "implemented", "AbandonFocus" to "implemented", "Monitor" to "implemented")
     override val confirm = setOf<String>()
     override val description = AudioDescription.TEXT
 
@@ -541,27 +541,21 @@ method SetRinger(mode: ?RingerMode, doNotDisturb: ?bool, vibrateOnRing: ?bool, h
 method SendMediaKey(key: MediaKey) -> ()
 
 # Lists available audio input and output endpoints.
-# [planned]
 method ListDevices() -> (devices: []AudioDevice)
 
 # Selects the preferred audio communication/output device route.
-# [planned]
 method SetOutputRoute(route: OutputRoute) -> ()
 
 # Sets the system-wide microphone mute state.
-# [planned]
 method SetMicMuted(muted: bool) -> ()
 
 # Requests Android AudioFocus on behalf of a Linux PipeWire stream.
-# [planned]
 method RequestFocus(usage: Stream, duckable: bool) -> (granted: bool)
 
 # Releases previously requested Android AudioFocus.
-# [planned]
 method AbandonFocus() -> ()
 
 # Streams volume, ringer, DND, mic-mute and active route changes.
-# [planned]
 # Call with more=true.
 method Monitor() -> (event: AudioEvent)
 """

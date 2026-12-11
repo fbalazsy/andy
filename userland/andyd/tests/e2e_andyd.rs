@@ -463,6 +463,117 @@ async fn e2e_fdo_networkmanager_wifi_and_login1_torch_bridge() {
 }
 
 #[tokio::test]
+async fn e2e_fdo_bluez_adapter_and_device_methods() {
+    let bus = PrivateDbus::start();
+    let dir = tempfile::tempdir().unwrap();
+    let fw_sock = dir.path().join("org.andy.Framework");
+    let fw_calls = Arc::new(Mutex::new(Vec::new()));
+    let _fw = spawn_varlink_mock(fw_sock.clone(), fw_calls.clone(), default_mock_handler);
+
+    let mut cfg = AndydConfig::default_local("phone-bt");
+    cfg.dbus_address = Some(bus.address.clone());
+    cfg.framework_socket = fw_sock;
+    cfg.enable_projections = true;
+
+    let handle = AndydHandle::start(cfg).await.expect("start andyd");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+
+    let client = zbus::connection::Builder::address(bus.address.as_str())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+
+    let adapter = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.bluez")
+        .unwrap()
+        .path(PATH_BLUEZ_ADAPTER)
+        .unwrap()
+        .interface("org.bluez.Adapter1")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+
+    // StartDiscovery / StopDiscovery
+    adapter.call::<_, _, ()>("StartDiscovery", &()).await.unwrap();
+    let discovering: bool = adapter.get_property("Discovering").await.unwrap();
+    assert!(discovering);
+    adapter.call::<_, _, ()>("StopDiscovery", &()).await.unwrap();
+    let discovering_after: bool = adapter.get_property("Discovering").await.unwrap();
+    assert!(!discovering_after);
+
+    // Alias property setter
+    adapter.set_property("Alias", "my-andy-phone").await.unwrap();
+    let alias: String = adapter.get_property("Alias").await.unwrap();
+    assert_eq!(alias, "my-andy-phone");
+
+    // Discoverable property getter / setter
+    let disc_initial: bool = adapter.get_property("Discoverable").await.unwrap();
+    assert!(!disc_initial);
+    adapter.set_property("Discoverable", true).await.unwrap();
+    let disc_after: bool = adapter.get_property("Discoverable").await.unwrap();
+    assert!(disc_after);
+
+    // Device1 methods on 02:00:00:00:00:11
+    let dev_path = format!("{PATH_BLUEZ_ADAPTER}/dev_02_00_00_00_00_11");
+    let dev = Proxy::new(&client, "org.bluez", dev_path.as_str(), "org.bluez.Device1")
+        .await
+        .unwrap();
+    dev.call::<_, _, ()>("Pair", &()).await.unwrap();
+    dev.call::<_, _, ()>("CancelPairing", &()).await.unwrap();
+    dev.call::<_, _, ()>("Connect", &()).await.unwrap();
+    dev.call::<_, _, ()>("Disconnect", &()).await.unwrap();
+
+    // Adapter1.RemoveDevice
+    let dev_op = OwnedObjectPath::try_from(dev_path.as_str()).unwrap();
+    adapter
+        .call::<_, _, ()>("RemoveDevice", &(dev_op,))
+        .await
+        .unwrap();
+
+    // Invalid device path should fail with InvalidArgs
+    let bad_op = OwnedObjectPath::try_from("/org/bluez/hci0/not_a_device").unwrap();
+    assert!(adapter
+        .call::<_, _, ()>("RemoveDevice", &(bad_op,))
+        .await
+        .is_err());
+
+    // Verify all Varlink calls and parameters recorded by the mock server
+    let calls = fw_calls.lock().await;
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.SetDiscovery" && p == &json!({ "active": true })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.SetDiscovery" && p == &json!({ "active": false })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.SetAlias" && p == &json!({ "alias": "my-andy-phone" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.SetDiscoverable" && p == &json!({ "discoverable": true })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.Pair" && p == &json!({ "address": "02:00:00:00:00:11" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.CancelPairing" && p == &json!({ "address": "02:00:00:00:00:11" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.Connect" && p == &json!({ "address": "02:00:00:00:00:11" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.Disconnect" && p == &json!({ "address": "02:00:00:00:00:11" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.RemoveDevice" && p == &json!({ "address": "02:00:00:00:00:11" })
+    }));
+
+    handle.stop().await;
+}
+
+#[tokio::test]
 async fn e2e_fdo_modemmanager1_voice_and_sms_bridge() {
     let bus = PrivateDbus::start();
     let dir = tempfile::tempdir().unwrap();

@@ -33,7 +33,7 @@ methods:
     android:
       api: [android.os.VibratorManager#getDefaultVibrator, android.os.Vibrator#hasVibrator, android.os.Vibrator#hasAmplitudeControl]
     authorization: none
-    status: planned
+    status: implemented
   Vibrate:
     description: Plays a one-shot vibration of the given duration and optional amplitude (1..255).
     parameters: {durationMs: int, amplitude: '?int'}
@@ -41,7 +41,7 @@ methods:
       api: [android.os.VibrationEffect#createOneShot, android.os.Vibrator#vibrate]
       permission: [android.permission.VIBRATE]
     authorization: none
-    status: planned
+    status: implemented
   PlayEffect:
     description: Plays a predefined tactile effect.
     parameters: {effect: Effect}
@@ -49,7 +49,7 @@ methods:
       api: [android.os.VibrationEffect#createPredefined, android.os.Vibrator#vibrate]
       permission: [android.permission.VIBRATE]
     authorization: none
-    status: planned
+    status: implemented
   PlayWaveform:
     description: Plays a timed vibration waveform with optional per-segment amplitudes.
     parameters: {timingsMs: '[]int', amplitudes: '?[]int', repeatIndex: '?int'}
@@ -57,11 +57,11 @@ methods:
       api: [android.os.VibrationEffect#createWaveform, android.os.Vibrator#vibrate]
       permission: [android.permission.VIBRATE]
     authorization: none
-    status: planned
+    status: implemented
   Cancel:
     description: Stops any active vibration.
     android:
       api: [android.os.Vibrator#cancel]
       permission: [android.permission.VIBRATE]
     authorization: none
-    status: planned
+    status: implemented

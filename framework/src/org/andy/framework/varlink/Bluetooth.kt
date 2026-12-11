@@ -328,27 +328,27 @@ interface BluetoothService {
     /** Streams state changes. The first reply carries the current state, every further reply one change. */
     fun monitor(params: BluetoothIdl.MonitorParams, call: CallContext, emit: (BluetoothIdl.MonitorReply) -> Boolean): Unit
     /** Starts or stops Bluetooth device discovery. */
-    fun setDiscovery(params: BluetoothIdl.SetDiscoveryParams, call: CallContext): BluetoothIdl.SetDiscoveryReply = throw VarlinkError.notImplemented("org.andy.Bluetooth.SetDiscovery")
+    fun setDiscovery(params: BluetoothIdl.SetDiscoveryParams, call: CallContext): BluetoothIdl.SetDiscoveryReply
     /** Controls adapter discoverability with an optional timeout in seconds. */
-    fun setDiscoverable(params: BluetoothIdl.SetDiscoverableParams, call: CallContext): BluetoothIdl.SetDiscoverableReply = throw VarlinkError.notImplemented("org.andy.Bluetooth.SetDiscoverable")
+    fun setDiscoverable(params: BluetoothIdl.SetDiscoverableParams, call: CallContext): BluetoothIdl.SetDiscoverableReply
     /** Initiates bonding with a remote Bluetooth device. */
-    fun pair(params: BluetoothIdl.PairParams, call: CallContext): BluetoothIdl.PairReply = throw VarlinkError.notImplemented("org.andy.Bluetooth.Pair")
+    fun pair(params: BluetoothIdl.PairParams, call: CallContext): BluetoothIdl.PairReply
     /** Cancels an in-progress bonding attempt. */
-    fun cancelPairing(params: BluetoothIdl.CancelPairingParams, call: CallContext): BluetoothIdl.CancelPairingReply = throw VarlinkError.notImplemented("org.andy.Bluetooth.CancelPairing")
+    fun cancelPairing(params: BluetoothIdl.CancelPairingParams, call: CallContext): BluetoothIdl.CancelPairingReply
     /** Removes bonding information for a remote device. */
-    fun removeDevice(params: BluetoothIdl.RemoveDeviceParams, call: CallContext): BluetoothIdl.RemoveDeviceReply = throw VarlinkError.notImplemented("org.andy.Bluetooth.RemoveDevice")
+    fun removeDevice(params: BluetoothIdl.RemoveDeviceParams, call: CallContext): BluetoothIdl.RemoveDeviceReply
     /** Connects to a bonded device (optionally restricted to one profile). */
-    fun connect(params: BluetoothIdl.ConnectParams, call: CallContext): BluetoothIdl.ConnectReply = throw VarlinkError.notImplemented("org.andy.Bluetooth.Connect")
+    fun connect(params: BluetoothIdl.ConnectParams, call: CallContext): BluetoothIdl.ConnectReply
     /** Disconnects a connected device (optionally restricted to one profile). */
-    fun disconnect(params: BluetoothIdl.DisconnectParams, call: CallContext): BluetoothIdl.DisconnectReply = throw VarlinkError.notImplemented("org.andy.Bluetooth.Disconnect")
+    fun disconnect(params: BluetoothIdl.DisconnectParams, call: CallContext): BluetoothIdl.DisconnectReply
     /** Sets the user-visible adapter alias name. */
-    fun setAlias(params: BluetoothIdl.SetAliasParams, call: CallContext): BluetoothIdl.SetAliasReply = throw VarlinkError.notImplemented("org.andy.Bluetooth.SetAlias")
+    fun setAlias(params: BluetoothIdl.SetAliasParams, call: CallContext): BluetoothIdl.SetAliasReply
 }
 
 internal class BluetoothDispatcher(private val impl: BluetoothService) : InterfaceDispatcher {
     override val name = "org.andy.Bluetooth"
     override val version = 1
-    override val methods = mapOf<String, String>("SetPowered" to "implemented", "Monitor" to "implemented", "SetDiscovery" to "planned", "SetDiscoverable" to "planned", "Pair" to "planned", "CancelPairing" to "planned", "RemoveDevice" to "planned", "Connect" to "planned", "Disconnect" to "planned", "SetAlias" to "planned")
+    override val methods = mapOf<String, String>("SetPowered" to "implemented", "Monitor" to "implemented", "SetDiscovery" to "implemented", "SetDiscoverable" to "implemented", "Pair" to "implemented", "CancelPairing" to "implemented", "RemoveDevice" to "implemented", "Connect" to "implemented", "Disconnect" to "implemented", "SetAlias" to "implemented")
     override val confirm = setOf<String>()
     override val description = BluetoothDescription.TEXT
 
@@ -395,35 +395,27 @@ method SetPowered(powered: bool) -> ()
 method Monitor() -> (event: Event)
 
 # Starts or stops Bluetooth device discovery.
-# [planned]
 method SetDiscovery(active: bool) -> ()
 
 # Controls adapter discoverability with an optional timeout in seconds.
-# [planned]
 method SetDiscoverable(discoverable: bool, timeoutSec: ?int) -> ()
 
 # Initiates bonding with a remote Bluetooth device.
-# [planned]
 method Pair(address: string) -> ()
 
 # Cancels an in-progress bonding attempt.
-# [planned]
 method CancelPairing(address: string) -> ()
 
 # Removes bonding information for a remote device.
-# [planned]
 method RemoveDevice(address: string) -> ()
 
 # Connects to a bonded device (optionally restricted to one profile).
-# [planned]
 method Connect(address: string, profile: ?BtProfile) -> ()
 
 # Disconnects a connected device (optionally restricted to one profile).
-# [planned]
 method Disconnect(address: string, profile: ?BtProfile) -> ()
 
 # Sets the user-visible adapter alias name.
-# [planned]
 method SetAlias(alias: string) -> ()
 """
 }

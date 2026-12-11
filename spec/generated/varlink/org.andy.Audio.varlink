@@ -38,26 +38,20 @@ method SetRinger(mode: ?RingerMode, doNotDisturb: ?bool, vibrateOnRing: ?bool, h
 method SendMediaKey(key: MediaKey) -> ()
 
 # Lists available audio input and output endpoints.
-# [planned]
 method ListDevices() -> (devices: []AudioDevice)
 
 # Selects the preferred audio communication/output device route.
-# [planned]
 method SetOutputRoute(route: OutputRoute) -> ()
 
 # Sets the system-wide microphone mute state.
-# [planned]
 method SetMicMuted(muted: bool) -> ()
 
 # Requests Android AudioFocus on behalf of a Linux PipeWire stream.
-# [planned]
 method RequestFocus(usage: Stream, duckable: bool) -> (granted: bool)
 
 # Releases previously requested Android AudioFocus.
-# [planned]
 method AbandonFocus() -> ()
 
 # Streams volume, ringer, DND, mic-mute and active route changes.
-# [planned]
 # Call with more=true.
 method Monitor() -> (event: AudioEvent)

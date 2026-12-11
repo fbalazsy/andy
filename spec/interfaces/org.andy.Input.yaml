@@ -43,4 +43,4 @@ methods:
       api: [android.provider.Settings.Secure#putInt]
       permission: [android.permission.WRITE_SECURE_SETTINGS]
     authorization: none
-    status: planned
+    status: implemented

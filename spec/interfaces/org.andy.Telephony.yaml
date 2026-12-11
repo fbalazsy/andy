@@ -161,7 +161,7 @@ methods:
       api: [android.telephony.SubscriptionManager#getActiveSubscriptionInfoList]
       permission: [android.permission.READ_PHONE_STATE]
     authorization: none
-    status: planned
+    status: implemented
   SetDefaultSub:
     description: Sets default voice, SMS or mobile-data SIM subscription ID.
     parameters: {kind: '(voice, sms, data)', subId: int}
@@ -187,7 +187,7 @@ methods:
       api: [android.telephony.ims.ImsMmTelManager]
       permission: [android.permission.READ_PRIVILEGED_PHONE_STATE]
     authorization: none
-    status: planned
+    status: implemented
   SetPreferredNetworkMode:
     description: Sets the preferred cellular radio generation (e.g. nr_lte, lte, wcdma, gsm).
     parameters: {subId: '?int', mode: string}
@@ -203,7 +203,7 @@ methods:
     android:
       api: [android.telecom.Call#hold, android.telecom.Call#unhold]
     authorization: none
-    status: planned
+    status: implemented
   MergeCalls:
     description: Merges active and held calls into a multiparty conference.
     parameters: {id: int}
@@ -211,7 +211,7 @@ methods:
     android:
       api: [android.telecom.Call#conference]
     authorization: none
-    status: planned
+    status: implemented
   GetSignalMetrics:
     description: Returns detailed cellular RF signal strength metrics (dBm, RSRP, RSRQ, SNR).
     parameters: {subId: '?int'}
@@ -220,7 +220,7 @@ methods:
       api: [android.telephony.TelephonyManager#getSignalStrength]
       permission: [android.permission.READ_PHONE_STATE]
     authorization: none
-    status: planned
+    status: implemented
   ScanNetworks:
     description: Scans for available cellular network operators.
     parameters: {subId: '?int'}
@@ -246,7 +246,7 @@ methods:
       api: [android.content.ContentResolver#delete]
       permission: [android.permission.WRITE_SMS]
     authorization: none
-    status: planned
+    status: implemented
   ListApns:
     description: Lists configured cellular Access Point Names for a subscription.
     parameters: {subId: '?int'}

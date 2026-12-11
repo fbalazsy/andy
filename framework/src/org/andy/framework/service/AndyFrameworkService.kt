@@ -60,6 +60,7 @@ import org.andy.framework.impl.Confirmations
 import org.andy.framework.impl.ContactsServiceImpl
 import org.andy.framework.impl.DisplayServiceImpl
 import org.andy.framework.impl.FrameworkServiceImpl
+import org.andy.framework.impl.HapticsServiceImpl
 import org.andy.framework.impl.InputServiceImpl
 import org.andy.framework.impl.LocationServiceImpl
 import org.andy.framework.impl.NetworkServiceImpl
@@ -269,7 +270,7 @@ class AndyFrameworkService : Service() {
             contacts = ContactsServiceImpl(this),
             display = DisplayServiceImpl(this).also { display = it },
             framework = FrameworkServiceImpl { server },
-            haptics = object : HapticsService {},
+            haptics = HapticsServiceImpl(this),
             input = InputServiceImpl(this),
             lights = object : LightsService {},
             location = LocationServiceImpl(this),

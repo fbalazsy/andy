@@ -17,5 +17,4 @@ method CreateDevice(name: string, kind: (keyboard, pointer, touch, stylus, gamep
 method DestroyDevice(id: int) -> ()
 
 # Enables or disables touch-to-wake gestures (single tap or double tap).
-# [planned]
 method SetWakeGesture(gesture: (single_tap, double_tap), enabled: bool) -> ()

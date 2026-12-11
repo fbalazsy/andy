@@ -163,21 +163,21 @@ object HapticsIdl {
 /** Implemented by the framework component; one method per `org.andy.Haptics` method. */
 interface HapticsService {
     /** Returns actuator presence, amplitude control and supported effects. */
-    fun getCapabilities(params: HapticsIdl.GetCapabilitiesParams, call: CallContext): HapticsIdl.GetCapabilitiesReply = throw VarlinkError.notImplemented("org.andy.Haptics.GetCapabilities")
+    fun getCapabilities(params: HapticsIdl.GetCapabilitiesParams, call: CallContext): HapticsIdl.GetCapabilitiesReply
     /** Plays a one-shot vibration of the given duration and optional amplitude (1..255). */
-    fun vibrate(params: HapticsIdl.VibrateParams, call: CallContext): HapticsIdl.VibrateReply = throw VarlinkError.notImplemented("org.andy.Haptics.Vibrate")
+    fun vibrate(params: HapticsIdl.VibrateParams, call: CallContext): HapticsIdl.VibrateReply
     /** Plays a predefined tactile effect. */
-    fun playEffect(params: HapticsIdl.PlayEffectParams, call: CallContext): HapticsIdl.PlayEffectReply = throw VarlinkError.notImplemented("org.andy.Haptics.PlayEffect")
+    fun playEffect(params: HapticsIdl.PlayEffectParams, call: CallContext): HapticsIdl.PlayEffectReply
     /** Plays a timed vibration waveform with optional per-segment amplitudes. */
-    fun playWaveform(params: HapticsIdl.PlayWaveformParams, call: CallContext): HapticsIdl.PlayWaveformReply = throw VarlinkError.notImplemented("org.andy.Haptics.PlayWaveform")
+    fun playWaveform(params: HapticsIdl.PlayWaveformParams, call: CallContext): HapticsIdl.PlayWaveformReply
     /** Stops any active vibration. */
-    fun cancel(params: HapticsIdl.CancelParams, call: CallContext): HapticsIdl.CancelReply = throw VarlinkError.notImplemented("org.andy.Haptics.Cancel")
+    fun cancel(params: HapticsIdl.CancelParams, call: CallContext): HapticsIdl.CancelReply
 }
 
 internal class HapticsDispatcher(private val impl: HapticsService) : InterfaceDispatcher {
     override val name = "org.andy.Haptics"
     override val version = 1
-    override val methods = mapOf<String, String>("GetCapabilities" to "planned", "Vibrate" to "planned", "PlayEffect" to "planned", "PlayWaveform" to "planned", "Cancel" to "planned")
+    override val methods = mapOf<String, String>("GetCapabilities" to "implemented", "Vibrate" to "implemented", "PlayEffect" to "implemented", "PlayWaveform" to "implemented", "Cancel" to "implemented")
     override val confirm = setOf<String>()
     override val description = HapticsDescription.TEXT
 
@@ -211,23 +211,18 @@ type Effect (click, double_click, tick, heavy_click, thud, pop)
 type Capabilities (hasVibrator: bool, hasAmplitudeControl: bool, supportedEffects: []Effect)
 
 # Returns actuator presence, amplitude control and supported effects.
-# [planned]
 method GetCapabilities() -> (capabilities: Capabilities)
 
 # Plays a one-shot vibration of the given duration and optional amplitude (1..255).
-# [planned]
 method Vibrate(durationMs: int, amplitude: ?int) -> ()
 
 # Plays a predefined tactile effect.
-# [planned]
 method PlayEffect(effect: Effect) -> ()
 
 # Plays a timed vibration waveform with optional per-segment amplitudes.
-# [planned]
 method PlayWaveform(timingsMs: []int, amplitudes: ?[]int, repeatIndex: ?int) -> ()
 
 # Stops any active vibration.
-# [planned]
 method Cancel() -> ()
 """
 }

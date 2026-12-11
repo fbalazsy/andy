@@ -148,13 +148,13 @@ interface InputService {
     /** Destroys a previously created virtual input device. */
     fun destroyDevice(params: InputIdl.DestroyDeviceParams, call: CallContext): InputIdl.DestroyDeviceReply = throw VarlinkError.notImplemented("org.andy.Input.DestroyDevice")
     /** Enables or disables touch-to-wake gestures (single tap or double tap). */
-    fun setWakeGesture(params: InputIdl.SetWakeGestureParams, call: CallContext): InputIdl.SetWakeGestureReply = throw VarlinkError.notImplemented("org.andy.Input.SetWakeGesture")
+    fun setWakeGesture(params: InputIdl.SetWakeGestureParams, call: CallContext): InputIdl.SetWakeGestureReply
 }
 
 internal class InputDispatcher(private val impl: InputService) : InterfaceDispatcher {
     override val name = "org.andy.Input"
     override val version = 1
-    override val methods = mapOf<String, String>("TypeText" to "implemented", "CreateDevice" to "planned", "DestroyDevice" to "planned", "SetWakeGesture" to "planned")
+    override val methods = mapOf<String, String>("TypeText" to "implemented", "CreateDevice" to "planned", "DestroyDevice" to "planned", "SetWakeGesture" to "implemented")
     override val confirm = setOf<String>()
     override val description = InputDescription.TEXT
 
@@ -190,7 +190,6 @@ method CreateDevice(name: string, kind: (keyboard, pointer, touch, stylus, gamep
 method DestroyDevice(id: int) -> ()
 
 # Enables or disables touch-to-wake gestures (single tap or double tap).
-# [planned]
 method SetWakeGesture(gesture: (single_tap, double_tap), enabled: bool) -> ()
 """
 }

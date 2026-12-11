@@ -441,25 +441,25 @@ interface DisplayService {
     /** Streams state changes. The first reply carries the current state, every further reply one change. */
     fun monitor(params: DisplayIdl.MonitorParams, call: CallContext, emit: (DisplayIdl.MonitorReply) -> Boolean): Unit
     /** Returns geometry, refresh rates, HDR/WCG flags, display cutout rectangles and rounded corner radius for active displays. */
-    fun getInfo(params: DisplayIdl.GetInfoParams, call: CallContext): DisplayIdl.GetInfoReply = throw VarlinkError.notImplemented("org.andy.Display.GetInfo")
+    fun getInfo(params: DisplayIdl.GetInfoParams, call: CallContext): DisplayIdl.GetInfoReply
     /** Sets minimum and peak refresh rate bounds in Hz. */
-    fun setRefreshRate(params: DisplayIdl.SetRefreshRateParams, call: CallContext): DisplayIdl.SetRefreshRateReply = throw VarlinkError.notImplemented("org.andy.Display.SetRefreshRate")
+    fun setRefreshRate(params: DisplayIdl.SetRefreshRateParams, call: CallContext): DisplayIdl.SetRefreshRateReply
     /** Selects the active display color mode. */
-    fun setColorMode(params: DisplayIdl.SetColorModeParams, call: CallContext): DisplayIdl.SetColorModeReply = throw VarlinkError.notImplemented("org.andy.Display.SetColorMode")
+    fun setColorMode(params: DisplayIdl.SetColorModeParams, call: CallContext): DisplayIdl.SetColorModeReply
     /** Enables or disables night display color temperature transform. */
-    fun setNightLight(params: DisplayIdl.SetNightLightParams, call: CallContext): DisplayIdl.SetNightLightReply = throw VarlinkError.notImplemented("org.andy.Display.SetNightLight")
+    fun setNightLight(params: DisplayIdl.SetNightLightParams, call: CallContext): DisplayIdl.SetNightLightReply
     /** Enables or disables extra-dim brightness attenuation. */
-    fun setExtraDim(params: DisplayIdl.SetExtraDimParams, call: CallContext): DisplayIdl.SetExtraDimReply = throw VarlinkError.notImplemented("org.andy.Display.SetExtraDim")
+    fun setExtraDim(params: DisplayIdl.SetExtraDimParams, call: CallContext): DisplayIdl.SetExtraDimReply
     /** Enables or disables adaptive screen brightness. */
-    fun setAutoBrightness(params: DisplayIdl.SetAutoBrightnessParams, call: CallContext): DisplayIdl.SetAutoBrightnessReply = throw VarlinkError.notImplemented("org.andy.Display.SetAutoBrightness")
+    fun setAutoBrightness(params: DisplayIdl.SetAutoBrightnessParams, call: CallContext): DisplayIdl.SetAutoBrightnessReply
     /** Requests display power state (on, doze, off). */
-    fun setPowerState(params: DisplayIdl.SetPowerStateParams, call: CallContext): DisplayIdl.SetPowerStateReply = throw VarlinkError.notImplemented("org.andy.Display.SetPowerState")
+    fun setPowerState(params: DisplayIdl.SetPowerStateParams, call: CallContext): DisplayIdl.SetPowerStateReply
 }
 
 internal class DisplayDispatcher(private val impl: DisplayService) : InterfaceDispatcher {
     override val name = "org.andy.Display"
     override val version = 1
-    override val methods = mapOf<String, String>("SetBrightness" to "implemented", "SetTransform" to "implemented", "Monitor" to "implemented", "GetInfo" to "planned", "SetRefreshRate" to "planned", "SetColorMode" to "planned", "SetNightLight" to "planned", "SetExtraDim" to "planned", "SetAutoBrightness" to "planned", "SetPowerState" to "planned")
+    override val methods = mapOf<String, String>("SetBrightness" to "implemented", "SetTransform" to "implemented", "Monitor" to "implemented", "GetInfo" to "implemented", "SetRefreshRate" to "implemented", "SetColorMode" to "implemented", "SetNightLight" to "implemented", "SetExtraDim" to "implemented", "SetAutoBrightness" to "implemented", "SetPowerState" to "implemented")
     override val confirm = setOf<String>()
     override val description = DisplayDescription.TEXT
 
@@ -522,31 +522,24 @@ method SetTransform(transform: Transform) -> ()
 method Monitor() -> (event: Event)
 
 # Returns geometry, refresh rates, HDR/WCG flags, display cutout rectangles and rounded corner radius for active displays.
-# [planned]
 method GetInfo() -> (displays: []DisplayInfo)
 
 # Sets minimum and peak refresh rate bounds in Hz.
-# [planned]
 method SetRefreshRate(minHz: float, peakHz: float) -> ()
 
 # Selects the active display color mode.
-# [planned]
 method SetColorMode(mode: ColorMode) -> ()
 
 # Enables or disables night display color temperature transform.
-# [planned]
 method SetNightLight(enabled: bool, colorTemperatureK: ?int) -> ()
 
 # Enables or disables extra-dim brightness attenuation.
-# [planned]
 method SetExtraDim(enabled: bool, intensityPercent: ?int) -> ()
 
 # Enables or disables adaptive screen brightness.
-# [planned]
 method SetAutoBrightness(enabled: bool) -> ()
 
 # Requests display power state (on, doze, off).
-# [planned]
 method SetPowerState(state: PowerState) -> ()
 """
 }

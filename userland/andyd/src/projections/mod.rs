@@ -232,6 +232,7 @@ impl ProjectionHandle {
                             BluezDevice {
                                 address: d.address.clone(),
                                 state: self.state.clone(),
+                                fw: self.fw.clone(),
                             },
                         )
                         .await;

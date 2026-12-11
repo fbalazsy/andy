@@ -32,12 +32,10 @@ method GetPowerSave() -> (enabled: bool)
 method SetPowerSave(enabled: bool) -> ()
 
 # Reboots the device.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method Reboot() -> ()
 
 # Shuts the device down.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method PowerOff() -> ()
 
@@ -46,23 +44,18 @@ method PowerOff() -> ()
 method Monitor() -> (event: Event)
 
 # Returns the active platform power/performance profile.
-# [planned]
 method GetProfile() -> (profile: PowerProfile)
 
 # Selects the platform power/performance profile.
-# [planned]
 method SetProfile(profile: PowerProfile) -> ()
 
 # Returns overall thermal throttling status and per-zone temperatures.
-# [planned]
 method GetThermalState() -> (thermal: ThermalState)
 
 # Acquires a host wake lock preventing suspend while a session task is active.
-# [planned]
 method Inhibit(who: string, why: string) -> (cookie: int)
 
 # Releases a previously acquired wake lock cookie.
-# [planned]
 method Uninhibit(cookie: int) -> ()
 
 # Configures an optional battery charge limit percentage (0 disables the limit).

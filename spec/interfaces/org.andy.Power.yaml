@@ -69,14 +69,14 @@ methods:
       api: [android.os.PowerManager#reboot]
       permission: [android.permission.REBOOT]
     authorization: confirm
-    status: planned
+    status: implemented
   PowerOff:
     description: Shuts the device down.
     android:
       api: [android.os.PowerManager#shutdown]
       permission: [android.permission.REBOOT]
     authorization: confirm
-    status: planned
+    status: implemented
   Monitor:
     description: Streams state changes. The first reply carries the current state, every further reply one change.
     returns: {event: Event}
@@ -91,7 +91,7 @@ methods:
     android:
       api: [android.os.PowerManager#isPowerSaveMode]
     authorization: none
-    status: planned
+    status: implemented
   SetProfile:
     description: Selects the platform power/performance profile.
     parameters: {profile: PowerProfile}
@@ -99,14 +99,14 @@ methods:
       api: [android.os.PowerManager#setPowerSaveModeEnabled]
       permission: [android.permission.DEVICE_POWER]
     authorization: none
-    status: planned
+    status: implemented
   GetThermalState:
     description: Returns overall thermal throttling status and per-zone temperatures.
     returns: {thermal: ThermalState}
     android:
       api: [android.os.PowerManager#getCurrentThermalStatus]
     authorization: none
-    status: planned
+    status: implemented
   Inhibit:
     description: Acquires a host wake lock preventing suspend while a session task is active.
     parameters: {who: string, why: string}
@@ -115,14 +115,14 @@ methods:
       api: [android.os.PowerManager#newWakeLock]
       permission: [android.permission.WAKE_LOCK]
     authorization: none
-    status: planned
+    status: implemented
   Uninhibit:
     description: Releases a previously acquired wake lock cookie.
     parameters: {cookie: int}
     android:
       api: [android.os.PowerManager.WakeLock#release]
     authorization: none
-    status: planned
+    status: implemented
   SetChargingLimit:
     description: Configures an optional battery charge limit percentage (0 disables the limit).
     parameters: {limitPercent: int}

@@ -80,7 +80,7 @@ methods:
     android:
       api: [android.media.AudioManager#getDevices]
     authorization: none
-    status: planned
+    status: implemented
   SetOutputRoute:
     description: Selects the preferred audio communication/output device route.
     parameters: {route: OutputRoute}
@@ -88,7 +88,7 @@ methods:
       api: [android.media.AudioManager#setCommunicationDevice]
       permission: [android.permission.MODIFY_AUDIO_SETTINGS]
     authorization: none
-    status: planned
+    status: implemented
   SetMicMuted:
     description: Sets the system-wide microphone mute state.
     parameters: {muted: bool}
@@ -96,7 +96,7 @@ methods:
       api: [android.media.AudioManager#setMicrophoneMute]
       permission: [android.permission.MODIFY_AUDIO_SETTINGS]
     authorization: none
-    status: planned
+    status: implemented
   RequestFocus:
     description: Requests Android AudioFocus on behalf of a Linux PipeWire stream.
     parameters: {usage: Stream, duckable: bool}
@@ -104,13 +104,13 @@ methods:
     android:
       api: [android.media.AudioManager#requestAudioFocus]
     authorization: none
-    status: planned
+    status: implemented
   AbandonFocus:
     description: Releases previously requested Android AudioFocus.
     android:
       api: [android.media.AudioManager#abandonAudioFocusRequest]
     authorization: none
-    status: planned
+    status: implemented
   Monitor:
     description: Streams volume, ringer, DND, mic-mute and active route changes.
     streaming: true
@@ -118,4 +118,4 @@ methods:
     android:
       api: [android.media.AudioManager#registerAudioDeviceCallback]
     authorization: none
-    status: planned
+    status: implemented
