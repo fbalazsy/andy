@@ -188,13 +188,13 @@ class AndyInCallService : InCallService() {
 
         fun holdCall(id: Long, held: Boolean): Boolean {
             val target = trackedCalls.firstOrNull { callIds[it] == id }
-                ?: if (id == 0L) {
+                ?: (if (id == 0L) {
                     trackedCalls.firstOrNull {
                         @Suppress("DEPRECATION")
                         val s = it.state
                         s == Call.STATE_ACTIVE || s == Call.STATE_HOLDING
                     }
-                } else null
+                } else null)
                 ?: return false
             return runCatching {
                 if (held) target.hold() else target.unhold()
