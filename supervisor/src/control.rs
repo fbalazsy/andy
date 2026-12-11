@@ -466,6 +466,7 @@ fn handle_connection(stream: UnixStream, supervisor: &mut Supervisor, policy: &P
         return;
     };
     let mut reader = BufReader::new(stream);
+    let mut served_any = false;
 
     while let Ok(Some(msg)) = varlink::read_message(&mut reader) {
         let Ok(call) = serde_json::from_slice::<Call>(&msg) else {
@@ -478,6 +479,12 @@ fn handle_connection(stream: UnixStream, supervisor: &mut Supervisor, policy: &P
         }
         if denied || supervisor.is_shutdown_requested() {
             break;
+        }
+        if !served_any {
+            served_any = true;
+            // Allow rapid pipelined calls on the same socket without letting an idle
+            // client stall the single-threaded accept loop for seconds.
+            let _ = reader.get_ref().set_read_timeout(Some(Duration::from_millis(50)));
         }
     }
 }

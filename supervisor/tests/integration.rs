@@ -746,3 +746,66 @@ fn zero_adb_bootstrap_extracts_tarball_and_populates_arch_identity_and_pacman() 
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn idle_client_does_not_starve_concurrent_set_dns() {
+    use std::io::BufRead;
+    use std::time::Instant;
+
+    let base = make_temp_dir("idle-starve");
+    let rootfs = base.join("rootfs");
+    fs::create_dir_all(rootfs.join("etc")).unwrap();
+    fs::create_dir_all(base.join("run")).unwrap();
+    let sock_path = base.join("run/org.andy.Supervisor");
+
+    let cfg = DaemonConfig {
+        rootfs: rootfs.clone(),
+        cgroup_root: base.join("cgroup"),
+        control_sock: sock_path.clone(),
+        run_dir: base.join("run"),
+        phone_media_dir: base.join("media"),
+        mesa_cache_dir: base.join("mesa"),
+        dry_run: true,
+        ..Default::default()
+    };
+    let mut supervisor = Supervisor::new(cfg).unwrap();
+    let server = ControlServer::bind(&sock_path).unwrap();
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let stop_clone = Arc::clone(&stop_flag);
+    let handle = std::thread::spawn(move || server.serve(&mut supervisor, stop_clone));
+
+    // Client 1 sends GetStatus and intentionally holds the socket open without closing.
+    let mut idle_client = UnixStream::connect(&sock_path).unwrap();
+    idle_client
+        .write_all(b"{\"method\":\"org.andy.Supervisor.GetStatus\",\"parameters\":{}}\0")
+        .unwrap();
+    let mut r1 = BufReader::new(idle_client.try_clone().unwrap());
+    let mut b1 = Vec::new();
+    r1.read_until(0, &mut b1).unwrap();
+    assert!(!b1.is_empty());
+
+    // Client 2 sends SetDns concurrently and must complete well under 500 ms (no 5 s stall).
+    let started = Instant::now();
+    let mut c2 = UnixStream::connect(&sock_path).unwrap();
+    c2.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    c2.write_all(
+        b"{\"method\":\"org.andy.Supervisor.SetDns\",\"parameters\":{\"servers\":[\"1.1.1.1\"],\"search\":[]}}\0",
+    )
+    .unwrap();
+    let mut r2 = BufReader::new(c2);
+    let mut b2 = Vec::new();
+    r2.read_until(0, &mut b2).unwrap();
+    let elapsed = started.elapsed();
+    assert!(!b2.is_empty());
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "SetDns stalled behind idle client for {:?}",
+        elapsed
+    );
+
+    drop(idle_client);
+    stop_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = call(&sock_path, "org.andy.Supervisor.Shutdown", json!({}));
+    let _ = handle.join();
+    let _ = fs::remove_dir_all(&base);
+}
