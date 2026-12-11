@@ -1632,6 +1632,13 @@ static VkResult andy_vkQueueSubmit2KHR(void* queue, uint32_t submitCount, const 
 
 static VkResult andy_vkQueuePresentKHR(void* queue, const void* pPresentInfo) {
     pthread_mutex_lock(&gVkMuxMutex);
+    // KGSL DMA-BUFs carry no kernel dma_resv implicit fence across separate KGSL contexts
+    // (client Turnip Vulkan -> compositor Hyprland). Retire client GPU writes before
+    // wl_surface.commit so the compositor never samples a half-rasterized swapchain image
+    // during rapid vertical scrolling.
+    if (gRealVkQueueWaitIdle && !is_hyprland_process()) {
+        (void)gRealVkQueueWaitIdle(queue);
+    }
     VkResult res = gRealVkQueuePresentKHR ? gRealVkQueuePresentKHR(queue, pPresentInfo) : -3;
     gPresentSeq++;
     if (gPresentSeq <= 5) {
