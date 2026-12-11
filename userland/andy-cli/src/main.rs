@@ -55,6 +55,7 @@ fn main() -> ExitCode {
         "andy-session" | "boot" | "session" => run_session_applet(&rest),
         "andy-dsu" | "dsu" => run_dsu_applet(&rest),
         "andy-activate" | "activate" => run_activate_applet(&rest),
+        "dbus" => run_dbus_applet(&rest),
         "andy-doctor" | "doctor" => {
             let report = run_bringup_doctor();
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
@@ -103,6 +104,67 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn run_dbus_applet(rest: &[String]) -> ExitCode {
+    if rest.first().map(String::as_str) != Some("hold") {
+        eprintln!("Usage: andy dbus hold [--system|--session] <bus.name>");
+        return ExitCode::from(2);
+    }
+    let mut use_system = false;
+    let mut bus_name: Option<String> = None;
+    for arg in &rest[1..] {
+        match arg.as_str() {
+            "--system" => use_system = true,
+            "--session" => use_system = false,
+            s if !s.starts_with('-') && bus_name.is_none() => bus_name = Some(s.to_string()),
+            _ => {}
+        }
+    }
+    let Some(name) = bus_name else {
+        eprintln!("Usage: andy dbus hold [--system|--session] <bus.name>");
+        return ExitCode::from(2);
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build current_thread tokio runtime");
+    rt.block_on(async move {
+        let conn = if use_system {
+            zbus::Connection::system().await
+        } else {
+            zbus::Connection::session().await
+        };
+        let conn = match conn {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("andy dbus hold: connect failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let _ = conn.request_name_with_flags(
+            name.as_str(),
+            zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+        ).await;
+        // Sleep with zero wakeups until SIGTERM or SIGINT.
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = sigterm.recv() => {}
+                }
+            } else {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+        ExitCode::SUCCESS
+    })
 }
 
 fn run_open_applet(rest: &[String]) -> ExitCode {
