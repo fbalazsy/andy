@@ -370,16 +370,19 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                              sensor_claimed: &mut bool| {
             let (rot_locked, locked_t) = read_rotation_lock(lock_file.as_deref());
             let hint = read_hint_for_class(active_class, dbus_hints, hint_dir.as_deref());
-            let want_claim = !rot_locked
-                || matches!(
-                    hint.as_str(),
-                    "sensor_landscape" | "user_landscape" | "full_sensor"
-                );
-            let screen_locked = if *current_transform != 0 {
+            // When locked (or active_class is empty at boot on lockscreen), do not claim the
+            // physical accelerometer so the SoC sensor hub stays asleep (0 wakeups/5s).
+            let screen_locked = if *current_transform != 0 || active_class.is_empty() {
                 query_is_locked(is_locked_cmd.as_deref())
             } else {
                 false
             };
+            let want_claim = !screen_locked
+                && (!rot_locked
+                    || matches!(
+                        hint.as_str(),
+                        "sensor_landscape" | "user_landscape" | "full_sensor"
+                    ));
             let target = resolve_target_transform(
                 screen_locked,
                 rot_locked,

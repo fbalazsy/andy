@@ -265,9 +265,9 @@ class AndyOrientationBridge(
         if (shouldRun && sensorRegistered.compareAndSet(false, true)) {
             lpfInit = false
             runCatching {
-                // 200 ms sampling period + 400 ms hardware FIFO batching on the SoC sensor hub:
-                // rotates within <0.5 s while slashing idle CPU wakeups.
-                sm.registerListener(this, sensor, 200_000, 400_000, mainHandler)
+                // 250 ms sampling period + 600 ms hardware FIFO batching on the SoC sensor hub:
+                // rotates within ~0.6 s while slashing idle CPU wakeups.
+                sm.registerListener(this, sensor, 250_000, 600_000, mainHandler)
                 Log.i(TAG, "Registered physical orientation sensor (${sensor.name}, claims=${claimCount.get()})")
             }.onFailure {
                 sensorRegistered.set(false)
