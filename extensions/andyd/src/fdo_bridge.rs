@@ -3791,7 +3791,9 @@ impl FdoBridgeHandle {
     /// Forward active Android notifications from `AndyAgentCore` as a D-Bus client to the
     /// running Linux desktop shell's `org.freedesktop.Notifications` server (e.g. omamobile
     /// Quickshell), and close shell notifications whose Android counterpart was dismissed.
-    pub async fn forward_android_notifications(&self) {
+    /// Returns `true` if any notification failed to deliver (e.g. desktop shell not yet on D-Bus)
+    /// and a deferred retry should be armed; `false` when fully synced.
+    pub async fn forward_android_notifications(&self) -> bool {
         let (items, apps) = {
             let guard = self.state.read().await;
             (
@@ -3810,10 +3812,11 @@ impl FdoBridgeHandle {
         .await
         {
             Ok(p) => p,
-            Err(_) => return,
+            Err(_) => return !items.is_empty(),
         };
 
         let mut fwd = self.forwarded_android_notifs.lock().await;
+        let mut needs_retry = false;
 
         // 1. Close notifications that are no longer active on Android.
         let removed: Vec<(String, u32)> = fwd
@@ -3878,8 +3881,11 @@ impl FdoBridgeHandle {
                 .await;
             if let Ok(shell_id) = res {
                 fwd.insert(item.id.clone(), shell_id);
+            } else {
+                needs_retry = true;
             }
         }
+        needs_retry
     }
 }
 
@@ -4206,22 +4212,33 @@ pub async fn run_mcp_event_stream(
             {
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
-                let mut notif_retry = tokio::time::interval(Duration::from_secs(3));
-                notif_retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                // Event-driven: only arm a 3s retry timer when initial boot notification delivery
+                // failed because the desktop shell's org.freedesktop.Notifications is not yet up.
+                let mut needs_notif_retry = dbus.forward_android_notifications().await;
                 loop {
                     line.clear();
+                    let retry_sleep = async {
+                        if needs_notif_retry {
+                            tokio::time::sleep(Duration::from_secs(3)).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    };
                     tokio::select! {
                         _ = shutdown.changed() => {
                             if *shutdown.borrow() { return; }
                         }
-                        _ = notif_retry.tick() => {
-                            dbus.forward_android_notifications().await;
+                        _ = retry_sleep => {
+                            needs_notif_retry = dbus.forward_android_notifications().await;
                         }
                         r = reader.read_line(&mut line) => {
                             match r {
                                 Ok(0) | Err(_) => break,
                                 Ok(_) => {
                                     let _ = process_mcp_event_line(&line, &state, &dbus, &cfg).await;
+                                    if line.contains("notifications_changed") {
+                                        needs_notif_retry = dbus.forward_android_notifications().await;
+                                    }
                                 }
                             }
                         }
