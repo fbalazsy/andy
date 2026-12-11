@@ -33,21 +33,16 @@ method SetTorch(enabled: bool, level: ?int) -> ()
 method Monitor() -> (event: Event)
 
 # Negotiates a zero-copy camera preview/capture stream for libcamera clients.
-# [planned]
 method OpenStream(camera: string, width: int, height: int, fps: int, format: string) -> (streamId: int, ringPath: string)
 
 # Updates live 3A, zoom, flash and stabilization controls on an active camera session.
-# [planned]
 method SetControls(camera: string, controls: CameraControls) -> ()
 
 # Triggers autofocus/autoexposure metering at normalized coordinates (0.0..1.0).
-# [planned]
 method TriggerAf(camera: string, x: float, y: float) -> ()
 
 # Starts hardware-encoded video recording to a file path.
-# [planned]
 method StartRecording(camera: string, path: string, width: int, height: int, fps: int) -> (recordingId: int)
 
 # Stops an active video recording and finalizes the output file.
-# [planned]
 method StopRecording(recordingId: int) -> (path: string, durationMs: int)

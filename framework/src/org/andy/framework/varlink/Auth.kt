@@ -137,13 +137,13 @@ interface AuthService {
     /** Returns biometric availability. */
     fun getBiometrics(params: AuthIdl.GetBiometricsParams, call: CallContext): AuthIdl.GetBiometricsReply
     /** Returns the KeyMint security level and DER certificate chain for the hardware signing key. */
-    fun getAttestation(params: AuthIdl.GetAttestationParams, call: CallContext): AuthIdl.GetAttestationReply = throw VarlinkError.notImplemented("org.andy.Auth.GetAttestation")
+    fun getAttestation(params: AuthIdl.GetAttestationParams, call: CallContext): AuthIdl.GetAttestationReply
 }
 
 internal class AuthDispatcher(private val impl: AuthService) : InterfaceDispatcher {
     override val name = "org.andy.Auth"
     override val version = 1
-    override val methods = mapOf<String, String>("Confirm" to "implemented", "GetBiometrics" to "implemented", "GetAttestation" to "planned")
+    override val methods = mapOf<String, String>("Confirm" to "implemented", "GetBiometrics" to "implemented", "GetAttestation" to "implemented")
     override val confirm = setOf<String>("Confirm")
     override val description = AuthDescription.TEXT
 
@@ -180,7 +180,6 @@ method Confirm(title: string, subtitle: ?string, challenge: string) -> (signatur
 method GetBiometrics() -> (biometrics: Biometrics)
 
 # Returns the KeyMint security level and DER certificate chain for the hardware signing key.
-# [planned]
 method GetAttestation() -> (securityLevel: KeySecurityLevel, certificateChainPem: []string)
 
 # The user dismissed the prompt.

@@ -169,7 +169,7 @@ methods:
       api: [android.telephony.SubscriptionManager#setDefaultDataSubId]
       permission: [android.permission.MODIFY_PHONE_STATE]
     authorization: none
-    status: planned
+    status: implemented
   UnlockSimPin:
     description: Unlocks a SIM slot with a PIN code.
     parameters: {slotIndex: int, pin: string}
@@ -178,7 +178,7 @@ methods:
       api: [android.telephony.TelephonyManager#supplyIccLockPin]
       permission: [android.permission.MODIFY_PHONE_STATE]
     authorization: confirm
-    status: planned
+    status: implemented
   GetImsState:
     description: Returns IMS registration and VoLTE/VoWiFi/VoNR capability state.
     parameters: {subId: '?int'}
@@ -195,7 +195,7 @@ methods:
       api: [android.telephony.TelephonyManager#setAllowedNetworkTypesForReason]
       permission: [android.permission.MODIFY_PHONE_STATE]
     authorization: none
-    status: planned
+    status: implemented
   HoldCall:
     description: Places an active call on hold or resumes a held call.
     parameters: {id: int, held: bool}
@@ -229,7 +229,7 @@ methods:
       api: [android.telephony.TelephonyManager#requestNetworkScan]
       permission: [android.permission.MODIFY_PHONE_STATE]
     authorization: none
-    status: planned
+    status: implemented
   SendUssd:
     description: Sends a USSD network request and returns the carrier response text.
     parameters: {code: string, subId: '?int'}
@@ -238,7 +238,7 @@ methods:
       api: [android.telephony.TelephonyManager#sendUssdRequest]
       permission: [android.permission.CALL_PHONE]
     authorization: confirm
-    status: planned
+    status: implemented
   DeleteSms:
     description: Deletes an SMS message from Android TelephonyProvider storage.
     parameters: {id: int}
@@ -255,7 +255,7 @@ methods:
       api: [android.provider.Telephony.Carriers]
       permission: [android.permission.READ_PRIVILEGED_PHONE_STATE]
     authorization: none
-    status: planned
+    status: implemented
 errors:
   NoService: {description: No registered network or no active subscription.}
   InvalidNumber: {description: The number cannot be dialled.}

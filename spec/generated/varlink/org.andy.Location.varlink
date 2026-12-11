@@ -16,6 +16,5 @@ method GetState() -> (state: State)
 method SetEnabled(enabled: bool) -> ()
 
 # Streams live GNSS and fused location updates.
-# [planned]
 # Call with more=true.
 method Monitor(minTimeMs: ?int, minDistanceM: ?float) -> (state: State)

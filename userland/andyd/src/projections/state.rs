@@ -10,6 +10,8 @@ use tokio::sync::RwLock;
 
 pub const PATH_UPOWER: &str = "/org/freedesktop/UPower";
 pub const PATH_UPOWER_DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
+pub const PATH_POWER_PROFILES: &str = "/org/freedesktop/UPower/PowerProfiles";
+pub const PATH_FEEDBACK: &str = "/org/sigxcpu/Feedback";
 pub const PATH_NM: &str = "/org/freedesktop/NetworkManager";
 pub const PATH_NM_SETTINGS: &str = "/org/freedesktop/NetworkManager/Settings";
 pub const PATH_NM_WIFI_DEV: &str = "/org/freedesktop/NetworkManager/Devices/0";
@@ -62,6 +64,8 @@ pub struct MmSmsRecord {
 #[derive(Debug)]
 pub struct ProjectionState {
     pub battery: power::Battery,
+    pub power_profile: power::PowerProfile,
+    pub feedback_profile: String,
     pub wifi: network::WifiState,
     pub dns_servers: Vec<String>,
     pub bluetooth: bluetooth::State,
@@ -107,6 +111,8 @@ impl Default for ProjectionState {
                 temperature_celsius: None,
                 voltage: None,
             },
+            power_profile: power::PowerProfile::Balanced,
+            feedback_profile: "full".into(),
             wifi: network::WifiState {
                 enabled: false,
                 connected: false,

@@ -240,15 +240,15 @@ interface SensorsService {
     /** Drops a claim taken with Claim. */
     fun release(params: SensorsIdl.ReleaseParams, call: CallContext): SensorsIdl.ReleaseReply
     /** Lists available hardware and virtual sensors with timing and range metadata. */
-    fun listSensors(params: SensorsIdl.ListSensorsParams, call: CallContext): SensorsIdl.ListSensorsReply = throw VarlinkError.notImplemented("org.andy.Sensors.ListSensors")
+    fun listSensors(params: SensorsIdl.ListSensorsParams, call: CallContext): SensorsIdl.ListSensorsReply
     /** Streams raw sensor samples at the requested sampling period. */
-    fun monitor(params: SensorsIdl.MonitorParams, call: CallContext, emit: (SensorsIdl.MonitorReply) -> Boolean): Unit = throw VarlinkError.notImplemented("org.andy.Sensors.Monitor")
+    fun monitor(params: SensorsIdl.MonitorParams, call: CallContext, emit: (SensorsIdl.MonitorReply) -> Boolean): Unit
 }
 
 internal class SensorsDispatcher(private val impl: SensorsService) : InterfaceDispatcher {
     override val name = "org.andy.Sensors"
     override val version = 1
-    override val methods = mapOf<String, String>("GetReadings" to "implemented", "Claim" to "implemented", "Release" to "implemented", "ListSensors" to "planned", "Monitor" to "planned")
+    override val methods = mapOf<String, String>("GetReadings" to "implemented", "Claim" to "implemented", "Release" to "implemented", "ListSensors" to "implemented", "Monitor" to "implemented")
     override val confirm = setOf<String>()
     override val description = SensorsDescription.TEXT
 
@@ -292,11 +292,9 @@ method Claim(sensor: Sensor) -> ()
 method Release(sensor: Sensor) -> ()
 
 # Lists available hardware and virtual sensors with timing and range metadata.
-# [planned]
 method ListSensors() -> (sensors: []SensorInfo)
 
 # Streams raw sensor samples at the requested sampling period.
-# [planned]
 # Call with more=true.
 method Monitor(sensor: Sensor, samplingPeriodUs: ?int) -> (sample: Sample)
 """

@@ -41,4 +41,4 @@ methods:
       api: [android.nfc.NfcAdapter#enableReaderMode]
       permission: [android.permission.NFC]
     authorization: none
-    status: planned
+    status: implemented

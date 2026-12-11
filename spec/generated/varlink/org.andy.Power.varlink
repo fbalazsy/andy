@@ -59,9 +59,7 @@ method Inhibit(who: string, why: string) -> (cookie: int)
 method Uninhibit(cookie: int) -> ()
 
 # Configures an optional battery charge limit percentage (0 disables the limit).
-# [planned]
 method SetChargingLimit(limitPercent: int) -> ()
 
 # Enables or disables reverse wireless charging where supported.
-# [planned]
 method SetReverseWireless(enabled: bool) -> ()

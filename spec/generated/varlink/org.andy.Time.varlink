@@ -6,7 +6,6 @@
 interface org.andy.Time
 
 # Sets the wall clock (mediates settimeofday/clock_settime).
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method SetTime(usec: int) -> ()
 

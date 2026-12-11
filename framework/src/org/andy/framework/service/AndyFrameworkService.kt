@@ -62,7 +62,9 @@ import org.andy.framework.impl.DisplayServiceImpl
 import org.andy.framework.impl.FrameworkServiceImpl
 import org.andy.framework.impl.HapticsServiceImpl
 import org.andy.framework.impl.InputServiceImpl
+import org.andy.framework.impl.LightsServiceImpl
 import org.andy.framework.impl.LocationServiceImpl
+import org.andy.framework.impl.MediaServiceImpl
 import org.andy.framework.impl.NetworkServiceImpl
 import org.andy.framework.impl.NfcServiceImpl
 import org.andy.framework.impl.NotificationsServiceImpl
@@ -76,13 +78,11 @@ import org.andy.framework.impl.TelephonyServiceImpl
 import org.andy.framework.impl.ThemeServiceImpl
 import org.andy.framework.impl.TimeServiceImpl
 import org.andy.framework.impl.UpgradeSessions
+import org.andy.framework.impl.UsbServiceImpl
 import org.andy.framework.varlink.CallContext
 import org.andy.framework.varlink.ServerPolicy
-import org.andy.framework.varlink.HapticsService
-import org.andy.framework.varlink.LightsService
 import org.andy.framework.varlink.Services
 import org.andy.framework.varlink.TelephonyIdl
-import org.andy.framework.varlink.UsbService
 import org.andy.framework.varlink.VarlinkServer
 
 /**
@@ -161,9 +161,11 @@ class AndyFrameworkService : Service() {
     internal lateinit var camera: CameraServiceImpl
     internal lateinit var display: DisplayServiceImpl
     internal lateinit var network: NetworkServiceImpl
+    internal lateinit var nfc: NfcServiceImpl
     internal lateinit var notifications: NotificationsServiceImpl
     internal lateinit var power: PowerServiceImpl
     internal lateinit var telephony: TelephonyServiceImpl
+    internal lateinit var usb: UsbServiceImpl
     private lateinit var server: VarlinkServer
 
     @Volatile private var running = false
@@ -272,10 +274,11 @@ class AndyFrameworkService : Service() {
             framework = FrameworkServiceImpl { server },
             haptics = HapticsServiceImpl(this),
             input = InputServiceImpl(this),
-            lights = object : LightsService {},
+            lights = LightsServiceImpl(this),
             location = LocationServiceImpl(this),
+            media = MediaServiceImpl(this),
             network = NetworkServiceImpl(this).also { network = it },
-            nfc = NfcServiceImpl(this),
+            nfc = NfcServiceImpl(this).also { nfc = it },
             notifications = NotificationsServiceImpl(this).also { notifications = it },
             power = PowerServiceImpl(this).also { power = it },
             sensors = SensorsServiceImpl(this),
@@ -285,7 +288,7 @@ class AndyFrameworkService : Service() {
             telephony = TelephonyServiceImpl(this).also { telephony = it },
             theme = ThemeServiceImpl(this),
             time = TimeServiceImpl(this),
-            usb = object : UsbService {},
+            usb = UsbServiceImpl(this).also { usb = it },
         )
         server = VarlinkServer(policy, services)
         active = this
@@ -602,7 +605,7 @@ class AndyFrameworkService : Service() {
         unregisterObservers()
         runCatching { listener?.close() }
         File(SOCKET_PATH).delete()
-        for (hub in listOf(apps.hub, bluetooth.hub, camera.hub, display.hub, network.hub, notifications.hub, power.hub, telephony.hub)) {
+        for (hub in listOf(apps.hub, bluetooth.hub, camera.hub, display.hub, network.hub, nfc.hub, notifications.hub, power.hub, telephony.hub, usb.hub)) {
             hub.close()
         }
         executor.shutdownNow()

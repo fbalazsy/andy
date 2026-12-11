@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.TetheringManager
 import android.net.wifi.WifiManager
+import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.andy.framework.service.AndyFrameworkService
@@ -192,11 +193,190 @@ class NetworkServiceImpl(private val svc: AndyFrameworkService) : NetworkService
         )
     }
 
+    override fun getHotspotConfig(
+        params: NetworkIdl.GetHotspotConfigParams,
+        call: CallContext,
+    ): NetworkIdl.GetHotspotConfigReply {
+        val wm = svc.getSystemService(WifiManager::class.java)
+            ?: throw VarlinkError.unavailable("hotspot")
+        val softAp = runCatching {
+            wm.javaClass.getMethod("getSoftApConfiguration").invoke(wm)
+        }.getOrNull() ?: throw VarlinkError.unavailable("hotspot")
+
+        val ssid = readSoftApSsid(softAp)
+        val passphrase = runCatching {
+            softAp.javaClass.getMethod("getPassphrase").invoke(softAp) as? String
+        }.getOrNull()
+        val band = readSoftApBand(softAp)
+
+        return NetworkIdl.GetHotspotConfigReply(
+            NetworkIdl.HotspotConfig(
+                ssid = ssid,
+                passphrase = passphrase,
+                band = band,
+            ),
+        )
+    }
+
+    override fun setHotspotConfig(
+        params: NetworkIdl.SetHotspotConfigParams,
+        call: CallContext,
+    ): NetworkIdl.SetHotspotConfigReply {
+        val ssid = params.config.ssid.trim()
+        if (ssid.isEmpty()) {
+            throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "ssid"))
+        }
+        val wm = svc.getSystemService(WifiManager::class.java)
+            ?: throw VarlinkError.unavailable("hotspot")
+
+        val softApClass = runCatching {
+            Class.forName("android.net.wifi.SoftApConfiguration")
+        }.getOrNull() ?: throw VarlinkError.unavailable("hotspot")
+        val builderClass = runCatching {
+            Class.forName("android.net.wifi.SoftApConfiguration\$Builder")
+        }.getOrNull() ?: throw VarlinkError.unavailable("hotspot")
+
+        val existing = runCatching {
+            wm.javaClass.getMethod("getSoftApConfiguration").invoke(wm)
+        }.getOrNull()
+        val builder = runCatching {
+            if (existing != null) {
+                builderClass.getConstructor(softApClass).newInstance(existing)
+            } else {
+                builderClass.getConstructor().newInstance()
+            }
+        }.getOrElse {
+            runCatching { builderClass.getConstructor().newInstance() }.getOrNull()
+                ?: throw VarlinkError.unavailable("hotspot")
+        }
+
+        applySoftApSsid(builder, builderClass, ssid)
+        applySoftApPassphrase(builder, builderClass, params.config.passphrase, params.config.band)
+        applySoftApBand(builder, builderClass, params.config.band)
+
+        val built = try {
+            builderClass.getMethod("build").invoke(builder)
+        } catch (e: InvocationTargetException) {
+            if (e.targetException is IllegalArgumentException) {
+                throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "config"))
+            }
+            throw VarlinkError.unavailable("hotspot")
+        } catch (_: Throwable) {
+            throw VarlinkError.unavailable("hotspot")
+        } ?: throw VarlinkError.unavailable("hotspot")
+
+        val applied = runCatching {
+            (wm.javaClass.getMethod("setSoftApConfiguration", softApClass).invoke(wm, built) as? Boolean) ?: true
+        }.getOrDefault(false)
+        if (!applied) throw VarlinkError.unavailable("hotspot")
+
+        return NetworkIdl.SetHotspotConfigReply()
+    }
+
+    private fun readSoftApSsid(softAp: Any): String {
+        val fromWifiSsid = runCatching {
+            val wifiSsid = softAp.javaClass.getMethod("getWifiSsid").invoke(softAp) ?: return@runCatching null
+            val bytes = wifiSsid.javaClass.getMethod("getBytes").invoke(wifiSsid) as? ByteArray ?: return@runCatching null
+            String(bytes, Charsets.UTF_8)
+        }.getOrNull()
+        if (!fromWifiSsid.isNullOrEmpty()) return fromWifiSsid
+        return runCatching {
+            softAp.javaClass.getMethod("getSsid").invoke(softAp) as? String
+        }.getOrNull().orEmpty()
+    }
+
+    private fun readSoftApBand(softAp: Any): NetworkIdl.HotspotConfigBand {
+        val mask = runCatching {
+            val bands = softAp.javaClass.getMethod("getBands").invoke(softAp) as? IntArray
+            bands?.fold(0) { acc, b -> acc or b }
+        }.getOrNull() ?: runCatching {
+            softAp.javaClass.getMethod("getBand").invoke(softAp) as? Int
+        }.getOrNull() ?: SOFT_AP_BAND_2GHZ
+
+        return when {
+            (mask and SOFT_AP_BAND_6GHZ) != 0 -> NetworkIdl.HotspotConfigBand.BAND_6GHZ
+            (mask and SOFT_AP_BAND_5GHZ) != 0 -> NetworkIdl.HotspotConfigBand.BAND_5GHZ
+            else -> NetworkIdl.HotspotConfigBand.BAND_2GHZ
+        }
+    }
+
+    private fun applySoftApSsid(builder: Any, builderClass: Class<*>, ssid: String) {
+        val appliedWifiSsid = runCatching {
+            val wifiSsidClass = Class.forName("android.net.wifi.WifiSsid")
+            val wifiSsid = wifiSsidClass.getMethod("fromBytes", ByteArray::class.java)
+                .invoke(null, ssid.toByteArray(Charsets.UTF_8))
+            builderClass.getMethod("setWifiSsid", wifiSsidClass).invoke(builder, wifiSsid)
+            true
+        }.getOrDefault(false)
+        if (!appliedWifiSsid) {
+            runCatching {
+                builderClass.getMethod("setSsid", String::class.java).invoke(builder, ssid)
+            }.onFailure {
+                throw VarlinkError.unavailable("hotspot")
+            }
+        }
+    }
+
+    private fun applySoftApPassphrase(
+        builder: Any,
+        builderClass: Class<*>,
+        passphrase: String?,
+        band: NetworkIdl.HotspotConfigBand,
+    ) {
+        val method = runCatching {
+            builderClass.getMethod("setPassphrase", String::class.java, Int::class.javaPrimitiveType)
+        }.getOrNull() ?: throw VarlinkError.unavailable("hotspot")
+        val security = when {
+            passphrase.isNullOrEmpty() -> SOFT_AP_SECURITY_OPEN
+            band == NetworkIdl.HotspotConfigBand.BAND_6GHZ -> SOFT_AP_SECURITY_WPA3_SAE
+            else -> SOFT_AP_SECURITY_WPA2_PSK
+        }
+        val effectivePassphrase = if (passphrase.isNullOrEmpty()) null else passphrase
+        try {
+            method.invoke(builder, effectivePassphrase, security)
+        } catch (e: InvocationTargetException) {
+            if (e.targetException is IllegalArgumentException) {
+                throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "passphrase"))
+            }
+            throw VarlinkError.unavailable("hotspot")
+        } catch (_: Throwable) {
+            throw VarlinkError.unavailable("hotspot")
+        }
+    }
+
+    private fun applySoftApBand(builder: Any, builderClass: Class<*>, band: NetworkIdl.HotspotConfigBand) {
+        val bandInt = when (band) {
+            NetworkIdl.HotspotConfigBand.BAND_2GHZ -> SOFT_AP_BAND_2GHZ
+            NetworkIdl.HotspotConfigBand.BAND_5GHZ -> SOFT_AP_BAND_5GHZ
+            NetworkIdl.HotspotConfigBand.BAND_6GHZ -> SOFT_AP_BAND_6GHZ
+        }
+        val applied = runCatching {
+            builderClass.getMethod("setBand", Int::class.javaPrimitiveType).invoke(builder, bandInt)
+            true
+        }.getOrDefault(false)
+        if (!applied) {
+            runCatching {
+                builderClass.getMethod("setBands", IntArray::class.java).invoke(builder, intArrayOf(bandInt))
+            }.onFailure {
+                throw VarlinkError.unavailable("hotspot")
+            }
+        }
+    }
+
     private fun activeTetheredIfaces(): List<String> {
         val cm = svc.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
         return runCatching {
             val arr = cm.javaClass.getMethod("getTetheredIfaces").invoke(cm) as? Array<*>
             arr?.mapNotNull { it as? String } ?: emptyList()
         }.getOrDefault(emptyList())
+    }
+
+    companion object {
+        private const val SOFT_AP_BAND_2GHZ = 1 shl 0
+        private const val SOFT_AP_BAND_5GHZ = 1 shl 1
+        private const val SOFT_AP_BAND_6GHZ = 1 shl 2
+        private const val SOFT_AP_SECURITY_OPEN = 0
+        private const val SOFT_AP_SECURITY_WPA2_PSK = 1
+        private const val SOFT_AP_SECURITY_WPA3_SAE = 3
     }
 }

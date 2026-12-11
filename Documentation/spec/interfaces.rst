@@ -137,7 +137,7 @@ Linux: ``pam_andy`` (Linux-PAM 1.7), ``net.reactivated.Fprint`` (fprintd 1.94)
      - none
      - Returns biometric availability.
    * - ``GetAttestation() -> (securityLevel: KeySecurityLevel, certificateChainPem: []string)``
-     - planned
+     - implemented
      - none
      - Returns the KeyMint security level and DER certificate chain for the hardware signing key.
 
@@ -260,23 +260,23 @@ Linux: ``PipelineHandlerAndy`` (libcamera 0.5), ``org.freedesktop.portal.Camera`
      - none
      - Streams state changes. The first reply carries the current state, every further reply one change.
    * - ``OpenStream(camera: string, width: int, height: int, fps: int, format: string) -> (streamId: int, ringPath: string)``
-     - planned
+     - implemented
      - none
      - Negotiates a zero-copy camera preview/capture stream for libcamera clients.
    * - ``SetControls(camera: string, controls: CameraControls) -> ()``
-     - planned
+     - implemented
      - none
      - Updates live 3A, zoom, flash and stabilization controls on an active camera session.
    * - ``TriggerAf(camera: string, x: float, y: float) -> ()``
-     - planned
+     - implemented
      - none
      - Triggers autofocus/autoexposure metering at normalized coordinates (0.0..1.0).
    * - ``StartRecording(camera: string, path: string, width: int, height: int, fps: int) -> (recordingId: int)``
-     - planned
+     - implemented
      - none
      - Starts hardware-encoded video recording to a file path.
    * - ``StopRecording(recordingId: int) -> (path: string, durationMs: int)``
-     - planned
+     - implemented
      - none
      - Stops an active video recording and finalizes the output file.
 
@@ -474,11 +474,11 @@ Linux: ``zwp_input_method_v2`` (wayland-protocols)
      - none
      - Commits text into the focused field of an app window.
    * - ``CreateDevice(name: string, kind: (keyboard, pointer, touch, stylus, gamepad)) -> (id: int)``
-     - planned
+     - implemented
      - none
      - Creates a virtual input device owned by the framework (uinput replacement).
    * - ``DestroyDevice(id: int) -> ()``
-     - planned
+     - implemented
      - none
      - Destroys a previously created virtual input device.
    * - ``SetWakeGesture(gesture: (single_tap, double_tap), enabled: bool) -> ()``
@@ -504,15 +504,15 @@ Linux: ``/sys/class/leds`` (Linux LED class ABI)
      - Auth
      - Description
    * - ``ListLights() -> (lights: []Light)``
-     - planned
+     - implemented
      - none
      - Lists available indicator and accent lights.
    * - ``SetLight(id: int, colorRgb: ?int, brightness: ?int) -> ()``
-     - planned
+     - implemented
      - none
      - Sets a light's RGB color (0xRRGGBB) or brightness level (0..255).
    * - ``SetZones(id: int, zones: []int) -> ()``
-     - planned
+     - implemented
      - none
      - Sets per-zone brightness levels (0..255) on a multi-zone accent light.
 
@@ -541,9 +541,32 @@ Linux: ``org.freedesktop.GeoClue2`` (GeoClue 2.7)
      - none
      - Turns location services on or off.
    * - ``Monitor(minTimeMs: ?int, minDistanceM: ?float) -> (state: State)``
-     - planned
+     - implemented
      - none
      - Streams live GNSS and fused location updates.
+
+org.andy.Media
+--------------
+
+Hardware-accelerated video and audio codec discovery and capability queries
+via Android MediaCodecList, enabling Linux media pipelines to inspect
+available V4L2/MediaCodec decoders and encoders.
+
+Android: ``android.media.MediaCodecList``, ``android.media.MediaCodecInfo``
+
+Linux: ``/dev/video*`` (Linux V4L2 stateless/stateful M2M)
+
+.. list-table::
+   :header-rows: 1
+
+   * - Method
+     - Status
+     - Auth
+     - Description
+   * - ``ListCodecs(mimePrefix: ?string, hardwareOnly: ?bool) -> (codecs: []CodecInfo)``
+     - implemented
+     - none
+     - Lists available video and audio codecs with hardware acceleration and resolution limits.
 
 org.andy.Network
 ----------------
@@ -596,11 +619,11 @@ Linux: ``org.freedesktop.NetworkManager`` (NetworkManager 1.52)
      - none
      - Streams state changes. The first reply carries the current state, every further reply one change.
    * - ``GetHotspotConfig() -> (config: HotspotConfig)``
-     - planned
+     - implemented
      - none
      - Returns the Wi-Fi SoftAP hotspot SSID, security and band configuration.
    * - ``SetHotspotConfig(config: HotspotConfig) -> ()``
-     - planned
+     - implemented
      - confirm
      - Updates the Wi-Fi SoftAP hotspot SSID, passphrase and band.
 
@@ -629,7 +652,7 @@ Linux: ``org.neard`` (neard 0.19)
      - none
      - Turns NFC on or off.
    * - ``Monitor() -> (event: NfcEvent)``
-     - planned
+     - implemented
      - none
      - Streams NFC controller state changes and discovered NDEF tag payloads.
 
@@ -738,11 +761,11 @@ Linux: ``org.freedesktop.UPower`` (UPower 1.90), ``org.freedesktop.login1.Manage
      - none
      - Releases a previously acquired wake lock cookie.
    * - ``SetChargingLimit(limitPercent: int) -> ()``
-     - planned
+     - implemented
      - none
      - Configures an optional battery charge limit percentage (0 disables the limit).
    * - ``SetReverseWireless(enabled: bool) -> ()``
-     - planned
+     - implemented
      - none
      - Enables or disables reverse wireless charging where supported.
 
@@ -776,11 +799,11 @@ Linux: ``net.hadess.SensorProxy`` (iio-sensor-proxy 3.7)
      - none
      - Drops a claim taken with Claim.
    * - ``ListSensors() -> (sensors: []SensorInfo)``
-     - planned
+     - implemented
      - none
      - Lists available hardware and virtual sensors with timing and range metadata.
    * - ``Monitor(sensor: Sensor, samplingPeriodUs: ?int) -> (sample: Sample)``
-     - planned
+     - implemented
      - none
      - Streams raw sensor samples at the requested sampling period.
 
@@ -827,7 +850,7 @@ Linux: ``org.freedesktop.UDisks2`` (udisks 2.10)
      - Auth
      - Description
    * - ``Mount() -> ()``
-     - planned
+     - implemented
      - none
      - Makes shared storage available in the session at ~/Android.
    * - ``List(path: string) -> (entries: []Entry)``
@@ -1000,11 +1023,11 @@ Linux: ``org.freedesktop.ModemManager1`` (ModemManager 1.24), ``org.mobian_proje
      - none
      - Lists physical and eSIM subscription slots with emergency number tables.
    * - ``SetDefaultSub(kind: (voice, sms, data), subId: int) -> ()``
-     - planned
+     - implemented
      - none
      - Sets default voice, SMS or mobile-data SIM subscription ID.
    * - ``UnlockSimPin(slotIndex: int, pin: string) -> (remainingRetries: int)``
-     - planned
+     - implemented
      - confirm
      - Unlocks a SIM slot with a PIN code.
    * - ``GetImsState(subId: ?int) -> (ims: ImsState)``
@@ -1012,7 +1035,7 @@ Linux: ``org.freedesktop.ModemManager1`` (ModemManager 1.24), ``org.mobian_proje
      - none
      - Returns IMS registration and VoLTE/VoWiFi/VoNR capability state.
    * - ``SetPreferredNetworkMode(subId: ?int, mode: string) -> ()``
-     - planned
+     - implemented
      - none
      - Sets the preferred cellular radio generation (e.g. nr_lte, lte, wcdma, gsm).
    * - ``HoldCall(id: int, held: bool) -> ()``
@@ -1028,11 +1051,11 @@ Linux: ``org.freedesktop.ModemManager1`` (ModemManager 1.24), ``org.mobian_proje
      - none
      - Returns detailed cellular RF signal strength metrics (dBm, RSRP, RSRQ, SNR).
    * - ``ScanNetworks(subId: ?int) -> (operators: []NetworkOperator)``
-     - planned
+     - implemented
      - none
      - Scans for available cellular network operators.
    * - ``SendUssd(code: string, subId: ?int) -> (response: string)``
-     - planned
+     - implemented
      - confirm
      - Sends a USSD network request and returns the carrier response text.
    * - ``DeleteSms(id: int) -> ()``
@@ -1040,7 +1063,7 @@ Linux: ``org.freedesktop.ModemManager1`` (ModemManager 1.24), ``org.mobian_proje
      - none
      - Deletes an SMS message from Android TelephonyProvider storage.
    * - ``ListApns(subId: ?int) -> (apns: []Apn)``
-     - planned
+     - implemented
      - none
      - Lists configured cellular Access Point Names for a subscription.
 
@@ -1084,7 +1107,7 @@ Linux: ``org.freedesktop.timedate1`` (systemd 258)
      - Auth
      - Description
    * - ``SetTime(usec: int) -> ()``
-     - planned
+     - implemented
      - confirm
      - Sets the wall clock (mediates settimeofday/clock_settime).
    * - ``SetAlarm(hour: int, minute: int, label: ?string) -> ()``
@@ -1110,22 +1133,22 @@ Linux: ``/sys/class/typec`` (Linux Type-C class ABI)
      - Auth
      - Description
    * - ``GetPorts() -> (ports: []Port)``
-     - planned
+     - implemented
      - none
      - Lists USB ports and their current data, power and Alt-Mode state.
    * - ``SetPortRole(portId: string, dataRole: ?DataRole, powerRole: ?PowerRole) -> ()``
-     - planned
+     - implemented
      - none
      - Requests a USB Type-C data or power role switch on a port.
    * - ``GetGadgetFunctions() -> (functions: []GadgetFunction)``
-     - planned
+     - implemented
      - none
      - Returns the active USB gadget functions when operating in device role.
    * - ``SetGadgetFunctions(functions: []GadgetFunction) -> ()``
-     - planned
+     - implemented
      - confirm
      - Selects the active USB gadget functions (e.g. mtp, rndis, ncm, midi).
    * - ``Monitor() -> (event: Event)``
-     - planned
+     - implemented
      - none
      - Streams USB port and gadget function changes.

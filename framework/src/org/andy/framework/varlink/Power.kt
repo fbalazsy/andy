@@ -464,15 +464,15 @@ interface PowerService {
     /** Releases a previously acquired wake lock cookie. */
     fun uninhibit(params: PowerIdl.UninhibitParams, call: CallContext): PowerIdl.UninhibitReply
     /** Configures an optional battery charge limit percentage (0 disables the limit). */
-    fun setChargingLimit(params: PowerIdl.SetChargingLimitParams, call: CallContext): PowerIdl.SetChargingLimitReply = throw VarlinkError.notImplemented("org.andy.Power.SetChargingLimit")
+    fun setChargingLimit(params: PowerIdl.SetChargingLimitParams, call: CallContext): PowerIdl.SetChargingLimitReply
     /** Enables or disables reverse wireless charging where supported. */
-    fun setReverseWireless(params: PowerIdl.SetReverseWirelessParams, call: CallContext): PowerIdl.SetReverseWirelessReply = throw VarlinkError.notImplemented("org.andy.Power.SetReverseWireless")
+    fun setReverseWireless(params: PowerIdl.SetReverseWirelessParams, call: CallContext): PowerIdl.SetReverseWirelessReply
 }
 
 internal class PowerDispatcher(private val impl: PowerService) : InterfaceDispatcher {
     override val name = "org.andy.Power"
     override val version = 1
-    override val methods = mapOf<String, String>("GetBattery" to "implemented", "GetPowerSave" to "implemented", "SetPowerSave" to "implemented", "Reboot" to "implemented", "PowerOff" to "implemented", "Monitor" to "implemented", "GetProfile" to "implemented", "SetProfile" to "implemented", "GetThermalState" to "implemented", "Inhibit" to "implemented", "Uninhibit" to "implemented", "SetChargingLimit" to "planned", "SetReverseWireless" to "planned")
+    override val methods = mapOf<String, String>("GetBattery" to "implemented", "GetPowerSave" to "implemented", "SetPowerSave" to "implemented", "Reboot" to "implemented", "PowerOff" to "implemented", "Monitor" to "implemented", "GetProfile" to "implemented", "SetProfile" to "implemented", "GetThermalState" to "implemented", "Inhibit" to "implemented", "Uninhibit" to "implemented", "SetChargingLimit" to "implemented", "SetReverseWireless" to "implemented")
     override val confirm = setOf<String>("Reboot", "PowerOff")
     override val description = PowerDescription.TEXT
 
@@ -559,11 +559,9 @@ method Inhibit(who: string, why: string) -> (cookie: int)
 method Uninhibit(cookie: int) -> ()
 
 # Configures an optional battery charge limit percentage (0 disables the limit).
-# [planned]
 method SetChargingLimit(limitPercent: int) -> ()
 
 # Enables or disables reverse wireless charging where supported.
-# [planned]
 method SetReverseWireless(enabled: bool) -> ()
 """
 }

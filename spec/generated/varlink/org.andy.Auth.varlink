@@ -19,7 +19,6 @@ method Confirm(title: string, subtitle: ?string, challenge: string) -> (signatur
 method GetBiometrics() -> (biometrics: Biometrics)
 
 # Returns the KeyMint security level and DER certificate chain for the hardware signing key.
-# [planned]
 method GetAttestation() -> (securityLevel: KeySecurityLevel, certificateChainPem: []string)
 
 # The user dismissed the prompt.

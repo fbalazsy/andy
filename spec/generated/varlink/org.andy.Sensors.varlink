@@ -24,10 +24,8 @@ method Claim(sensor: Sensor) -> ()
 method Release(sensor: Sensor) -> ()
 
 # Lists available hardware and virtual sensors with timing and range metadata.
-# [planned]
 method ListSensors() -> (sensors: []SensorInfo)
 
 # Streams raw sensor samples at the requested sampling period.
-# [planned]
 # Call with more=true.
 method Monitor(sensor: Sensor, samplingPeriodUs: ?int) -> (sample: Sample)

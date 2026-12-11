@@ -5,6 +5,7 @@
 
 mod bluez;
 mod desktop;
+mod feedback;
 mod modem;
 mod network;
 mod notifications;
@@ -15,6 +16,7 @@ pub use desktop::*;
 pub use state::*;
 
 pub(crate) use bluez::*;
+pub(crate) use feedback::*;
 pub(crate) use modem::*;
 pub(crate) use network::*;
 pub(crate) use notifications::*;
@@ -60,6 +62,26 @@ impl ProjectionHandle {
         obj.at(PATH_BLUEZ_ROOT, ObjectManager).await.map_err(|e| e.to_string())?;
         obj.at(PATH_UPOWER, UPowerRoot { state: state.clone() }).await.map_err(|e| e.to_string())?;
         obj.at(PATH_UPOWER_DISPLAY, UPowerDisplayDevice { state: state.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(
+            PATH_POWER_PROFILES,
+            UPowerPowerProfiles {
+                state: state.clone(),
+                fw: fw.clone(),
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        obj.at(
+            PATH_FEEDBACK,
+            FeedbackDaemon {
+                state: state.clone(),
+                fw: fw.clone(),
+                next_id: Arc::new(AtomicU32::new(1)),
+                active_events: Mutex::new(HashSet::new()),
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
         obj.at(PATH_NM, NetworkManagerRoot { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
         obj.at(PATH_NM_SETTINGS, NmSettings { state: state.clone() }).await.map_err(|e| e.to_string())?;
         obj.at(PATH_NM_WIFI_DEV, NmDevice { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
@@ -102,6 +124,7 @@ impl ProjectionHandle {
         if claim_names {
             for name in [
                 "org.freedesktop.UPower",
+                "org.freedesktop.UPower.PowerProfiles",
                 "org.freedesktop.NetworkManager",
                 "org.bluez",
                 "org.andy.Notifications",
@@ -110,6 +133,7 @@ impl ProjectionHandle {
                 "org.freedesktop.ModemManager1",
                 "org.mobian_project.CallAudio",
                 "net.hadess.SensorProxy",
+                "org.sigxcpu.Feedback",
             ] {
                 let _ = connection.request_name(name).await;
             }

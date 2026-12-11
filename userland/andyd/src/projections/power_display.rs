@@ -5,9 +5,10 @@
 use super::state::*;
 use crate::framework::{dbus_error, Framework};
 use andy_varlink::{camera, display, power, sensors};
+use std::collections::HashMap;
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value as ZValue};
 
 pub(crate) fn upower_charge_state(s: &power::ChargeState) -> u32 {
     match s {
@@ -96,6 +97,121 @@ impl UPowerDisplayDevice {
     #[zbus(property)]
     pub(crate) async fn model(&self) -> String {
         "Andy Host Battery".into()
+    }
+}
+
+pub(crate) fn power_profile_str(profile: power::PowerProfile) -> &'static str {
+    match profile {
+        power::PowerProfile::PowerSaver => "power-saver",
+        power::PowerProfile::Balanced => "balanced",
+        power::PowerProfile::Performance => "performance",
+    }
+}
+
+pub(crate) fn parse_power_profile(profile: &str) -> Option<power::PowerProfile> {
+    match profile {
+        "power-saver" => Some(power::PowerProfile::PowerSaver),
+        "balanced" => Some(power::PowerProfile::Balanced),
+        "performance" => Some(power::PowerProfile::Performance),
+        _ => None,
+    }
+}
+
+fn profile_entry(name: &'static str) -> HashMap<String, OwnedValue> {
+    let mut entry = HashMap::new();
+    entry.insert(
+        "Profile".into(),
+        OwnedValue::try_from(ZValue::from(name)).expect("zvariant string"),
+    );
+    entry.insert(
+        "Driver".into(),
+        OwnedValue::try_from(ZValue::from("andy")).expect("zvariant string"),
+    );
+    entry
+}
+
+pub(crate) struct UPowerPowerProfiles {
+    pub(crate) state: SharedState,
+    pub(crate) fw: Framework,
+}
+
+#[interface(name = "org.freedesktop.UPower.PowerProfiles")]
+impl UPowerPowerProfiles {
+    #[zbus(property)]
+    pub(crate) async fn active_profile(&self) -> String {
+        if let Ok(mut conn) = self.fw.connect().await {
+            if let Ok(reply) = power::Power::new(&mut conn)
+                .get_profile(power::GetProfileParams {})
+                .await
+            {
+                self.state.write().await.power_profile = reply.profile;
+                return power_profile_str(reply.profile).into();
+            }
+        }
+        power_profile_str(self.state.read().await.power_profile).into()
+    }
+
+    #[zbus(property)]
+    pub(crate) async fn set_active_profile(&self, profile: String) -> zbus::fdo::Result<()> {
+        let parsed = parse_power_profile(&profile).ok_or_else(|| {
+            zbus::fdo::Error::InvalidArgs(format!("unsupported power profile '{profile}'"))
+        })?;
+        let mut conn = self.fw.connect().await.map_err(dbus_error)?;
+        power::Power::new(&mut conn)
+            .set_profile(power::SetProfileParams { profile: parsed })
+            .await
+            .map_err(dbus_error)?;
+        self.state.write().await.power_profile = parsed;
+        Ok(())
+    }
+
+    #[zbus(property)]
+    pub(crate) async fn profiles(&self) -> Vec<HashMap<String, OwnedValue>> {
+        vec![
+            profile_entry("power-saver"),
+            profile_entry("balanced"),
+            profile_entry("performance"),
+        ]
+    }
+
+    pub(crate) async fn hold_profile(
+        &self,
+        profile: String,
+        reason: String,
+        application_id: String,
+    ) -> zbus::fdo::Result<u32> {
+        if parse_power_profile(&profile).is_none() {
+            return Err(zbus::fdo::Error::InvalidArgs(format!(
+                "unsupported power profile '{profile}'"
+            )));
+        }
+        let who = if application_id.is_empty() {
+            "andyd".into()
+        } else {
+            application_id
+        };
+        let why = if reason.is_empty() {
+            format!("hold power profile '{profile}'")
+        } else {
+            format!("{profile}: {reason}")
+        };
+        let mut conn = self.fw.connect().await.map_err(dbus_error)?;
+        let reply = power::Power::new(&mut conn)
+            .inhibit(power::InhibitParams { who, why })
+            .await
+            .map_err(dbus_error)?;
+        Ok(reply.cookie as u32)
+    }
+
+    pub(crate) async fn release_profile(&self, cookie: u32) -> zbus::fdo::Result<()> {
+        let mut conn = self.fw.connect().await.map_err(dbus_error)?;
+        power::Power::new(&mut conn)
+            .uninhibit(power::UninhibitParams {
+                cookie: i64::from(cookie),
+            })
+            .await
+            .map_err(dbus_error)?;
+        Ok(())
     }
 }
 

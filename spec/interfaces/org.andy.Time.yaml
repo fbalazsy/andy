@@ -20,7 +20,7 @@ methods:
       api: [android.app.time.TimeManager#setManualTime]
       permission: [android.permission.SET_TIME]
     authorization: confirm
-    status: planned
+    status: implemented
   SetAlarm:
     description: Creates an alarm in the Android clock app.
     parameters: {hour: int, minute: int, label: '?string'}

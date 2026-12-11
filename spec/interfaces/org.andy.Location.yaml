@@ -45,4 +45,4 @@ methods:
       api: [android.location.LocationManager#requestLocationUpdates]
       permission: [android.permission.ACCESS_FINE_LOCATION]
     authorization: none
-    status: planned
+    status: implemented

@@ -45,7 +45,7 @@ methods:
     android:
       api: [android.security.keystore.KeyGenParameterSpec]
     authorization: none
-    status: planned
+    status: implemented
 errors:
   Cancelled: {description: The user dismissed the prompt.}
   Unavailable: {description: No strong biometric is enrolled.}

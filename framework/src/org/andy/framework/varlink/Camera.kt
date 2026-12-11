@@ -430,21 +430,21 @@ interface CameraService {
     /** Streams state changes. The first reply carries the current state, every further reply one change. */
     fun monitor(params: CameraIdl.MonitorParams, call: CallContext, emit: (CameraIdl.MonitorReply) -> Boolean): Unit
     /** Negotiates a zero-copy camera preview/capture stream for libcamera clients. */
-    fun openStream(params: CameraIdl.OpenStreamParams, call: CallContext): CameraIdl.OpenStreamReply = throw VarlinkError.notImplemented("org.andy.Camera.OpenStream")
+    fun openStream(params: CameraIdl.OpenStreamParams, call: CallContext): CameraIdl.OpenStreamReply
     /** Updates live 3A, zoom, flash and stabilization controls on an active camera session. */
-    fun setControls(params: CameraIdl.SetControlsParams, call: CallContext): CameraIdl.SetControlsReply = throw VarlinkError.notImplemented("org.andy.Camera.SetControls")
+    fun setControls(params: CameraIdl.SetControlsParams, call: CallContext): CameraIdl.SetControlsReply
     /** Triggers autofocus/autoexposure metering at normalized coordinates (0.0..1.0). */
-    fun triggerAf(params: CameraIdl.TriggerAfParams, call: CallContext): CameraIdl.TriggerAfReply = throw VarlinkError.notImplemented("org.andy.Camera.TriggerAf")
+    fun triggerAf(params: CameraIdl.TriggerAfParams, call: CallContext): CameraIdl.TriggerAfReply
     /** Starts hardware-encoded video recording to a file path. */
-    fun startRecording(params: CameraIdl.StartRecordingParams, call: CallContext): CameraIdl.StartRecordingReply = throw VarlinkError.notImplemented("org.andy.Camera.StartRecording")
+    fun startRecording(params: CameraIdl.StartRecordingParams, call: CallContext): CameraIdl.StartRecordingReply
     /** Stops an active video recording and finalizes the output file. */
-    fun stopRecording(params: CameraIdl.StopRecordingParams, call: CallContext): CameraIdl.StopRecordingReply = throw VarlinkError.notImplemented("org.andy.Camera.StopRecording")
+    fun stopRecording(params: CameraIdl.StopRecordingParams, call: CallContext): CameraIdl.StopRecordingReply
 }
 
 internal class CameraDispatcher(private val impl: CameraService) : InterfaceDispatcher {
     override val name = "org.andy.Camera"
     override val version = 1
-    override val methods = mapOf<String, String>("List" to "implemented", "Capture" to "implemented", "GetTorch" to "implemented", "SetTorch" to "implemented", "Monitor" to "implemented", "OpenStream" to "planned", "SetControls" to "planned", "TriggerAf" to "planned", "StartRecording" to "planned", "StopRecording" to "planned")
+    override val methods = mapOf<String, String>("List" to "implemented", "Capture" to "implemented", "GetTorch" to "implemented", "SetTorch" to "implemented", "Monitor" to "implemented", "OpenStream" to "implemented", "SetControls" to "implemented", "TriggerAf" to "implemented", "StartRecording" to "implemented", "StopRecording" to "implemented")
     override val confirm = setOf<String>()
     override val description = CameraDescription.TEXT
 
@@ -502,23 +502,18 @@ method SetTorch(enabled: bool, level: ?int) -> ()
 method Monitor() -> (event: Event)
 
 # Negotiates a zero-copy camera preview/capture stream for libcamera clients.
-# [planned]
 method OpenStream(camera: string, width: int, height: int, fps: int, format: string) -> (streamId: int, ringPath: string)
 
 # Updates live 3A, zoom, flash and stabilization controls on an active camera session.
-# [planned]
 method SetControls(camera: string, controls: CameraControls) -> ()
 
 # Triggers autofocus/autoexposure metering at normalized coordinates (0.0..1.0).
-# [planned]
 method TriggerAf(camera: string, x: float, y: float) -> ()
 
 # Starts hardware-encoded video recording to a file path.
-# [planned]
 method StartRecording(camera: string, path: string, width: int, height: int, fps: int) -> (recordingId: int)
 
 # Stops an active video recording and finalizes the output file.
-# [planned]
 method StopRecording(recordingId: int) -> (path: string, durationMs: int)
 """
 }

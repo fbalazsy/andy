@@ -76,11 +76,9 @@ method GetSmsDiagnostics() -> ()
 method ListSims() -> (sims: []SimSlot, defaultVoiceSubId: int, defaultSmsSubId: int, defaultDataSubId: int)
 
 # Sets default voice, SMS or mobile-data SIM subscription ID.
-# [planned]
 method SetDefaultSub(kind: (voice, sms, data), subId: int) -> ()
 
 # Unlocks a SIM slot with a PIN code.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method UnlockSimPin(slotIndex: int, pin: string) -> (remainingRetries: int)
 
@@ -88,7 +86,6 @@ method UnlockSimPin(slotIndex: int, pin: string) -> (remainingRetries: int)
 method GetImsState(subId: ?int) -> (ims: ImsState)
 
 # Sets the preferred cellular radio generation (e.g. nr_lte, lte, wcdma, gsm).
-# [planned]
 method SetPreferredNetworkMode(subId: ?int, mode: string) -> ()
 
 # Places an active call on hold or resumes a held call.
@@ -101,11 +98,9 @@ method MergeCalls(id: int) -> ()
 method GetSignalMetrics(subId: ?int) -> (signal: SignalMetrics)
 
 # Scans for available cellular network operators.
-# [planned]
 method ScanNetworks(subId: ?int) -> (operators: []NetworkOperator)
 
 # Sends a USSD network request and returns the carrier response text.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method SendUssd(code: string, subId: ?int) -> (response: string)
 
@@ -113,7 +108,6 @@ method SendUssd(code: string, subId: ?int) -> (response: string)
 method DeleteSms(id: int) -> ()
 
 # Lists configured cellular Access Point Names for a subscription.
-# [planned]
 method ListApns(subId: ?int) -> (apns: []Apn)
 
 # No registered network or no active subscription.

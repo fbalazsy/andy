@@ -83,21 +83,21 @@ methods:
       api: [android.hardware.camera2.CameraManager#openCamera, android.media.ImageReader#newInstance]
       permission: [android.permission.CAMERA]
     authorization: none
-    status: planned
+    status: implemented
   SetControls:
     description: Updates live 3A, zoom, flash and stabilization controls on an active camera session.
     parameters: {camera: string, controls: CameraControls}
     android:
       api: [android.hardware.camera2.CameraCaptureSession#setRepeatingRequest]
     authorization: none
-    status: planned
+    status: implemented
   TriggerAf:
     description: Triggers autofocus/autoexposure metering at normalized coordinates (0.0..1.0).
     parameters: {camera: string, x: float, y: float}
     android:
       api: [android.hardware.camera2.CameraCaptureSession#capture]
     authorization: none
-    status: planned
+    status: implemented
   StartRecording:
     description: Starts hardware-encoded video recording to a file path.
     parameters: {camera: string, path: string, width: int, height: int, fps: int}
@@ -106,7 +106,7 @@ methods:
       api: [android.media.MediaRecorder#start]
       permission: [android.permission.CAMERA, android.permission.RECORD_AUDIO]
     authorization: none
-    status: planned
+    status: implemented
   StopRecording:
     description: Stops an active video recording and finalizes the output file.
     parameters: {recordingId: int}
@@ -114,4 +114,4 @@ methods:
     android:
       api: [android.media.MediaRecorder#stop]
     authorization: none
-    status: planned
+    status: implemented

@@ -53,7 +53,7 @@ methods:
     android:
       api: [android.hardware.SensorManager#getSensorList]
     authorization: none
-    status: planned
+    status: implemented
   Monitor:
     description: Streams raw sensor samples at the requested sampling period.
     parameters: {sensor: Sensor, samplingPeriodUs: '?int'}
@@ -62,4 +62,4 @@ methods:
     android:
       api: [android.hardware.SensorManager#registerListener]
     authorization: none
-    status: planned
+    status: implemented

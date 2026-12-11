@@ -32,7 +32,7 @@ methods:
     android:
       api: [android.hardware.lights.LightsManager#getLights]
     authorization: none
-    status: planned
+    status: implemented
   SetLight:
     description: Sets a light's RGB color (0xRRGGBB) or brightness level (0..255).
     parameters: {id: int, colorRgb: '?int', brightness: '?int'}
@@ -40,7 +40,7 @@ methods:
       api: [android.hardware.lights.LightsManager#openSession]
       permission: [android.permission.CONTROL_DEVICE_LIGHTS]
     authorization: none
-    status: planned
+    status: implemented
   SetZones:
     description: Sets per-zone brightness levels (0..255) on a multi-zone accent light.
     parameters: {id: int, zones: '[]int'}
@@ -48,4 +48,4 @@ methods:
       api: [android.hardware.lights.LightsManager#openSession]
       permission: [android.permission.CONTROL_DEVICE_LIGHTS]
     authorization: none
-    status: planned
+    status: implemented

@@ -24,7 +24,7 @@ methods:
       api: [android.os.storage.StorageManager#getStorageVolumes]
       permission: [android.permission.MANAGE_EXTERNAL_STORAGE]
     authorization: none
-    status: planned
+    status: implemented
   List:
     description: Lists a directory of shared storage.
     parameters: {path: string}

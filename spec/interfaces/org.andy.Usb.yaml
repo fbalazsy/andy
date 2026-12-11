@@ -42,7 +42,7 @@ methods:
       api: [android.hardware.usb.UsbManager#getPorts]
       permission: [android.permission.MANAGE_USB]
     authorization: none
-    status: planned
+    status: implemented
   SetPortRole:
     description: Requests a USB Type-C data or power role switch on a port.
     parameters: {portId: string, dataRole: '?DataRole', powerRole: '?PowerRole'}
@@ -50,7 +50,7 @@ methods:
       api: [android.hardware.usb.UsbPort#setRoles]
       permission: [android.permission.MANAGE_USB]
     authorization: none
-    status: planned
+    status: implemented
   GetGadgetFunctions:
     description: Returns the active USB gadget functions when operating in device role.
     returns: {functions: '[]GadgetFunction'}
@@ -58,7 +58,7 @@ methods:
       api: [android.hardware.usb.UsbManager#getCurrentFunctions]
       permission: [android.permission.MANAGE_USB]
     authorization: none
-    status: planned
+    status: implemented
   SetGadgetFunctions:
     description: Selects the active USB gadget functions (e.g. mtp, rndis, ncm, midi).
     parameters: {functions: '[]GadgetFunction'}
@@ -66,7 +66,7 @@ methods:
       api: [android.hardware.usb.UsbManager#setCurrentFunctions]
       permission: [android.permission.MANAGE_USB]
     authorization: confirm
-    status: planned
+    status: implemented
   Monitor:
     description: Streams USB port and gadget function changes.
     streaming: true
@@ -74,4 +74,4 @@ methods:
     android:
       api: [android.hardware.usb.UsbManager#ACTION_USB_PORT_CHANGED]
     authorization: none
-    status: planned
+    status: implemented

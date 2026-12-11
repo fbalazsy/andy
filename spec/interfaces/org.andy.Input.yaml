@@ -28,14 +28,14 @@ methods:
     android:
       api: [android.hardware.input.InputManager#injectInputEvent]
     authorization: none
-    status: planned
+    status: implemented
   DestroyDevice:
     description: Destroys a previously created virtual input device.
     parameters: {id: int}
     android:
       api: [android.hardware.input.InputManager#injectInputEvent]
     authorization: none
-    status: planned
+    status: implemented
   SetWakeGesture:
     description: Enables or disables touch-to-wake gestures (single tap or double tap).
     parameters: {gesture: '(single_tap, double_tap)', enabled: bool}

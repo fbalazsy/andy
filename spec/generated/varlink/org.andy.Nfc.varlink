@@ -14,6 +14,5 @@ method GetState() -> (available: bool, enabled: bool)
 method SetEnabled(enabled: bool) -> ()
 
 # Streams NFC controller state changes and discovered NDEF tag payloads.
-# [planned]
 # Call with more=true.
 method Monitor() -> (event: NfcEvent)

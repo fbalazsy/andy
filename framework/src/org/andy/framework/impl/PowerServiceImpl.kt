@@ -3,6 +3,7 @@ package org.andy.framework.impl
 
 import android.content.Intent
 import android.os.PowerManager
+import android.provider.Settings
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.ConcurrentHashMap
@@ -21,6 +22,17 @@ class PowerServiceImpl(private val svc: AndyFrameworkService) : PowerService {
 
     companion object {
         private const val THERMAL_SYSFS_DIR = "/sys/class/thermal"
+        private val CHARGE_LIMIT_NODES = listOf(
+            "/sys/class/power_supply/battery/charge_control_end_threshold",
+            "/sys/class/power_supply/battery/charge_stop_level",
+            "/sys/class/power_supply/battery/charge_control_limit",
+        )
+        private val REVERSE_WIRELESS_NODES = listOf(
+            "/sys/class/power_supply/wireless/reverse_chg_mode",
+            "/sys/class/power_supply/wireless/tx_mode",
+            "/sys/class/power_supply/wireless/wls_reverse_chg",
+            "/sys/class/power_supply/battery/reverse_chg_mode",
+        )
     }
 
     val hub = EventHub<PowerIdl.MonitorReply>()
@@ -144,6 +156,42 @@ class PowerServiceImpl(private val svc: AndyFrameworkService) : PowerService {
         return PowerIdl.UninhibitReply()
     }
 
+    override fun setChargingLimit(
+        params: PowerIdl.SetChargingLimitParams,
+        call: CallContext,
+    ): PowerIdl.SetChargingLimitReply {
+        val limit = params.limitPercent
+        if (limit < 0L || limit > 100L) {
+            throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "limitPercent"))
+        }
+        val nodeValue = if (limit == 0L) "100" else limit.toString()
+        if (!writeFirstWritableNode(CHARGE_LIMIT_NODES, nodeValue)) {
+            throw VarlinkError.unavailable("charging_limit")
+        }
+        runCatching {
+            Settings.Global.putInt(svc.contentResolver, "charging_limit_percent", limit.toInt())
+        }
+        return PowerIdl.SetChargingLimitReply()
+    }
+
+    override fun setReverseWireless(
+        params: PowerIdl.SetReverseWirelessParams,
+        call: CallContext,
+    ): PowerIdl.SetReverseWirelessReply {
+        val nodeValue = if (params.enabled) "1" else "0"
+        if (!writeFirstWritableNode(REVERSE_WIRELESS_NODES, nodeValue)) {
+            throw VarlinkError.unavailable("reverse_wireless")
+        }
+        runCatching {
+            Settings.Global.putInt(
+                svc.contentResolver,
+                "reverse_wireless_charging_enabled",
+                if (params.enabled) 1 else 0,
+            )
+        }
+        return PowerIdl.SetReverseWirelessReply()
+    }
+
     override fun reboot(params: PowerIdl.RebootParams, call: CallContext): PowerIdl.RebootReply {
         val pm = svc.getSystemService(PowerManager::class.java)
             ?: throw VarlinkError.unavailable("power")
@@ -179,6 +227,19 @@ class PowerServiceImpl(private val svc: AndyFrameworkService) : PowerService {
             throw VarlinkError.unavailable("power")
         }
         return PowerIdl.PowerOffReply()
+    }
+
+    private fun writeFirstWritableNode(paths: List<String>, value: String): Boolean {
+        for (path in paths) {
+            val file = File(path)
+            if (!file.exists() || !file.canWrite()) continue
+            val ok = runCatching {
+                file.writeText(value)
+                true
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
     }
 
     private fun setPowerSaveMode(pm: PowerManager, enabled: Boolean): Boolean = runCatching {

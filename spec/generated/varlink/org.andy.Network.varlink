@@ -47,11 +47,9 @@ method SetTethering(mode: TetherMode, enabled: bool) -> ()
 method Monitor() -> (event: Event)
 
 # Returns the Wi-Fi SoftAP hotspot SSID, security and band configuration.
-# [planned]
 method GetHotspotConfig() -> (config: HotspotConfig)
 
 # Updates the Wi-Fi SoftAP hotspot SSID, passphrase and band.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method SetHotspotConfig(config: HotspotConfig) -> ()
 

@@ -6,18 +6,36 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
+import android.telephony.AccessNetworkConstants
 import android.telephony.CarrierConfigManager
+import android.telephony.CellIdentity
+import android.telephony.CellIdentityGsm
+import android.telephony.CellIdentityLte
+import android.telephony.CellIdentityNr
+import android.telephony.CellIdentityTdscdma
+import android.telephony.CellIdentityWcdma
 import android.telephony.CellInfo
 import android.telephony.CellSignalStrengthLte
 import android.telephony.CellSignalStrengthNr
+import android.telephony.NetworkScanRequest
+import android.telephony.RadioAccessSpecifier
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import android.telephony.TelephonyScanManager
 import android.telephony.ims.ImsManager
 import android.util.Log
+import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.andy.framework.service.AndyFrameworkService
 import org.andy.framework.service.AndyInCallService
 import org.andy.framework.service.activeSubscriptionId
@@ -361,6 +379,329 @@ class TelephonyServiceImpl(private val svc: AndyFrameworkService) : TelephonySer
         return TelephonyIdl.GetSignalMetricsReply(signal = metrics)
     }
 
+    override fun setDefaultSub(
+        params: TelephonyIdl.SetDefaultSubParams,
+        call: CallContext,
+    ): TelephonyIdl.SetDefaultSubReply {
+        val subId = params.subId.toInt()
+        if (subId < 0) {
+            throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "subId"))
+        }
+        val sm = svc.getSystemService(SubscriptionManager::class.java)
+            ?: throw VarlinkError.unavailable("telephony")
+        val methodNames = when (params.kind) {
+            TelephonyIdl.SetDefaultSubParamsKind.VOICE ->
+                listOf("setDefaultVoiceSubId", "setDefaultVoiceSubscriptionId")
+            TelephonyIdl.SetDefaultSubParamsKind.SMS ->
+                listOf("setDefaultSmsSubId", "setDefaultSmsSubscriptionId")
+            TelephonyIdl.SetDefaultSubParamsKind.DATA ->
+                listOf("setDefaultDataSubId", "setDefaultDataSubscriptionId")
+        }
+        var invoked = false
+        for (name in methodNames) {
+            try {
+                sm.javaClass.getMethod(name, Int::class.javaPrimitiveType).invoke(sm, subId)
+                invoked = true
+                break
+            } catch (e: InvocationTargetException) {
+                val cause = e.targetException
+                if (cause is SecurityException) {
+                    throw VarlinkError.permissionDenied(cause.message ?: name)
+                }
+            } catch (_: NoSuchMethodException) {
+                continue
+            } catch (e: SecurityException) {
+                throw VarlinkError.permissionDenied(e.message ?: name)
+            }
+        }
+        if (!invoked) throw VarlinkError.unavailable("telephony")
+        svc.executor.execute { modemChanged() }
+        return TelephonyIdl.SetDefaultSubReply()
+    }
+
+    override fun unlockSimPin(
+        params: TelephonyIdl.UnlockSimPinParams,
+        call: CallContext,
+    ): TelephonyIdl.UnlockSimPinReply {
+        val slotIndex = params.slotIndex.toInt()
+        val pin = params.pin.trim()
+        if (slotIndex < 0) {
+            throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "slotIndex"))
+        }
+        if (pin.isEmpty()) {
+            throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "pin"))
+        }
+        val baseTm = svc.getSystemService(TelephonyManager::class.java)
+            ?: throw VarlinkError.unavailable("telephony")
+        val sm = svc.getSystemService(SubscriptionManager::class.java)
+        val subId = runCatching {
+            sm?.getActiveSubscriptionInfoForSimSlotIndex(slotIndex)?.subscriptionId
+                ?: sm?.getSubscriptionIds(slotIndex)?.firstOrNull()
+        }.getOrNull() ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val tm = if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            baseTm.createForSubscriptionId(subId)
+        } else {
+            baseTm
+        }
+
+        val retries = try {
+            val pinResult = tm.javaClass.getMethod("supplyIccLockPin", String::class.java).invoke(tm, pin)
+                ?: throw VarlinkError.unavailable("sim_pin")
+            val result = pinResult.javaClass.getMethod("getResult").invoke(pinResult) as Int
+            val attempts = pinResult.javaClass.getMethod("getAttemptsRemaining").invoke(pinResult) as Int
+            // PinResult: 0 = SUCCESS, 1 = INCORRECT, 2 = FAILURE, 3 = ABORTED
+            if (result != 0 && result != 1 && attempts < 0) {
+                throw VarlinkError.unavailable("sim_pin")
+            }
+            attempts.coerceAtLeast(0).toLong()
+        } catch (e: VarlinkError) {
+            throw e
+        } catch (e: InvocationTargetException) {
+            val cause = e.targetException
+            if (cause is SecurityException) {
+                throw VarlinkError.permissionDenied(cause.message ?: "supplyIccLockPin")
+            }
+            supplyPinFallback(tm, subId, pin)
+        } catch (e: SecurityException) {
+            throw VarlinkError.permissionDenied(e.message ?: "supplyIccLockPin")
+        } catch (_: Exception) {
+            supplyPinFallback(tm, subId, pin)
+        }
+
+        svc.executor.execute { modemChanged() }
+        return TelephonyIdl.UnlockSimPinReply(remainingRetries = retries)
+    }
+
+    override fun setPreferredNetworkMode(
+        params: TelephonyIdl.SetPreferredNetworkModeParams,
+        call: CallContext,
+    ): TelephonyIdl.SetPreferredNetworkModeReply {
+        val gsm = TelephonyManager.NETWORK_TYPE_BITMASK_GSM or
+            TelephonyManager.NETWORK_TYPE_BITMASK_GPRS or
+            TelephonyManager.NETWORK_TYPE_BITMASK_EDGE
+        val wcdma = TelephonyManager.NETWORK_TYPE_BITMASK_UMTS or
+            TelephonyManager.NETWORK_TYPE_BITMASK_HSDPA or
+            TelephonyManager.NETWORK_TYPE_BITMASK_HSUPA or
+            TelephonyManager.NETWORK_TYPE_BITMASK_HSPA or
+            TelephonyManager.NETWORK_TYPE_BITMASK_HSPAP
+        val lte = TelephonyManager.NETWORK_TYPE_BITMASK_LTE
+        val nr = TelephonyManager.NETWORK_TYPE_BITMASK_NR
+
+        val bitmask = when (params.mode.trim().lowercase()) {
+            "nr_lte", "5g" -> nr or lte or wcdma or gsm
+            "nr_only", "nr" -> nr
+            "lte", "4g" -> lte or wcdma or gsm
+            "lte_only" -> lte
+            "wcdma", "3g" -> wcdma or gsm
+            "wcdma_only" -> wcdma
+            "gsm", "2g" -> gsm
+            else -> throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "mode"))
+        }
+        val tm = telephonyForSub(params.subId) ?: throw VarlinkError(TelephonyIdl.ERROR_NO_SERVICE)
+        try {
+            tm.javaClass.getMethod(
+                "setAllowedNetworkTypesForReason",
+                Int::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+            ).invoke(tm, 0 /* ALLOWED_NETWORK_TYPES_REASON_USER */, bitmask)
+        } catch (e: InvocationTargetException) {
+            val cause = e.targetException
+            if (cause is SecurityException) {
+                throw VarlinkError.permissionDenied(cause.message ?: "setAllowedNetworkTypesForReason")
+            }
+            throw VarlinkError.unavailable("preferred_network_mode")
+        } catch (e: SecurityException) {
+            throw VarlinkError.permissionDenied(e.message ?: "setAllowedNetworkTypesForReason")
+        } catch (_: Exception) {
+            throw VarlinkError.unavailable("preferred_network_mode")
+        }
+        svc.executor.execute { modemChanged() }
+        return TelephonyIdl.SetPreferredNetworkModeReply()
+    }
+
+    override fun scanNetworks(
+        params: TelephonyIdl.ScanNetworksParams,
+        call: CallContext,
+    ): TelephonyIdl.ScanNetworksReply {
+        val tm = telephonyForSub(params.subId) ?: throw VarlinkError(TelephonyIdl.ERROR_NO_SERVICE)
+        val specifiers = arrayOf(
+            RadioAccessSpecifier(AccessNetworkConstants.AccessNetworkType.NGRAN, null, null),
+            RadioAccessSpecifier(AccessNetworkConstants.AccessNetworkType.EUTRAN, null, null),
+            RadioAccessSpecifier(AccessNetworkConstants.AccessNetworkType.UTRAN, null, null),
+            RadioAccessSpecifier(AccessNetworkConstants.AccessNetworkType.GERAN, null, null),
+        )
+        val request = NetworkScanRequest(
+            NetworkScanRequest.SCAN_TYPE_ONE_SHOT,
+            specifiers,
+            60,
+            60,
+            false,
+            1,
+            null,
+        )
+        val latch = CountDownLatch(1)
+        val results = CopyOnWriteArrayList<CellInfo>()
+        val scanError = AtomicInteger(0)
+        val callback = object : TelephonyScanManager.NetworkScanCallback() {
+            override fun onResults(cellInfos: MutableList<CellInfo>) {
+                results.addAll(cellInfos)
+            }
+
+            override fun onComplete() {
+                latch.countDown()
+            }
+
+            override fun onError(error: Int) {
+                scanError.set(error)
+                latch.countDown()
+            }
+        }
+        val scan = try {
+            tm.requestNetworkScan(request, svc.executor, callback)
+        } catch (e: SecurityException) {
+            throw VarlinkError.permissionDenied(e.message ?: "requestNetworkScan")
+        } catch (_: Exception) {
+            null
+        } ?: throw VarlinkError(TelephonyIdl.ERROR_NO_SERVICE)
+
+        try {
+            latch.await(45L, TimeUnit.SECONDS)
+        } finally {
+            runCatching { scan.stopScan() }
+        }
+        if (results.isEmpty() && scanError.get() != 0) {
+            throw VarlinkError(TelephonyIdl.ERROR_NO_SERVICE)
+        }
+
+        val byCode = LinkedHashMap<String, TelephonyIdl.NetworkOperator>()
+        for (cell in results) {
+            val identity = cell.cellIdentity
+            val (mcc, mnc) = extractMccMnc(identity)
+            val code = if (!mcc.isNullOrBlank() && !mnc.isNullOrBlank()) "$mcc$mnc" else continue
+            val name = identity.operatorAlphaLong?.toString()?.takeIf { it.isNotBlank() }
+                ?: identity.operatorAlphaShort?.toString()?.takeIf { it.isNotBlank() }
+                ?: code
+            val existing = byCode[code]
+            if (existing == null) {
+                byCode[code] = TelephonyIdl.NetworkOperator(
+                    operatorCode = code,
+                    operatorName = name,
+                    available = true,
+                    current = cell.isRegistered,
+                )
+            } else {
+                byCode[code] = existing.copy(
+                    operatorName = if (existing.operatorName == existing.operatorCode && name != code) name else existing.operatorName,
+                    current = existing.current || cell.isRegistered,
+                )
+            }
+        }
+        return TelephonyIdl.ScanNetworksReply(operators = byCode.values.toList())
+    }
+
+    override fun sendUssd(
+        params: TelephonyIdl.SendUssdParams,
+        call: CallContext,
+    ): TelephonyIdl.SendUssdReply {
+        val code = params.code.trim()
+        if (code.isEmpty()) {
+            throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "code"))
+        }
+        val tm = telephonyForSub(params.subId) ?: throw VarlinkError(TelephonyIdl.ERROR_NO_SERVICE)
+        val latch = CountDownLatch(1)
+        val responseRef = AtomicReference<String?>(null)
+        val callback = object : TelephonyManager.UssdResponseCallback() {
+            override fun onReceiveUssdResponse(
+                telephonyManager: TelephonyManager,
+                request: String,
+                response: CharSequence,
+            ) {
+                responseRef.set(response.toString())
+                latch.countDown()
+            }
+
+            override fun onReceiveUssdResponseFailed(
+                telephonyManager: TelephonyManager,
+                request: String,
+                failureCode: Int,
+            ) {
+                latch.countDown()
+            }
+        }
+        try {
+            tm.sendUssdRequest(code, callback, Handler(Looper.getMainLooper()))
+        } catch (e: SecurityException) {
+            throw VarlinkError.permissionDenied(e.message ?: "sendUssd")
+        } catch (_: Exception) {
+            throw VarlinkError(TelephonyIdl.ERROR_NO_SERVICE)
+        }
+        if (!latch.await(30L, TimeUnit.SECONDS)) {
+            throw VarlinkError.unavailable("ussd_timeout")
+        }
+        val text = responseRef.get() ?: throw VarlinkError(TelephonyIdl.ERROR_NO_SERVICE)
+        return TelephonyIdl.SendUssdReply(response = text)
+    }
+
+    override fun listApns(
+        params: TelephonyIdl.ListApnsParams,
+        call: CallContext,
+    ): TelephonyIdl.ListApnsReply {
+        val subId = params.subId?.toInt() ?: activeSubscriptionId()
+        val tm = telephonyForSub(params.subId)
+        val numeric = runCatching { tm?.simOperator }.getOrNull().orEmpty()
+        val preferApnId = runCatching {
+            val preferUri = if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                Uri.withAppendedPath(Telephony.Carriers.CONTENT_URI, "preferapn/subId/$subId")
+            } else {
+                Uri.withAppendedPath(Telephony.Carriers.CONTENT_URI, "preferapn")
+            }
+            svc.contentResolver.query(
+                preferUri,
+                arrayOf(Telephony.Carriers._ID),
+                null,
+                null,
+                null,
+            )?.use { cur ->
+                if (cur.moveToFirst()) cur.getLong(0) else null
+            }
+        }.getOrNull()
+
+        val out = ArrayList<TelephonyIdl.Apn>()
+        val selection = if (numeric.isNotEmpty()) "${Telephony.Carriers.NUMERIC} = ?" else null
+        val selectionArgs = if (numeric.isNotEmpty()) arrayOf(numeric) else null
+        try {
+            svc.contentResolver.query(
+                Telephony.Carriers.CONTENT_URI,
+                arrayOf(
+                    Telephony.Carriers._ID,
+                    Telephony.Carriers.NAME,
+                    Telephony.Carriers.APN,
+                    Telephony.Carriers.PROTOCOL,
+                    Telephony.Carriers.CURRENT,
+                ),
+                selection,
+                selectionArgs,
+                null,
+            )?.use { cur ->
+                while (cur.moveToNext()) {
+                    val id = cur.getLong(0)
+                    out.add(
+                        TelephonyIdl.Apn(
+                            id = id,
+                            name = cur.getString(1) ?: "",
+                            apn = cur.getString(2) ?: "",
+                            protocol = cur.getString(3)?.takeIf { it.isNotBlank() } ?: "IP",
+                            active = if (preferApnId != null) id == preferApnId else cur.getInt(4) == 1,
+                        ),
+                    )
+                }
+            }
+        } catch (e: SecurityException) {
+            throw VarlinkError.permissionDenied(e.message ?: "listApns")
+        }
+        return TelephonyIdl.ListApnsReply(apns = out)
+    }
+
     override fun deleteSms(params: TelephonyIdl.DeleteSmsParams, call: CallContext): TelephonyIdl.DeleteSmsReply {
         runCatching {
             svc.contentResolver.delete(
@@ -372,6 +713,31 @@ class TelephonyServiceImpl(private val svc: AndyFrameworkService) : TelephonySer
             throw VarlinkError.permissionDenied(e.message ?: "deleteSms failed")
         }
         return TelephonyIdl.DeleteSmsReply()
+    }
+
+    private fun supplyPinFallback(tm: TelephonyManager, subId: Int, pin: String): Long {
+        val arr = runCatching {
+            tm.javaClass.getMethod("supplyPinReportResult", String::class.java).invoke(tm, pin) as? IntArray
+        }.getOrNull() ?: runCatching {
+            val getITelephony = tm.javaClass.getDeclaredMethod("getITelephony").apply { isAccessible = true }
+            val iTelephony = getITelephony.invoke(tm) ?: return@runCatching null
+            iTelephony.javaClass.getMethod(
+                "supplyPinReportResultForSubscriber",
+                Int::class.javaPrimitiveType,
+                String::class.java,
+            ).invoke(iTelephony, subId, pin) as? IntArray
+        }.getOrNull() ?: throw VarlinkError.unavailable("sim_pin")
+        if (arr.size < 2) throw VarlinkError.unavailable("sim_pin")
+        return arr[1].coerceAtLeast(0).toLong()
+    }
+
+    private fun extractMccMnc(identity: CellIdentity): Pair<String?, String?> = when (identity) {
+        is CellIdentityNr -> identity.mccString to identity.mncString
+        is CellIdentityLte -> identity.mccString to identity.mncString
+        is CellIdentityWcdma -> identity.mccString to identity.mncString
+        is CellIdentityGsm -> identity.mccString to identity.mncString
+        is CellIdentityTdscdma -> identity.mccString to identity.mncString
+        else -> null to null
     }
 
     private fun telephonyForSub(subId: Long?): TelephonyManager? {

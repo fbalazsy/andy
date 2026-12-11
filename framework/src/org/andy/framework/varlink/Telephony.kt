@@ -967,13 +967,13 @@ interface TelephonyService {
     /** Lists physical and eSIM subscription slots with emergency number tables. */
     fun listSims(params: TelephonyIdl.ListSimsParams, call: CallContext): TelephonyIdl.ListSimsReply
     /** Sets default voice, SMS or mobile-data SIM subscription ID. */
-    fun setDefaultSub(params: TelephonyIdl.SetDefaultSubParams, call: CallContext): TelephonyIdl.SetDefaultSubReply = throw VarlinkError.notImplemented("org.andy.Telephony.SetDefaultSub")
+    fun setDefaultSub(params: TelephonyIdl.SetDefaultSubParams, call: CallContext): TelephonyIdl.SetDefaultSubReply
     /** Unlocks a SIM slot with a PIN code. */
-    fun unlockSimPin(params: TelephonyIdl.UnlockSimPinParams, call: CallContext): TelephonyIdl.UnlockSimPinReply = throw VarlinkError.notImplemented("org.andy.Telephony.UnlockSimPin")
+    fun unlockSimPin(params: TelephonyIdl.UnlockSimPinParams, call: CallContext): TelephonyIdl.UnlockSimPinReply
     /** Returns IMS registration and VoLTE/VoWiFi/VoNR capability state. */
     fun getImsState(params: TelephonyIdl.GetImsStateParams, call: CallContext): TelephonyIdl.GetImsStateReply
     /** Sets the preferred cellular radio generation (e.g. nr_lte, lte, wcdma, gsm). */
-    fun setPreferredNetworkMode(params: TelephonyIdl.SetPreferredNetworkModeParams, call: CallContext): TelephonyIdl.SetPreferredNetworkModeReply = throw VarlinkError.notImplemented("org.andy.Telephony.SetPreferredNetworkMode")
+    fun setPreferredNetworkMode(params: TelephonyIdl.SetPreferredNetworkModeParams, call: CallContext): TelephonyIdl.SetPreferredNetworkModeReply
     /** Places an active call on hold or resumes a held call. */
     fun holdCall(params: TelephonyIdl.HoldCallParams, call: CallContext): TelephonyIdl.HoldCallReply
     /** Merges active and held calls into a multiparty conference. */
@@ -981,19 +981,19 @@ interface TelephonyService {
     /** Returns detailed cellular RF signal strength metrics (dBm, RSRP, RSRQ, SNR). */
     fun getSignalMetrics(params: TelephonyIdl.GetSignalMetricsParams, call: CallContext): TelephonyIdl.GetSignalMetricsReply
     /** Scans for available cellular network operators. */
-    fun scanNetworks(params: TelephonyIdl.ScanNetworksParams, call: CallContext): TelephonyIdl.ScanNetworksReply = throw VarlinkError.notImplemented("org.andy.Telephony.ScanNetworks")
+    fun scanNetworks(params: TelephonyIdl.ScanNetworksParams, call: CallContext): TelephonyIdl.ScanNetworksReply
     /** Sends a USSD network request and returns the carrier response text. */
-    fun sendUssd(params: TelephonyIdl.SendUssdParams, call: CallContext): TelephonyIdl.SendUssdReply = throw VarlinkError.notImplemented("org.andy.Telephony.SendUssd")
+    fun sendUssd(params: TelephonyIdl.SendUssdParams, call: CallContext): TelephonyIdl.SendUssdReply
     /** Deletes an SMS message from Android TelephonyProvider storage. */
     fun deleteSms(params: TelephonyIdl.DeleteSmsParams, call: CallContext): TelephonyIdl.DeleteSmsReply
     /** Lists configured cellular Access Point Names for a subscription. */
-    fun listApns(params: TelephonyIdl.ListApnsParams, call: CallContext): TelephonyIdl.ListApnsReply = throw VarlinkError.notImplemented("org.andy.Telephony.ListApns")
+    fun listApns(params: TelephonyIdl.ListApnsParams, call: CallContext): TelephonyIdl.ListApnsReply
 }
 
 internal class TelephonyDispatcher(private val impl: TelephonyService) : InterfaceDispatcher {
     override val name = "org.andy.Telephony"
     override val version = 1
-    override val methods = mapOf<String, String>("GetState" to "implemented", "SetMobileData" to "implemented", "SetDataRoaming" to "implemented", "SetAirplaneMode" to "implemented", "Dial" to "implemented", "Answer" to "implemented", "HangUp" to "implemented", "SetCallAudio" to "implemented", "SendDtmf" to "implemented", "SendSms" to "implemented", "ListSms" to "implemented", "Monitor" to "implemented", "GetSmsDiagnostics" to "deprecated", "ListSims" to "implemented", "SetDefaultSub" to "planned", "UnlockSimPin" to "planned", "GetImsState" to "implemented", "SetPreferredNetworkMode" to "planned", "HoldCall" to "implemented", "MergeCalls" to "implemented", "GetSignalMetrics" to "implemented", "ScanNetworks" to "planned", "SendUssd" to "planned", "DeleteSms" to "implemented", "ListApns" to "planned")
+    override val methods = mapOf<String, String>("GetState" to "implemented", "SetMobileData" to "implemented", "SetDataRoaming" to "implemented", "SetAirplaneMode" to "implemented", "Dial" to "implemented", "Answer" to "implemented", "HangUp" to "implemented", "SetCallAudio" to "implemented", "SendDtmf" to "implemented", "SendSms" to "implemented", "ListSms" to "implemented", "Monitor" to "implemented", "GetSmsDiagnostics" to "deprecated", "ListSims" to "implemented", "SetDefaultSub" to "implemented", "UnlockSimPin" to "implemented", "GetImsState" to "implemented", "SetPreferredNetworkMode" to "implemented", "HoldCall" to "implemented", "MergeCalls" to "implemented", "GetSignalMetrics" to "implemented", "ScanNetworks" to "implemented", "SendUssd" to "implemented", "DeleteSms" to "implemented", "ListApns" to "implemented")
     override val confirm = setOf<String>("UnlockSimPin", "SendUssd")
     override val description = TelephonyDescription.TEXT
 
@@ -1109,11 +1109,9 @@ method GetSmsDiagnostics() -> ()
 method ListSims() -> (sims: []SimSlot, defaultVoiceSubId: int, defaultSmsSubId: int, defaultDataSubId: int)
 
 # Sets default voice, SMS or mobile-data SIM subscription ID.
-# [planned]
 method SetDefaultSub(kind: (voice, sms, data), subId: int) -> ()
 
 # Unlocks a SIM slot with a PIN code.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method UnlockSimPin(slotIndex: int, pin: string) -> (remainingRetries: int)
 
@@ -1121,7 +1119,6 @@ method UnlockSimPin(slotIndex: int, pin: string) -> (remainingRetries: int)
 method GetImsState(subId: ?int) -> (ims: ImsState)
 
 # Sets the preferred cellular radio generation (e.g. nr_lte, lte, wcdma, gsm).
-# [planned]
 method SetPreferredNetworkMode(subId: ?int, mode: string) -> ()
 
 # Places an active call on hold or resumes a held call.
@@ -1134,11 +1131,9 @@ method MergeCalls(id: int) -> ()
 method GetSignalMetrics(subId: ?int) -> (signal: SignalMetrics)
 
 # Scans for available cellular network operators.
-# [planned]
 method ScanNetworks(subId: ?int) -> (operators: []NetworkOperator)
 
 # Sends a USSD network request and returns the carrier response text.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method SendUssd(code: string, subId: ?int) -> (response: string)
 
@@ -1146,7 +1141,6 @@ method SendUssd(code: string, subId: ?int) -> (response: string)
 method DeleteSms(id: int) -> ()
 
 # Lists configured cellular Access Point Names for a subscription.
-# [planned]
 method ListApns(subId: ?int) -> (apns: []Apn)
 
 # No registered network or no active subscription.

@@ -10,7 +10,6 @@ interface org.andy.Storage
 type Entry (name: string, directory: bool, size: int, modifiedUsec: int)
 
 # Makes shared storage available in the session at ~/Android.
-# [planned]
 method Mount() -> ()
 
 # Lists a directory of shared storage.

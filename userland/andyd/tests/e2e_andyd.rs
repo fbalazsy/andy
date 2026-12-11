@@ -10,8 +10,9 @@ use andyd::dbus_hub::{BUS_NAME_DAEMON, PATH_DAEMON, PATH_MESH, PATH_POCKET_PC, P
 use andyd::framework::Framework;
 use andyd::projections::{
     sync_android_desktop_entries, ProjectionHandle, ProjectionState, PATH_BLUEZ_ADAPTER,
-    PATH_CALL_AUDIO, PATH_DISPLAY, PATH_LOGIN1_SESSION, PATH_MM_MODEM, PATH_NM, PATH_NM_WIFI_DEV,
-    PATH_NOTIFICATIONS, PATH_SENSOR_PROXY, PATH_UPOWER, PATH_UPOWER_DISPLAY, SESSION_APP,
+    PATH_CALL_AUDIO, PATH_DISPLAY, PATH_FEEDBACK, PATH_LOGIN1_SESSION, PATH_MM_MODEM, PATH_NM,
+    PATH_NM_WIFI_DEV, PATH_NOTIFICATIONS, PATH_POWER_PROFILES, PATH_SENSOR_PROXY, PATH_UPOWER,
+    PATH_UPOWER_DISPLAY, SESSION_APP,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -23,7 +24,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::sync::{Mutex, RwLock};
-use zbus::zvariant::{OwnedObjectPath, Value as ZValue};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value as ZValue};
 use zbus::Proxy;
 
 struct PrivateDbus {
@@ -873,6 +874,169 @@ async fn wifi_toggle_off_and_reconnect_reemits_access_point_added_and_state() {
     handle.emit_wifi().await;
     let aps_off: Vec<OwnedObjectPath> = wireless.call("GetAccessPoints", &()).await.unwrap();
     assert!(aps_off.is_empty());
+}
+
+#[tokio::test]
+async fn e2e_fdo_feedback_and_power_profiles() {
+    let bus = PrivateDbus::start();
+    let dir = tempfile::tempdir().unwrap();
+    let fw_sock = dir.path().join("org.andy.Framework");
+    let fw_calls = Arc::new(Mutex::new(Vec::new()));
+    let active_profile = Arc::new(std::sync::Mutex::new("balanced".to_string()));
+    let next_cookie = Arc::new(std::sync::atomic::AtomicI64::new(10));
+
+    let profile_state = active_profile.clone();
+    let cookie_counter = next_cookie.clone();
+    let _fw = spawn_varlink_mock(fw_sock.clone(), fw_calls.clone(), move |method, params| {
+        match method {
+            "org.andy.Power.GetProfile" => {
+                let p = profile_state.lock().unwrap().clone();
+                vec![json!({ "parameters": { "profile": p } })]
+            }
+            "org.andy.Power.SetProfile" => {
+                if let Some(p) = params.get("profile").and_then(Value::as_str) {
+                    *profile_state.lock().unwrap() = p.to_string();
+                }
+                vec![json!({ "parameters": {} })]
+            }
+            "org.andy.Power.Inhibit" => {
+                let c = cookie_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                vec![json!({ "parameters": { "cookie": c } })]
+            }
+            "org.andy.Power.Uninhibit"
+            | "org.andy.Haptics.PlayEffect"
+            | "org.andy.Haptics.Cancel" => {
+                vec![json!({ "parameters": {} })]
+            }
+            _ => default_mock_handler(method, params),
+        }
+    });
+
+    let mut cfg = AndydConfig::default_local("phone-fb-pp");
+    cfg.dbus_address = Some(bus.address.clone());
+    cfg.framework_socket = fw_sock;
+    cfg.enable_projections = true;
+
+    let handle = AndydHandle::start(cfg).await.expect("start andyd");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let client = zbus::connection::Builder::address(bus.address.as_str())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+
+    // 1. org.sigxcpu.Feedback
+    let fb = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.sigxcpu.Feedback")
+        .unwrap()
+        .path(PATH_FEEDBACK)
+        .unwrap()
+        .interface("org.sigxcpu.Feedback")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+
+    let profile: String = fb.get_property("Profile").await.unwrap();
+    assert_eq!(profile, "full");
+
+    let hints: HashMap<&str, ZValue<'_>> = HashMap::new();
+    let id1: u32 = fb
+        .call("TriggerFeedback", &("org.example.App", "button-pressed", &hints, 0i32))
+        .await
+        .unwrap();
+    let id2: u32 = fb
+        .call("TriggerFeedback", &("org.example.App", "message-new-instant", &hints, 0i32))
+        .await
+        .unwrap();
+    let id3: u32 = fb
+        .call("TriggerFeedback", &("org.example.App", "phone-incoming-call", &hints, -1i32))
+        .await
+        .unwrap();
+    let id4: u32 = fb
+        .call("TriggerFeedback", &("org.example.App", "custom-event", &hints, 0i32))
+        .await
+        .unwrap();
+    assert_eq!(id1, 1);
+    assert_eq!(id2, 2);
+    assert_eq!(id3, 3);
+    assert_eq!(id4, 4);
+
+    fb.call::<_, _, ()>("EndFeedback", &(id3,)).await.unwrap();
+
+    // 2. org.freedesktop.UPower.PowerProfiles
+    let pp = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.freedesktop.UPower.PowerProfiles")
+        .unwrap()
+        .path(PATH_POWER_PROFILES)
+        .unwrap()
+        .interface("org.freedesktop.UPower.PowerProfiles")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+
+    let profiles: Vec<HashMap<String, OwnedValue>> = pp.get_property("Profiles").await.unwrap();
+    let profile_names: Vec<String> = profiles
+        .iter()
+        .filter_map(|m| m.get("Profile").and_then(|v| String::try_from(v.clone()).ok()))
+        .collect();
+    assert_eq!(profile_names, vec!["power-saver", "balanced", "performance"]);
+
+    let initial: String = pp.get_property("ActiveProfile").await.unwrap();
+    assert_eq!(initial, "balanced");
+
+    pp.set_property("ActiveProfile", "performance").await.unwrap();
+    let after_perf: String = pp.get_property("ActiveProfile").await.unwrap();
+    assert_eq!(after_perf, "performance");
+
+    pp.set_property("ActiveProfile", "power-saver").await.unwrap();
+    let after_saver: String = pp.get_property("ActiveProfile").await.unwrap();
+    assert_eq!(after_saver, "power-saver");
+
+    assert!(pp.set_property("ActiveProfile", "turbo-invalid").await.is_err());
+
+    let cookie: u32 = pp
+        .call("HoldProfile", &("performance", "building code", "org.example.Builder"))
+        .await
+        .unwrap();
+    assert_eq!(cookie, 10);
+
+    pp.call::<_, _, ()>("ReleaseProfile", &(cookie,)).await.unwrap();
+
+    // Verify Varlink calls recorded by mock server
+    let calls = fw_calls.lock().await;
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Haptics.PlayEffect" && p == &json!({ "effect": "click" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Haptics.PlayEffect" && p == &json!({ "effect": "double_click" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Haptics.PlayEffect" && p == &json!({ "effect": "heavy_click" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Haptics.PlayEffect" && p == &json!({ "effect": "tick" })
+    }));
+    assert!(calls.iter().any(|(m, _)| m == "org.andy.Haptics.Cancel"));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Power.SetProfile" && p == &json!({ "profile": "performance" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Power.SetProfile" && p == &json!({ "profile": "power_saver" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Power.Inhibit"
+            && p == &json!({ "who": "org.example.Builder", "why": "performance: building code" })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Power.Uninhibit" && p == &json!({ "cookie": 10 })
+    }));
+
+    handle.stop().await;
 }
 
 #[test]

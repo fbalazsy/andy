@@ -136,7 +136,7 @@ object StorageIdl {
 /** Implemented by the framework component; one method per `org.andy.Storage` method. */
 interface StorageService {
     /** Makes shared storage available in the session at ~/Android. */
-    fun mount(params: StorageIdl.MountParams, call: CallContext): StorageIdl.MountReply = throw VarlinkError.notImplemented("org.andy.Storage.Mount")
+    fun mount(params: StorageIdl.MountParams, call: CallContext): StorageIdl.MountReply
     /** Lists a directory of shared storage. */
     @Deprecated("org.andy.Storage.Mount")
     fun list(params: StorageIdl.ListParams, call: CallContext): StorageIdl.ListReply
@@ -151,7 +151,7 @@ interface StorageService {
 internal class StorageDispatcher(private val impl: StorageService) : InterfaceDispatcher {
     override val name = "org.andy.Storage"
     override val version = 1
-    override val methods = mapOf<String, String>("Mount" to "planned", "List" to "deprecated", "Read" to "deprecated", "Write" to "deprecated")
+    override val methods = mapOf<String, String>("Mount" to "implemented", "List" to "deprecated", "Read" to "deprecated", "Write" to "deprecated")
     override val confirm = setOf<String>()
     override val description = StorageDescription.TEXT
 
@@ -180,7 +180,6 @@ interface org.andy.Storage
 type Entry (name: string, directory: bool, size: int, modifiedUsec: int)
 
 # Makes shared storage available in the session at ~/Android.
-# [planned]
 method Mount() -> ()
 
 # Lists a directory of shared storage.

@@ -133,17 +133,17 @@ object LightsIdl {
 /** Implemented by the framework component; one method per `org.andy.Lights` method. */
 interface LightsService {
     /** Lists available indicator and accent lights. */
-    fun listLights(params: LightsIdl.ListLightsParams, call: CallContext): LightsIdl.ListLightsReply = throw VarlinkError.notImplemented("org.andy.Lights.ListLights")
+    fun listLights(params: LightsIdl.ListLightsParams, call: CallContext): LightsIdl.ListLightsReply
     /** Sets a light's RGB color (0xRRGGBB) or brightness level (0..255). */
-    fun setLight(params: LightsIdl.SetLightParams, call: CallContext): LightsIdl.SetLightReply = throw VarlinkError.notImplemented("org.andy.Lights.SetLight")
+    fun setLight(params: LightsIdl.SetLightParams, call: CallContext): LightsIdl.SetLightReply
     /** Sets per-zone brightness levels (0..255) on a multi-zone accent light. */
-    fun setZones(params: LightsIdl.SetZonesParams, call: CallContext): LightsIdl.SetZonesReply = throw VarlinkError.notImplemented("org.andy.Lights.SetZones")
+    fun setZones(params: LightsIdl.SetZonesParams, call: CallContext): LightsIdl.SetZonesReply
 }
 
 internal class LightsDispatcher(private val impl: LightsService) : InterfaceDispatcher {
     override val name = "org.andy.Lights"
     override val version = 1
-    override val methods = mapOf<String, String>("ListLights" to "planned", "SetLight" to "planned", "SetZones" to "planned")
+    override val methods = mapOf<String, String>("ListLights" to "implemented", "SetLight" to "implemented", "SetZones" to "implemented")
     override val confirm = setOf<String>()
     override val description = LightsDescription.TEXT
 
@@ -172,15 +172,12 @@ type LightKind (notification, battery, attention, accent, keyboard)
 type Light (id: int, name: string, kind: LightKind, brightnessControl: bool, rgbControl: bool, zoneCount: int)
 
 # Lists available indicator and accent lights.
-# [planned]
 method ListLights() -> (lights: []Light)
 
 # Sets a light's RGB color (0xRRGGBB) or brightness level (0..255).
-# [planned]
 method SetLight(id: int, colorRgb: ?int, brightness: ?int) -> ()
 
 # Sets per-zone brightness levels (0..255) on a multi-zone accent light.
-# [planned]
 method SetZones(id: int, zones: []int) -> ()
 """
 }

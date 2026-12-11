@@ -9,11 +9,9 @@ interface org.andy.Input
 method TypeText(package: string, text: string) -> ()
 
 # Creates a virtual input device owned by the framework (uinput replacement).
-# [planned]
 method CreateDevice(name: string, kind: (keyboard, pointer, touch, stylus, gamepad)) -> (id: int)
 
 # Destroys a previously created virtual input device.
-# [planned]
 method DestroyDevice(id: int) -> ()
 
 # Enables or disables touch-to-wake gestures (single tap or double tap).

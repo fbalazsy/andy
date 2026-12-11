@@ -17,23 +17,18 @@ type Port (id: string, connected: bool, dataRole: DataRole, powerRole: PowerRole
 type Event (ports: []Port, functions: []GadgetFunction)
 
 # Lists USB ports and their current data, power and Alt-Mode state.
-# [planned]
 method GetPorts() -> (ports: []Port)
 
 # Requests a USB Type-C data or power role switch on a port.
-# [planned]
 method SetPortRole(portId: string, dataRole: ?DataRole, powerRole: ?PowerRole) -> ()
 
 # Returns the active USB gadget functions when operating in device role.
-# [planned]
 method GetGadgetFunctions() -> (functions: []GadgetFunction)
 
 # Selects the active USB gadget functions (e.g. mtp, rndis, ncm, midi).
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method SetGadgetFunctions(functions: []GadgetFunction) -> ()
 
 # Streams USB port and gadget function changes.
-# [planned]
 # Call with more=true.
 method Monitor() -> (event: Event)

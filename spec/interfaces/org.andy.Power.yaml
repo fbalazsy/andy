@@ -129,11 +129,11 @@ methods:
     android:
       api: [android.os.BatteryManager]
     authorization: none
-    status: planned
+    status: implemented
   SetReverseWireless:
     description: Enables or disables reverse wireless charging where supported.
     parameters: {enabled: bool}
     android:
       api: [android.os.BatteryManager]
     authorization: none
-    status: planned
+    status: implemented

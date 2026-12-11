@@ -215,21 +215,21 @@ object UsbIdl {
 /** Implemented by the framework component; one method per `org.andy.Usb` method. */
 interface UsbService {
     /** Lists USB ports and their current data, power and Alt-Mode state. */
-    fun getPorts(params: UsbIdl.GetPortsParams, call: CallContext): UsbIdl.GetPortsReply = throw VarlinkError.notImplemented("org.andy.Usb.GetPorts")
+    fun getPorts(params: UsbIdl.GetPortsParams, call: CallContext): UsbIdl.GetPortsReply
     /** Requests a USB Type-C data or power role switch on a port. */
-    fun setPortRole(params: UsbIdl.SetPortRoleParams, call: CallContext): UsbIdl.SetPortRoleReply = throw VarlinkError.notImplemented("org.andy.Usb.SetPortRole")
+    fun setPortRole(params: UsbIdl.SetPortRoleParams, call: CallContext): UsbIdl.SetPortRoleReply
     /** Returns the active USB gadget functions when operating in device role. */
-    fun getGadgetFunctions(params: UsbIdl.GetGadgetFunctionsParams, call: CallContext): UsbIdl.GetGadgetFunctionsReply = throw VarlinkError.notImplemented("org.andy.Usb.GetGadgetFunctions")
+    fun getGadgetFunctions(params: UsbIdl.GetGadgetFunctionsParams, call: CallContext): UsbIdl.GetGadgetFunctionsReply
     /** Selects the active USB gadget functions (e.g. mtp, rndis, ncm, midi). */
-    fun setGadgetFunctions(params: UsbIdl.SetGadgetFunctionsParams, call: CallContext): UsbIdl.SetGadgetFunctionsReply = throw VarlinkError.notImplemented("org.andy.Usb.SetGadgetFunctions")
+    fun setGadgetFunctions(params: UsbIdl.SetGadgetFunctionsParams, call: CallContext): UsbIdl.SetGadgetFunctionsReply
     /** Streams USB port and gadget function changes. */
-    fun monitor(params: UsbIdl.MonitorParams, call: CallContext, emit: (UsbIdl.MonitorReply) -> Boolean): Unit = throw VarlinkError.notImplemented("org.andy.Usb.Monitor")
+    fun monitor(params: UsbIdl.MonitorParams, call: CallContext, emit: (UsbIdl.MonitorReply) -> Boolean): Unit
 }
 
 internal class UsbDispatcher(private val impl: UsbService) : InterfaceDispatcher {
     override val name = "org.andy.Usb"
     override val version = 1
-    override val methods = mapOf<String, String>("GetPorts" to "planned", "SetPortRole" to "planned", "GetGadgetFunctions" to "planned", "SetGadgetFunctions" to "planned", "Monitor" to "planned")
+    override val methods = mapOf<String, String>("GetPorts" to "implemented", "SetPortRole" to "implemented", "GetGadgetFunctions" to "implemented", "SetGadgetFunctions" to "implemented", "Monitor" to "implemented")
     override val confirm = setOf<String>("SetGadgetFunctions")
     override val description = UsbDescription.TEXT
 
@@ -266,24 +266,19 @@ type Port (id: string, connected: bool, dataRole: DataRole, powerRole: PowerRole
 type Event (ports: []Port, functions: []GadgetFunction)
 
 # Lists USB ports and their current data, power and Alt-Mode state.
-# [planned]
 method GetPorts() -> (ports: []Port)
 
 # Requests a USB Type-C data or power role switch on a port.
-# [planned]
 method SetPortRole(portId: string, dataRole: ?DataRole, powerRole: ?PowerRole) -> ()
 
 # Returns the active USB gadget functions when operating in device role.
-# [planned]
 method GetGadgetFunctions() -> (functions: []GadgetFunction)
 
 # Selects the active USB gadget functions (e.g. mtp, rndis, ncm, midi).
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method SetGadgetFunctions(functions: []GadgetFunction) -> ()
 
 # Streams USB port and gadget function changes.
-# [planned]
 # Call with more=true.
 method Monitor() -> (event: Event)
 """

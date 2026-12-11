@@ -6,6 +6,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingDeque
 import org.andy.framework.service.AndyFrameworkService
 import org.andy.framework.service.sensorReadings
 import org.andy.framework.varlink.CallContext
@@ -157,6 +158,91 @@ class SensorsServiceImpl(private val svc: AndyFrameworkService) : SensorsService
             }
         }
         return SensorsIdl.ReleaseReply()
+    }
+
+    override fun listSensors(
+        params: SensorsIdl.ListSensorsParams,
+        call: CallContext,
+    ): SensorsIdl.ListSensorsReply {
+        val sm = svc.getSystemService(SensorManager::class.java)
+            ?: return SensorsIdl.ListSensorsReply(emptyList())
+        val sensors = sm.getSensorList(Sensor.TYPE_ALL).mapNotNull { s ->
+            val mapped = androidTypeToSensor(s.type) ?: return@mapNotNull null
+            SensorsIdl.SensorInfo(
+                sensor = mapped,
+                name = s.name ?: "",
+                vendor = s.vendor ?: "",
+                minDelayUs = s.minDelay.toLong(),
+                maxRange = s.maximumRange.toDouble(),
+                wakeup = s.isWakeUpSensor,
+            )
+        }
+        return SensorsIdl.ListSensorsReply(sensors)
+    }
+
+    override fun monitor(
+        params: SensorsIdl.MonitorParams,
+        call: CallContext,
+        emit: (SensorsIdl.MonitorReply) -> Boolean,
+    ) {
+        val sm = svc.getSystemService(SensorManager::class.java)
+            ?: throw VarlinkError.unavailable(params.sensor.wire)
+        val androidSensor = sm.getDefaultSensor(sensorToAndroidType(params.sensor))
+            ?: throw VarlinkError.unavailable(params.sensor.wire)
+        val periodUs = params.samplingPeriodUs
+            ?.coerceIn(0L, Int.MAX_VALUE.toLong())
+            ?.toInt()
+            ?: SensorManager.SENSOR_DELAY_NORMAL
+        val queue = LinkedBlockingDeque<SensorsIdl.Sample>(64)
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val sample = SensorsIdl.Sample(
+                    sensor = params.sensor,
+                    timestampNs = event.timestamp,
+                    values = event.values.map { it.toDouble() },
+                    accuracy = event.accuracy.toLong(),
+                )
+                while (!queue.offerLast(sample)) {
+                    queue.pollFirst()
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        val registered = runCatching {
+            sm.registerListener(listener, androidSensor, periodUs)
+        }.getOrDefault(false)
+        if (!registered) {
+            throw VarlinkError.unavailable(params.sensor.wire)
+        }
+        try {
+            while (true) {
+                val sample = try {
+                    queue.take()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+                if (!emit(SensorsIdl.MonitorReply(sample))) return
+            }
+        } finally {
+            runCatching { sm.unregisterListener(listener) }
+        }
+    }
+
+    private fun androidTypeToSensor(type: Int): SensorsIdl.Sensor? = when (type) {
+        Sensor.TYPE_ACCELEROMETER -> SensorsIdl.Sensor.ACCELEROMETER
+        Sensor.TYPE_LIGHT -> SensorsIdl.Sensor.LIGHT
+        Sensor.TYPE_PROXIMITY -> SensorsIdl.Sensor.PROXIMITY
+        Sensor.TYPE_MAGNETIC_FIELD -> SensorsIdl.Sensor.COMPASS
+        else -> null
+    }
+
+    private fun sensorToAndroidType(sensor: SensorsIdl.Sensor): Int = when (sensor) {
+        SensorsIdl.Sensor.ACCELEROMETER -> Sensor.TYPE_ACCELEROMETER
+        SensorsIdl.Sensor.LIGHT -> Sensor.TYPE_LIGHT
+        SensorsIdl.Sensor.PROXIMITY -> Sensor.TYPE_PROXIMITY
+        SensorsIdl.Sensor.COMPASS -> Sensor.TYPE_MAGNETIC_FIELD
     }
 
     private fun decrementClaim(map: ConcurrentHashMap<String, Int>, caller: String) {

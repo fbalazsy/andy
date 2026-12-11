@@ -66,7 +66,7 @@ object TimeIdl {
 /** Implemented by the framework component; one method per `org.andy.Time` method. */
 interface TimeService {
     /** Sets the wall clock (mediates settimeofday/clock_settime). */
-    fun setTime(params: TimeIdl.SetTimeParams, call: CallContext): TimeIdl.SetTimeReply = throw VarlinkError.notImplemented("org.andy.Time.SetTime")
+    fun setTime(params: TimeIdl.SetTimeParams, call: CallContext): TimeIdl.SetTimeReply
     /** Creates an alarm in the Android clock app. */
     fun setAlarm(params: TimeIdl.SetAlarmParams, call: CallContext): TimeIdl.SetAlarmReply
 }
@@ -74,7 +74,7 @@ interface TimeService {
 internal class TimeDispatcher(private val impl: TimeService) : InterfaceDispatcher {
     override val name = "org.andy.Time"
     override val version = 1
-    override val methods = mapOf<String, String>("SetTime" to "planned", "SetAlarm" to "implemented")
+    override val methods = mapOf<String, String>("SetTime" to "implemented", "SetAlarm" to "implemented")
     override val confirm = setOf<String>("SetTime")
     override val description = TimeDescription.TEXT
 
@@ -97,7 +97,6 @@ internal object TimeDescription {
 interface org.andy.Time
 
 # Sets the wall clock (mediates settimeofday/clock_settime).
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method SetTime(usec: int) -> ()
 

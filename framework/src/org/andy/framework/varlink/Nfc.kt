@@ -112,13 +112,13 @@ interface NfcService {
     /** Turns NFC on or off. */
     fun setEnabled(params: NfcIdl.SetEnabledParams, call: CallContext): NfcIdl.SetEnabledReply
     /** Streams NFC controller state changes and discovered NDEF tag payloads. */
-    fun monitor(params: NfcIdl.MonitorParams, call: CallContext, emit: (NfcIdl.MonitorReply) -> Boolean): Unit = throw VarlinkError.notImplemented("org.andy.Nfc.Monitor")
+    fun monitor(params: NfcIdl.MonitorParams, call: CallContext, emit: (NfcIdl.MonitorReply) -> Boolean): Unit
 }
 
 internal class NfcDispatcher(private val impl: NfcService) : InterfaceDispatcher {
     override val name = "org.andy.Nfc"
     override val version = 1
-    override val methods = mapOf<String, String>("GetState" to "implemented", "SetEnabled" to "implemented", "Monitor" to "planned")
+    override val methods = mapOf<String, String>("GetState" to "implemented", "SetEnabled" to "implemented", "Monitor" to "implemented")
     override val confirm = setOf<String>()
     override val description = NfcDescription.TEXT
 
@@ -150,7 +150,6 @@ method GetState() -> (available: bool, enabled: bool)
 method SetEnabled(enabled: bool) -> ()
 
 # Streams NFC controller state changes and discovered NDEF tag payloads.
-# [planned]
 # Call with more=true.
 method Monitor() -> (event: NfcEvent)
 """

@@ -109,7 +109,7 @@ methods:
       api: [android.net.wifi.WifiManager#getSoftApConfiguration]
       permission: [android.permission.NETWORK_SETTINGS]
     authorization: none
-    status: planned
+    status: implemented
   SetHotspotConfig:
     description: Updates the Wi-Fi SoftAP hotspot SSID, passphrase and band.
     parameters: {config: HotspotConfig}
@@ -117,7 +117,7 @@ methods:
       api: [android.net.wifi.WifiManager#setSoftApConfiguration]
       permission: [android.permission.NETWORK_SETTINGS]
     authorization: confirm
-    status: planned
+    status: implemented
 errors:
   AuthenticationFailed: {description: The access point rejected the credentials.}
   NotFound: {description: No such network.}

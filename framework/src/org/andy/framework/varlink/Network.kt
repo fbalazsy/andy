@@ -408,15 +408,15 @@ interface NetworkService {
     /** Streams state changes. The first reply carries the current state, every further reply one change. */
     fun monitor(params: NetworkIdl.MonitorParams, call: CallContext, emit: (NetworkIdl.MonitorReply) -> Boolean): Unit
     /** Returns the Wi-Fi SoftAP hotspot SSID, security and band configuration. */
-    fun getHotspotConfig(params: NetworkIdl.GetHotspotConfigParams, call: CallContext): NetworkIdl.GetHotspotConfigReply = throw VarlinkError.notImplemented("org.andy.Network.GetHotspotConfig")
+    fun getHotspotConfig(params: NetworkIdl.GetHotspotConfigParams, call: CallContext): NetworkIdl.GetHotspotConfigReply
     /** Updates the Wi-Fi SoftAP hotspot SSID, passphrase and band. */
-    fun setHotspotConfig(params: NetworkIdl.SetHotspotConfigParams, call: CallContext): NetworkIdl.SetHotspotConfigReply = throw VarlinkError.notImplemented("org.andy.Network.SetHotspotConfig")
+    fun setHotspotConfig(params: NetworkIdl.SetHotspotConfigParams, call: CallContext): NetworkIdl.SetHotspotConfigReply
 }
 
 internal class NetworkDispatcher(private val impl: NetworkService) : InterfaceDispatcher {
     override val name = "org.andy.Network"
     override val version = 1
-    override val methods = mapOf<String, String>("SetWifiEnabled" to "implemented", "Scan" to "implemented", "Connect" to "implemented", "Disconnect" to "implemented", "Forget" to "implemented", "GetTethering" to "implemented", "SetTethering" to "implemented", "Monitor" to "implemented", "GetHotspotConfig" to "planned", "SetHotspotConfig" to "planned")
+    override val methods = mapOf<String, String>("SetWifiEnabled" to "implemented", "Scan" to "implemented", "Connect" to "implemented", "Disconnect" to "implemented", "Forget" to "implemented", "GetTethering" to "implemented", "SetTethering" to "implemented", "Monitor" to "implemented", "GetHotspotConfig" to "implemented", "SetHotspotConfig" to "implemented")
     override val confirm = setOf<String>("SetHotspotConfig")
     override val description = NetworkDescription.TEXT
 
@@ -488,11 +488,9 @@ method SetTethering(mode: TetherMode, enabled: bool) -> ()
 method Monitor() -> (event: Event)
 
 # Returns the Wi-Fi SoftAP hotspot SSID, security and band configuration.
-# [planned]
 method GetHotspotConfig() -> (config: HotspotConfig)
 
 # Updates the Wi-Fi SoftAP hotspot SSID, passphrase and band.
-# [planned]
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method SetHotspotConfig(config: HotspotConfig) -> ()
 

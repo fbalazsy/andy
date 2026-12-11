@@ -144,9 +144,9 @@ interface InputService {
     /** Commits text into the focused field of an app window. */
     fun typeText(params: InputIdl.TypeTextParams, call: CallContext): InputIdl.TypeTextReply
     /** Creates a virtual input device owned by the framework (uinput replacement). */
-    fun createDevice(params: InputIdl.CreateDeviceParams, call: CallContext): InputIdl.CreateDeviceReply = throw VarlinkError.notImplemented("org.andy.Input.CreateDevice")
+    fun createDevice(params: InputIdl.CreateDeviceParams, call: CallContext): InputIdl.CreateDeviceReply
     /** Destroys a previously created virtual input device. */
-    fun destroyDevice(params: InputIdl.DestroyDeviceParams, call: CallContext): InputIdl.DestroyDeviceReply = throw VarlinkError.notImplemented("org.andy.Input.DestroyDevice")
+    fun destroyDevice(params: InputIdl.DestroyDeviceParams, call: CallContext): InputIdl.DestroyDeviceReply
     /** Enables or disables touch-to-wake gestures (single tap or double tap). */
     fun setWakeGesture(params: InputIdl.SetWakeGestureParams, call: CallContext): InputIdl.SetWakeGestureReply
 }
@@ -154,7 +154,7 @@ interface InputService {
 internal class InputDispatcher(private val impl: InputService) : InterfaceDispatcher {
     override val name = "org.andy.Input"
     override val version = 1
-    override val methods = mapOf<String, String>("TypeText" to "implemented", "CreateDevice" to "planned", "DestroyDevice" to "planned", "SetWakeGesture" to "implemented")
+    override val methods = mapOf<String, String>("TypeText" to "implemented", "CreateDevice" to "implemented", "DestroyDevice" to "implemented", "SetWakeGesture" to "implemented")
     override val confirm = setOf<String>()
     override val description = InputDescription.TEXT
 
@@ -182,11 +182,9 @@ interface org.andy.Input
 method TypeText(package: string, text: string) -> ()
 
 # Creates a virtual input device owned by the framework (uinput replacement).
-# [planned]
 method CreateDevice(name: string, kind: (keyboard, pointer, touch, stylus, gamepad)) -> (id: int)
 
 # Destroys a previously created virtual input device.
-# [planned]
 method DestroyDevice(id: int) -> ()
 
 # Enables or disables touch-to-wake gestures (single tap or double tap).

@@ -144,13 +144,13 @@ interface LocationService {
     /** Turns location services on or off. */
     fun setEnabled(params: LocationIdl.SetEnabledParams, call: CallContext): LocationIdl.SetEnabledReply
     /** Streams live GNSS and fused location updates. */
-    fun monitor(params: LocationIdl.MonitorParams, call: CallContext, emit: (LocationIdl.MonitorReply) -> Boolean): Unit = throw VarlinkError.notImplemented("org.andy.Location.Monitor")
+    fun monitor(params: LocationIdl.MonitorParams, call: CallContext, emit: (LocationIdl.MonitorReply) -> Boolean): Unit
 }
 
 internal class LocationDispatcher(private val impl: LocationService) : InterfaceDispatcher {
     override val name = "org.andy.Location"
     override val version = 1
-    override val methods = mapOf<String, String>("GetState" to "implemented", "SetEnabled" to "implemented", "Monitor" to "planned")
+    override val methods = mapOf<String, String>("GetState" to "implemented", "SetEnabled" to "implemented", "Monitor" to "implemented")
     override val confirm = setOf<String>()
     override val description = LocationDescription.TEXT
 
@@ -184,7 +184,6 @@ method GetState() -> (state: State)
 method SetEnabled(enabled: bool) -> ()
 
 # Streams live GNSS and fused location updates.
-# [planned]
 # Call with more=true.
 method Monitor(minTimeMs: ?int, minDistanceM: ?float) -> (state: State)
 """
