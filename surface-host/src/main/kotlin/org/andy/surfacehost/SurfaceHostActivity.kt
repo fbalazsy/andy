@@ -109,6 +109,12 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
     private val screenStateSeq = AtomicInteger(0)
     private val waylandClientActive = AtomicBoolean(false)
     private val freshWaylandSocket = AtomicBoolean(true)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val fallbackRevealRunnable = Runnable {
+        if (!waylandClientActive.get() && ::fallbackOverlay.isInitialized) {
+            fallbackOverlay.visibility = View.VISIBLE
+        }
+    }
     private var adpfSession: PerformanceHintManager.Session? = null
     private var lastFrameStartNanos: Long = 0L
     @Volatile private var vsyncCoastUntilNanos: Long = 0L
@@ -248,6 +254,7 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
         }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         configureWindowEdgeToEdge()
+        setAndroidStatusBarDisabled(true)
 
         choreographer = Choreographer.getInstance()
         surfaceView = SurfaceView(this).apply {
@@ -271,7 +278,9 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
             }
         }
 
-        val root = FrameLayout(this)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
         root.addView(
             surfaceView,
             FrameLayout.LayoutParams(
@@ -279,7 +288,12 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
-        fallbackOverlay = buildFallbackOverlay()
+        // Keep recovery overlay hidden during normal boot so the screen transitions cleanly
+        // from boot animation straight into the Linux Wayland lockscreen; reveal only if the
+        // compositor fails to attach within 15 s or disconnects later.
+        fallbackOverlay = buildFallbackOverlay().apply {
+            visibility = View.GONE
+        }
         root.addView(
             fallbackOverlay,
             FrameLayout.LayoutParams(
@@ -287,6 +301,7 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        mainHandler.postDelayed(fallbackRevealRunnable, 15_000L)
 
         setContentView(root)
         updateDisplayGeometry()
@@ -458,6 +473,7 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
     fun onNativeFrameRequested() {
         vsyncCoastUntilNanos = System.nanoTime() + VSYNC_COAST_NS
         if (waylandClientActive.compareAndSet(false, true)) {
+            mainHandler.removeCallbacks(fallbackRevealRunnable)
             // Re-promote newly spawned compositor + shell children into Android top-app (all 8 cores).
             sendLinuxdSignal("focus")
             runOnUiThread {

@@ -19,7 +19,41 @@ import java.util.concurrent.ConcurrentHashMap
 class AndyNotificationListenerService : NotificationListenerService() {
     companion object {
         private const val BROKER_ONGOING_ID = 1001
+        private val SUPPRESSED_SYSTEM_CHANNELS = setOf(
+            "USB",
+            "DEVELOPER_IMPORTANT",
+            "DEVELOPER",
+        )
         private val liveNotifications = ConcurrentHashMap<String, JSONObject>()
+
+        /**
+         * Suppresses low-level Android bring-up/developer/USB ongoing banners that clutter
+         * the Linux lockscreen and notification shade (e.g. "USB debugging connected",
+         * "Charging this device via USB", "Wireless debugging connected").
+         */
+        internal fun shouldSuppressSystemNoise(sbn: StatusBarNotification): Boolean {
+            val pkg = sbn.packageName ?: ""
+            if ((pkg == "org.andy.bridge" || pkg == "org.andy.agentcore") && sbn.id == BROKER_ONGOING_ID) {
+                return true
+            }
+            if (pkg == "android" || pkg == "com.android.systemui") {
+                val notif = sbn.notification
+                val ch = notif?.channelId ?: ""
+                if (ch in SUPPRESSED_SYSTEM_CHANNELS) {
+                    return true
+                }
+                val title = notif?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+                if (title.contains("USB debugging", ignoreCase = true) ||
+                    title.contains("Charging this device via USB", ignoreCase = true) ||
+                    title.contains("Wireless debugging", ignoreCase = true) ||
+                    title.contains("USB file transfer", ignoreCase = true) ||
+                    title.contains("USB tethering", ignoreCase = true)
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
         private val liveSbns = ConcurrentHashMap<String, StatusBarNotification>()
         private val mainHandler = Handler(Looper.getMainLooper())
         @Volatile private var instance: AndyNotificationListenerService? = null
@@ -191,7 +225,7 @@ class AndyNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val item = sbn ?: return
-        if (item.packageName == "org.andy.bridge" && item.id == BROKER_ONGOING_ID) {
+        if (shouldSuppressSystemNoise(item)) {
             return
         }
         liveSbns[item.key] = item
@@ -212,7 +246,7 @@ class AndyNotificationListenerService : NotificationListenerService() {
         liveNotifications.clear()
         liveSbns.clear()
         for (sbn in current) {
-            if (sbn.packageName == "org.andy.bridge" && sbn.id == BROKER_ONGOING_ID) continue
+            if (shouldSuppressSystemNoise(sbn)) continue
             liveSbns[sbn.key] = sbn
             liveNotifications[sbn.key] = toJson(sbn)
         }
