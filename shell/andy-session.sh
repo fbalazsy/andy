@@ -70,6 +70,10 @@ elif [[ -c /dev/kgsl-3d0 ]]; then
         if [[ -f /usr/local/lib/libandy_kgsl_egl.so ]]; then
             export LD_PRELOAD="/usr/local/lib/libandy_kgsl_egl.so"
         fi
+        if [[ -f /usr/lib/dri/andy_drv_video.so ]]; then
+            export LIBVA_DRIVER_NAME="${LIBVA_DRIVER_NAME:-andy}"
+            export LIBVA_DRIVERS_PATH="${LIBVA_DRIVERS_PATH:-/usr/lib/dri}"
+        fi
         export GSK_RENDERER="${ANDY_GSK_RENDERER:-vulkan}"
         export QSG_RHI_BACKEND="${ANDY_QSG_RHI_BACKEND:-vulkan}"
         export QSG_RENDER_LOOP="${ANDY_QSG_RENDER_LOOP:-threaded}"

@@ -7,6 +7,7 @@ import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.hardware.HardwareBuffer
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -18,6 +19,7 @@ import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
 import android.media.Image
 import android.media.ImageReader
+import android.net.LocalSocket
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -55,7 +57,8 @@ import kotlin.math.abs
  */
 object AndyCamera2Bridge {
     private const val TAG = "AndyCamera2Bridge"
-    private const val FRAME_MAGIC_LE = 0x4D414341 // 'A', 'C', 'A', 'M' in little-endian
+    private const val FRAME_MAGIC_LE = 0x4D414341 // 'A', 'C', 'A', 'M' in little-endian (JPEG)
+    private const val FRAME_DMABUF_MAGIC_LE = 0x4D444341 // 'A', 'C', 'D', 'M' in little-endian (zero-copy HardwareBuffer DMA-BUF)
 
     private data class LatestMeta(
         val exposureUs: Int = 10_000,
@@ -363,6 +366,7 @@ object AndyCamera2Bridge {
         params: JSONObject,
         rawIn: InputStream,
         rawOut: OutputStream,
+        sock: LocalSocket? = null,
     ) {
         val out = BufferedOutputStream(rawOut, 262_144)
         val writeLock = Any()
@@ -386,6 +390,7 @@ object AndyCamera2Bridge {
         // TEMPLATE_STILL_CAPTURE JPEG pipeline when omacam reconfigures into full-res still mode (>1920px).
         val isHighResStill = reqW > 1920 || reqH > 1920
         val imgFormat = if (isHighResStill) ImageFormat.JPEG else ImageFormat.YUV_420_888
+        val useDmabuf = params.optBoolean("dmabuf", false) && !isHighResStill && sock != null && AndyDmabufBridge.isAvailable()
         val chosen = chooseBestSize(chars, imgFormat, reqW, reqH)
         val sensorOrientation = (chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90).rem(360)
         val activeRect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: Rect(0, 0, chosen.width, chosen.height)
@@ -534,7 +539,17 @@ object AndyCamera2Bridge {
                 return
             }
             val cam = openedCam!!
-            val imgReader = ImageReader.newInstance(chosen.width, chosen.height, imgFormat, if (isHighResStill) 2 else 3)
+            val imgReader = if (useDmabuf) {
+                ImageReader.newInstance(
+                    chosen.width,
+                    chosen.height,
+                    imgFormat,
+                    4,
+                    HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_CPU_READ_OFTEN,
+                )
+            } else {
+                ImageReader.newInstance(chosen.width, chosen.height, imgFormat, if (isHighResStill) 2 else 3)
+            }
             reader = imgReader
 
             imgReader.setOnImageAvailableListener({ r ->
@@ -544,6 +559,31 @@ object AndyCamera2Bridge {
                     val tsNs = img.timestamp
                     val w = img.width
                     val h = img.height
+                    val meta = latestMeta.get()
+                    if (useDmabuf && sock != null) {
+                        val dmabuf = img.hardwareBuffer?.use { hb -> AndyDmabufBridge.extract(hb) }
+                        if (dmabuf != null) {
+                            dmabuf.pfd.use { pfd ->
+                                synchronized(writeLock) {
+                                    out.flush()
+                                    headerBuf.clear()
+                                    headerBuf.putInt(FRAME_DMABUF_MAGIC_LE)
+                                    headerBuf.putInt(dmabuf.stridePixels)
+                                    headerBuf.putInt(dmabuf.width)
+                                    headerBuf.putInt(dmabuf.height)
+                                    headerBuf.putLong(tsNs)
+                                    headerBuf.putInt(meta.exposureUs)
+                                    headerBuf.putFloat(meta.analogueGain)
+                                    headerBuf.putInt(meta.afState)
+                                    headerBuf.putInt(meta.aeState)
+                                    sock.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor))
+                                    rawOut.write(headerBuf.array(), 0, 40)
+                                    rawOut.flush()
+                                }
+                            }
+                            return@setOnImageAvailableListener
+                        }
+                    }
                     val jpegData: ByteArray
                     val jpegLen: Int
                     if (img.format == ImageFormat.JPEG) {
@@ -563,7 +603,6 @@ object AndyCamera2Bridge {
                         jpegData = jpegBaos.toByteArray()
                         jpegLen = jpegData.size
                     }
-                    val meta = latestMeta.get()
                     synchronized(writeLock) {
                         headerBuf.clear()
                         headerBuf.putInt(FRAME_MAGIC_LE)
@@ -606,7 +645,7 @@ object AndyCamera2Bridge {
                 return
             }
 
-            // Send JSON handshake before first binary ACAM frame packet.
+            // Send JSON handshake before first binary ACAM/ACDM frame packet.
             writeJsonLine(
                 out,
                 writeLock,
@@ -615,8 +654,10 @@ object AndyCamera2Bridge {
                     .put("cameraId", camId)
                     .put("width", chosen.width)
                     .put("height", chosen.height)
+                    .put("dmabuf", useDmabuf)
                     .put("libcameraRotation", (360 - sensorOrientation) % 360),
             )
+            Log.i(TAG, "Streaming Camera2 id=$camId ${chosen.width}x${chosen.height} dmabuf=$useDmabuf still=$isHighResStill")
 
             activeSession!!.setRepeatingRequest(
                 buildCaptureRequest(cam, imgReader.surface, triggerAf = false),

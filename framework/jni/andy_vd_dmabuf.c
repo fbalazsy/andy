@@ -39,7 +39,7 @@ extern int fcntl(int fd, int cmd, ...);
 #define ANDY_F_DUPFD_CLOEXEC 1030
 
 JNIEXPORT jintArray JNICALL
-Java_org_andy_bridge_service_AndyDmabufBridge_nativeExtractDmabuf(
+Java_org_andy_framework_service_AndyDmabufBridge_nativeExtractDmabuf(
     JNIEnv* env,
     jclass cls,
     jobject hardwareBuffer

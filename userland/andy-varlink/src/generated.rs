@@ -2527,9 +2527,9 @@ pub mod location {
 pub mod media {
     //! Hardware video and audio codecs — `org.andy.Media`.
     //!
-    //! Hardware-accelerated video and audio codec discovery and capability queries
-    //! via Android MediaCodecList, enabling Linux media pipelines to inspect
-    //! available V4L2/MediaCodec decoders and encoders.
+    //! Hardware-accelerated video and audio codec discovery, decoder probing, and
+    //! zero-copy MediaCodec decode sessions (`media/decode` upgrade) for Linux
+    //! VA-API (`andy_drv_video.so`), FFmpeg, and V4L2/M2M pipelines.
 
     use serde::{Deserialize, Serialize};
 
@@ -2566,6 +2566,24 @@ pub mod media {
         pub max_fps: i64,
     }
 
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct DecoderProbe {
+        #[serde(rename = "supported")]
+        pub supported: bool,
+        #[serde(rename = "codecName")]
+        pub codec_name: String,
+        #[serde(rename = "hardwareAccelerated")]
+        pub hardware_accelerated: bool,
+        #[serde(rename = "dmabufSupported")]
+        pub dmabuf_supported: bool,
+        #[serde(rename = "maxWidth")]
+        pub max_width: i64,
+        #[serde(rename = "maxHeight")]
+        pub max_height: i64,
+        #[serde(rename = "maxFps")]
+        pub max_fps: i64,
+    }
+
     /// Error names of this interface.
     pub mod errors {
     }
@@ -2573,6 +2591,7 @@ pub mod media {
     /// Method names of this interface.
     pub mod methods {
         pub const LIST_CODECS: &str = "org.andy.Media.ListCodecs";
+        pub const PROBE_DECODER: &str = "org.andy.Media.ProbeDecoder";
     }
 
     /// Parameters of `org.andy.Media.ListCodecs`.
@@ -2591,6 +2610,24 @@ pub mod media {
         pub codecs: Vec<CodecInfo>,
     }
 
+    /// Parameters of `org.andy.Media.ProbeDecoder`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct ProbeDecoderParams {
+        #[serde(rename = "mimeType")]
+        pub mime_type: String,
+        #[serde(rename = "width")]
+        pub width: i64,
+        #[serde(rename = "height")]
+        pub height: i64,
+    }
+
+    /// Reply of `org.andy.Media.ProbeDecoder`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct ProbeDecoderReply {
+        #[serde(rename = "probe")]
+        pub probe: DecoderProbe,
+    }
+
     /// Client for `org.andy.Media`.
     pub struct Media<'a> {
         conn: &'a mut Connection,
@@ -2604,6 +2641,12 @@ pub mod media {
         /// Lists available video and audio codecs with hardware acceleration and resolution limits.
         pub async fn list_codecs(&mut self, params: ListCodecsParams) -> Result<ListCodecsReply, Error> {
             let r: Reply<ListCodecsReply> = self.conn.call("org.andy.Media.ListCodecs", &params).await?;
+            Ok(r.parameters)
+        }
+
+        /// Probes the best hardware video decoder for a MIME type and target resolution.
+        pub async fn probe_decoder(&mut self, params: ProbeDecoderParams) -> Result<ProbeDecoderReply, Error> {
+            let r: Reply<ProbeDecoderReply> = self.conn.call("org.andy.Media.ProbeDecoder", &params).await?;
             Ok(r.parameters)
         }
 

@@ -8,6 +8,7 @@ import android.util.Log
 import java.io.ByteArrayOutputStream
 import org.andy.framework.service.AndyCamera2Bridge
 import org.andy.framework.service.AndyFrameworkService
+import org.andy.framework.service.AndyMediaCodecBridge
 import org.andy.framework.service.AndyVirtualWindowManager
 import org.json.JSONObject
 
@@ -49,7 +50,7 @@ object UpgradeSessions {
             // Normal Varlink messages do not carry a newline; stop early if this cannot be a stream upgrade.
             if (peekLen >= 64) {
                 val head = String(peekBuf, 0, peekLen, Charsets.UTF_8)
-                if (!head.contains("app/stream") && !head.contains("camera/stream") && !head.contains("jsonrpc")) {
+                if (!head.contains("app/stream") && !head.contains("camera/stream") && !head.contains("media/decode") && !head.contains("jsonrpc")) {
                     return false
                 }
             }
@@ -60,7 +61,7 @@ object UpgradeSessions {
         val line = String(peekBuf, 0, nlIdx, Charsets.UTF_8).trim()
         val firstJson = runCatching { JSONObject(line) }.getOrNull() ?: return false
         val method = firstJson.optString("method")
-        if (method != "app/stream" && method != "camera/stream") return false
+        if (method != "app/stream" && method != "camera/stream" && method != "media/decode") return false
 
         client.use { sock ->
             val cred = runCatching { sock.peerCredentials }.getOrNull()
@@ -97,6 +98,13 @@ object UpgradeSessions {
                 "camera/stream" -> AndyCamera2Bridge.streamSession(
                     context = svc,
                     params = params,
+                    rawIn = rawIn,
+                    rawOut = rawOut,
+                    sock = sock,
+                )
+                "media/decode" -> AndyMediaCodecBridge.decodeSession(
+                    params = params,
+                    sock = sock,
                     rawIn = rawIn,
                     rawOut = rawOut,
                 )

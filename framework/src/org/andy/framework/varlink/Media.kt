@@ -56,6 +56,38 @@ object MediaIdl {
         }
     }
 
+    data class DecoderProbe(
+        val supported: Boolean,
+        val codecName: String,
+        val hardwareAccelerated: Boolean,
+        val dmabufSupported: Boolean,
+        val maxWidth: Long,
+        val maxHeight: Long,
+        val maxFps: Long,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("supported", supported)
+            put("codecName", codecName)
+            put("hardwareAccelerated", hardwareAccelerated)
+            put("dmabufSupported", dmabufSupported)
+            put("maxWidth", maxWidth)
+            put("maxHeight", maxHeight)
+            put("maxFps", maxFps)
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): DecoderProbe = DecoderProbe(
+                supported = o.getBoolean("supported"),
+                codecName = o.getString("codecName"),
+                hardwareAccelerated = o.getBoolean("hardwareAccelerated"),
+                dmabufSupported = o.getBoolean("dmabufSupported"),
+                maxWidth = o.getLong("maxWidth"),
+                maxHeight = o.getLong("maxHeight"),
+                maxFps = o.getLong("maxFps"),
+            )
+        }
+    }
+
     data class ListCodecsParams(
         val mimePrefix: String? = null,
         val hardwareOnly: Boolean? = null,
@@ -87,18 +119,54 @@ object MediaIdl {
         }
     }
 
+    data class ProbeDecoderParams(
+        val mimeType: String,
+        val width: Long,
+        val height: Long,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("mimeType", mimeType)
+            put("width", width)
+            put("height", height)
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): ProbeDecoderParams = ProbeDecoderParams(
+                mimeType = o.getString("mimeType"),
+                width = o.getLong("width"),
+                height = o.getLong("height"),
+            )
+        }
+    }
+
+    data class ProbeDecoderReply(
+        val probe: DecoderProbe,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("probe", probe.toJson())
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): ProbeDecoderReply = ProbeDecoderReply(
+                probe = DecoderProbe.fromJson(o.getJSONObject("probe")),
+            )
+        }
+    }
+
 }
 
 /** Implemented by the framework component; one method per `org.andy.Media` method. */
 interface MediaService {
     /** Lists available video and audio codecs with hardware acceleration and resolution limits. */
     fun listCodecs(params: MediaIdl.ListCodecsParams, call: CallContext): MediaIdl.ListCodecsReply
+    /** Probes the best hardware video decoder for a MIME type and target resolution. */
+    fun probeDecoder(params: MediaIdl.ProbeDecoderParams, call: CallContext): MediaIdl.ProbeDecoderReply
 }
 
 internal class MediaDispatcher(private val impl: MediaService) : InterfaceDispatcher {
     override val name = "org.andy.Media"
     override val version = 1
-    override val methods = mapOf<String, String>("ListCodecs" to "implemented")
+    override val methods = mapOf<String, String>("ListCodecs" to "implemented", "ProbeDecoder" to "implemented")
     override val confirm = setOf<String>()
     override val description = MediaDescription.TEXT
 
@@ -106,6 +174,7 @@ internal class MediaDispatcher(private val impl: MediaService) : InterfaceDispat
     override fun dispatch(method: String, params: JSONObject, call: CallContext, reply: (JSONObject, Boolean) -> Boolean) {
         when (method) {
             "ListCodecs" -> reply(impl.listCodecs(MediaIdl.ListCodecsParams.fromJson(params), call).toJson(), false)
+            "ProbeDecoder" -> reply(impl.probeDecoder(MediaIdl.ProbeDecoderParams.fromJson(params), call).toJson(), false)
             else -> throw VarlinkError("org.varlink.service.MethodNotFound", JSONObject().put("method", "$name.$method"))
         }
     }
@@ -116,16 +185,21 @@ internal object MediaDescription {
 #
 # Hardware video and audio codecs
 #
-# Hardware-accelerated video and audio codec discovery and capability queries
-# via Android MediaCodecList, enabling Linux media pipelines to inspect
-# available V4L2/MediaCodec decoders and encoders.
+# Hardware-accelerated video and audio codec discovery, decoder probing, and
+# zero-copy MediaCodec decode sessions (`media/decode` upgrade) for Linux
+# VA-API (`andy_drv_video.so`), FFmpeg, and V4L2/M2M pipelines.
 interface org.andy.Media
 
 type CodecDirection (decoder, encoder)
 
 type CodecInfo (name: string, mimeType: string, direction: CodecDirection, hardwareAccelerated: bool, lowLatency: bool, maxWidth: int, maxHeight: int, maxFps: int)
 
+type DecoderProbe (supported: bool, codecName: string, hardwareAccelerated: bool, dmabufSupported: bool, maxWidth: int, maxHeight: int, maxFps: int)
+
 # Lists available video and audio codecs with hardware acceleration and resolution limits.
 method ListCodecs(mimePrefix: ?string, hardwareOnly: ?bool) -> (codecs: []CodecInfo)
+
+# Probes the best hardware video decoder for a MIME type and target resolution.
+method ProbeDecoder(mimeType: string, width: int, height: int) -> (probe: DecoderProbe)
 """
 }

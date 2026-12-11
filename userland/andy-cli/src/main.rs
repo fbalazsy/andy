@@ -55,7 +55,9 @@ fn main() -> ExitCode {
         "call" => run_varlink_call(&rest),
         "introspect" => run_varlink_introspect(&rest),
         "status" | "tools" | "interfaces" | "launch" | "hardware" | "clipboard" | "tether"
-        | "biometric" | "notifications" | "modem" | "airplane" => run_cli_applet(&applet, &rest),
+        | "biometric" | "notifications" | "modem" | "airplane" | "media" => {
+            run_cli_applet(&applet, &rest)
+        }
         "andy-session" | "boot" | "session" => run_session_applet(&rest),
         "andy-dsu" | "dsu" => run_dsu_applet(&rest),
         "andy-activate" | "activate" => run_activate_applet(&rest),
@@ -1796,6 +1798,28 @@ fn run_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
             )
         }
         "hardware" => ("org.andy.System.GetHardware", serde_json::json!({})),
+        "media" => match args.first().map(String::as_str) {
+            Some("probe") => {
+                let mime = args.get(1).map(String::as_str).unwrap_or("video/avc");
+                let w: i64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1920);
+                let h: i64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1080);
+                (
+                    "org.andy.Media.ProbeDecoder",
+                    serde_json::json!({ "mimeType": mime, "width": w, "height": h }),
+                )
+            }
+            Some("list") | None => {
+                let prefix = args.get(1).cloned().unwrap_or_else(|| "video/".into());
+                (
+                    "org.andy.Media.ListCodecs",
+                    serde_json::json!({ "mimePrefix": prefix, "hardwareOnly": true }),
+                )
+            }
+            _ => {
+                eprintln!("Usage: andy media [list [mimePrefix] | probe <mime> [width] [height]]");
+                return ExitCode::from(2);
+            }
+        },
         "biometric" => {
             let Some(challenge) = args.first() else {
                 eprintln!("Usage: andy biometric <challenge> [title]");

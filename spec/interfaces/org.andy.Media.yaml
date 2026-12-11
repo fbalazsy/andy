@@ -6,9 +6,9 @@ $schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
 title: Hardware video and audio codecs
 maintainers: [andy maintainers <andy@users.noreply.github.com>]
 description: |
-  Hardware-accelerated video and audio codec discovery and capability queries
-  via Android MediaCodecList, enabling Linux media pipelines to inspect
-  available V4L2/MediaCodec decoders and encoders.
+  Hardware-accelerated video and audio codec discovery, decoder probing, and
+  zero-copy MediaCodec decode sessions (`media/decode` upgrade) for Linux
+  VA-API (`andy_drv_video.so`), FFmpeg, and V4L2/M2M pipelines.
 interface: org.andy.Media
 version: 1
 android:
@@ -29,6 +29,15 @@ types:
       maxWidth: int
       maxHeight: int
       maxFps: int
+  DecoderProbe:
+    fields:
+      supported: bool
+      codecName: string
+      hardwareAccelerated: bool
+      dmabufSupported: bool
+      maxWidth: int
+      maxHeight: int
+      maxFps: int
 methods:
   ListCodecs:
     description: Lists available video and audio codecs with hardware acceleration and resolution limits.
@@ -36,5 +45,13 @@ methods:
     returns: {codecs: '[]CodecInfo'}
     android:
       api: [android.media.MediaCodecList#getCodecInfos]
+    authorization: none
+    status: implemented
+  ProbeDecoder:
+    description: Probes the best hardware video decoder for a MIME type and target resolution.
+    parameters: {mimeType: string, width: int, height: int}
+    returns: {probe: DecoderProbe}
+    android:
+      api: [android.media.MediaCodecList#getCodecInfos, android.media.MediaCodecInfo.VideoCapabilities#isSizeSupported]
     authorization: none
     status: implemented

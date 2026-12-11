@@ -548,9 +548,9 @@ Linux: ``org.freedesktop.GeoClue2`` (GeoClue 2.7)
 org.andy.Media
 --------------
 
-Hardware-accelerated video and audio codec discovery and capability queries
-via Android MediaCodecList, enabling Linux media pipelines to inspect
-available V4L2/MediaCodec decoders and encoders.
+Hardware-accelerated video and audio codec discovery, decoder probing, and
+zero-copy MediaCodec decode sessions (`media/decode` upgrade) for Linux
+VA-API (`andy_drv_video.so`), FFmpeg, and V4L2/M2M pipelines.
 
 Android: ``android.media.MediaCodecList``, ``android.media.MediaCodecInfo``
 
@@ -567,6 +567,10 @@ Linux: ``/dev/video*`` (Linux V4L2 stateless/stateful M2M)
      - implemented
      - none
      - Lists available video and audio codecs with hardware acceleration and resolution limits.
+   * - ``ProbeDecoder(mimeType: string, width: int, height: int) -> (probe: DecoderProbe)``
+     - implemented
+     - none
+     - Probes the best hardware video decoder for a MIME type and target resolution.
 
 org.andy.Network
 ----------------
