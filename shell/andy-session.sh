@@ -119,7 +119,8 @@ fi
 
 # Zero-systemd `uwsm-app` drop-in when running without systemd user manager,
 # detaching launched `.desktop` entries and commands cleanly via `setsid -f`.
-if [[ ! -d /run/systemd/system && "$DRY_RUN" -eq 0 ]]; then
+# Skip if the distro/profile already provides `/usr/local/bin/uwsm-app`.
+if [[ ! -d /run/systemd/system && ! -x /usr/local/bin/uwsm-app && "$DRY_RUN" -eq 0 ]]; then
     cat > "$HOME/.local/bin/uwsm-app" <<'UWSM_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
