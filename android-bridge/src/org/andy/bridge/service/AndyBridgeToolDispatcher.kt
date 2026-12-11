@@ -131,7 +131,9 @@ internal fun AndyBridgeService.buildToolList(): JSONArray {
         "phone.tether.status" to "Read Wi-Fi hotspot / tethering active state and SoftAP credentials",
         "phone.tether.set" to "Enable or disable Wi-Fi/USB/Bluetooth tethering via TETHER_PRIVILEGED",
         "phone.brightness.set" to "Set display backlight brightness percentage (0..100)",
-        "phone.volume.adjust" to "Adjust or query Android hardware audio volume (raise/lower/mute-toggle/get) and return percentage",
+        "phone.volume.adjust" to "Adjust or query Android audio volume (media/ring/call/notification/alarm; get/set/raise/lower/mute-toggle) and return full audio state",
+        "phone.ringer.get" to "Read Android ringer mode (normal/vibrate/silent), vibration settings, and audio stream volumes",
+        "phone.ringer.set" to "Set Android ringer mode (normal/vibrate/silent/cycle), ring/haptic vibration, or Do Not Disturb silence",
         "phone.display.set_transform" to "Synchronize nested Wayland display rotation transform (0..3) with SurfaceHost touch mapper",
         "phone.notifications.list" to "List active User 0 notifications with automatic OTP/2FA redaction",
         "phone.notifications.dismiss" to "Dismiss an active User 0 notification by ID",
@@ -868,31 +870,116 @@ internal fun AndyBridgeService.dispatchTool(caller: String, tool: String, args: 
             }
             "phone.volume.adjust" -> {
                 val action = args.optString("action", "get").trim().lowercase()
+                val streamArg = args.optString("stream", "auto").trim().lowercase()
                 val am = getSystemService(AudioManager::class.java)
                     ?: return toolErr("AudioManager unavailable")
-                val stream = when (am.mode) {
-                    AudioManager.MODE_IN_CALL,
-                    AudioManager.MODE_IN_COMMUNICATION -> AudioManager.STREAM_VOICE_CALL
-                    else -> AudioManager.STREAM_MUSIC
-                }
+                val stream = resolveAudioStream(am, streamArg)
                 when {
-                    action == "raise" || action.startsWith("+") ->
+                    action == "raise" || action.startsWith("+") -> {
+                        if (stream == AudioManager.STREAM_RING && am.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+                            applyRingerMode(am, AudioManager.RINGER_MODE_NORMAL)
+                        }
                         am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
-                    action == "lower" || action.startsWith("-") ->
+                    }
+                    action == "lower" || action.startsWith("-") -> {
+                        if (am.mode == AudioManager.MODE_RINGTONE && streamArg == "auto") {
+                            runCatching { getSystemService(TelecomManager::class.java)?.silenceRinger() }
+                        }
                         am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
-                    action == "mute-toggle" || action == "mute" ->
-                        am.adjustStreamVolume(stream, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+                    }
+                    action == "mute-toggle" -> {
+                        if (am.mode == AudioManager.MODE_RINGTONE && streamArg == "auto") {
+                            runCatching { getSystemService(TelecomManager::class.java)?.silenceRinger() }
+                        }
+                        if (stream == AudioManager.STREAM_RING) {
+                            val next = if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                                AudioManager.RINGER_MODE_SILENT
+                            } else {
+                                AudioManager.RINGER_MODE_NORMAL
+                            }
+                            applyRingerMode(am, next)
+                        } else {
+                            am.adjustStreamVolume(stream, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+                        }
+                    }
+                    action == "mute" -> {
+                        if (am.mode == AudioManager.MODE_RINGTONE && streamArg == "auto") {
+                            runCatching { getSystemService(TelecomManager::class.java)?.silenceRinger() }
+                        }
+                        if (stream == AudioManager.STREAM_RING) {
+                            applyRingerMode(am, AudioManager.RINGER_MODE_SILENT)
+                        } else {
+                            am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                        }
+                    }
+                    action == "unmute" -> {
+                        if (stream == AudioManager.STREAM_RING) {
+                            applyRingerMode(am, AudioManager.RINGER_MODE_NORMAL)
+                        } else {
+                            am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+                        }
+                    }
+                    action == "set" -> {
+                        val pctArg = args.optInt("percent", -1).coerceIn(0, 100)
+                        setAudioStreamPercent(am, stream, pctArg)
+                    }
                 }
-                val cur = am.getStreamVolume(stream)
-                val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
-                val muted = am.isStreamMute(stream) || cur == 0
-                val pct = if (muted) 0 else ((cur * 100) / max).coerceIn(0, 100)
-                val vol = JSONObject()
-                    .put("percent", pct)
-                    .put("muted", muted)
-                    .put("current", cur)
-                    .put("max", max)
-                toolOk("Volume $pct% ($cur/$max, muted=$muted)", vol)
+                val vol = buildAudioStateJson(am, stream)
+                val pct = vol.optInt("percent", 0)
+                val cur = vol.optInt("current", 0)
+                val max = vol.optInt("max", 1)
+                val muted = vol.optBoolean("muted", false)
+                val sName = vol.optString("stream", "media")
+                toolOk("Volume [$sName] $pct% ($cur/$max, muted=$muted, ringer=${vol.optString("ringerMode")})", vol)
+            }
+            "phone.ringer.get" -> {
+                val am = getSystemService(AudioManager::class.java)
+                    ?: return toolErr("AudioManager unavailable")
+                val state = buildAudioStateJson(am, AudioManager.STREAM_RING)
+                toolOk("Ringer=${state.optString("ringerMode")} ring=${state.optInt("ringPercent")}% call=${state.optInt("callPercent")}% vibrate=${state.optBoolean("vibrateOnRing")}", state)
+            }
+            "phone.ringer.set" -> {
+                val am = getSystemService(AudioManager::class.java)
+                    ?: return toolErr("AudioManager unavailable")
+                val modeArg = args.optString("mode", "").trim().lowercase()
+                val hasDnd = args.has("dnd")
+                val dndWant = args.optBoolean("dnd", false)
+                val targetMode: Int? = when (modeArg) {
+                    "normal", "sound", "ring" -> AudioManager.RINGER_MODE_NORMAL
+                    "vibrate", "vib" -> AudioManager.RINGER_MODE_VIBRATE
+                    "silent", "mute", "off" -> AudioManager.RINGER_MODE_SILENT
+                    "cycle" -> when (am.ringerMode) {
+                        AudioManager.RINGER_MODE_NORMAL -> AudioManager.RINGER_MODE_VIBRATE
+                        AudioManager.RINGER_MODE_VIBRATE -> AudioManager.RINGER_MODE_SILENT
+                        else -> AudioManager.RINGER_MODE_NORMAL
+                    }
+                    "" -> if (hasDnd) {
+                        if (dndWant) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_NORMAL
+                    } else null
+                    else -> return toolErr("Unsupported ringer mode: $modeArg")
+                }
+                if (targetMode != null) {
+                    applyRingerMode(am, targetMode)
+                }
+                if (args.has("vibrateOnRing")) {
+                    setVibrationPreference("ring", args.optBoolean("vibrateOnRing", true))
+                }
+                if (args.has("haptics")) {
+                    setVibrationPreference("haptics", args.optBoolean("haptics", true))
+                }
+                if (hasDnd) {
+                    runCatching {
+                        val nm = getSystemService(NotificationManager::class.java)
+                        if (nm != null && nm.isNotificationPolicyAccessGranted) {
+                            nm.setInterruptionFilter(
+                                if (dndWant) NotificationManager.INTERRUPTION_FILTER_NONE
+                                else NotificationManager.INTERRUPTION_FILTER_ALL,
+                            )
+                        }
+                    }
+                }
+                val state = buildAudioStateJson(am, AudioManager.STREAM_RING)
+                toolOk("Ringer=${state.optString("ringerMode")} ring=${state.optInt("ringPercent")}% vibrate=${state.optBoolean("vibrateOnRing")}", state)
             }
             "phone.location.get" -> {
                 val lm = getSystemService(android.location.LocationManager::class.java)
@@ -1027,6 +1114,137 @@ internal fun AndyBridgeService.dispatchTool(caller: String, tool: String, args: 
     } catch (e: Exception) {
         toolErr(e.message ?: e::class.java.simpleName)
     }
+}
+
+internal fun resolveAudioStream(am: AudioManager, streamArg: String): Int = when (streamArg) {
+    "media", "music" -> AudioManager.STREAM_MUSIC
+    "ring", "ringer" -> AudioManager.STREAM_RING
+    "call", "voice", "voice_call" -> AudioManager.STREAM_VOICE_CALL
+    "notification", "notif" -> AudioManager.STREAM_NOTIFICATION
+    "alarm" -> AudioManager.STREAM_ALARM
+    else -> when (am.mode) {
+        AudioManager.MODE_RINGTONE -> AudioManager.STREAM_RING
+        AudioManager.MODE_IN_CALL,
+        AudioManager.MODE_IN_COMMUNICATION -> AudioManager.STREAM_VOICE_CALL
+        else -> AudioManager.STREAM_MUSIC
+    }
+}
+
+internal fun audioStreamName(stream: Int): String = when (stream) {
+    AudioManager.STREAM_RING -> "ring"
+    AudioManager.STREAM_VOICE_CALL -> "call"
+    AudioManager.STREAM_NOTIFICATION -> "notification"
+    AudioManager.STREAM_ALARM -> "alarm"
+    else -> "media"
+}
+
+internal fun streamVolumePercent(am: AudioManager, stream: Int): Int {
+    val cur = am.getStreamVolume(stream)
+    val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
+    if (stream == AudioManager.STREAM_RING && am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return 0
+    if (am.isStreamMute(stream) || cur <= 0) return 0
+    return ((cur * 100) / max).coerceIn(0, 100)
+}
+
+internal fun AndyBridgeService.setAudioStreamPercent(am: AudioManager, stream: Int, percent: Int) {
+    val pct = percent.coerceIn(0, 100)
+    val min = runCatching { am.getStreamMinVolume(stream) }.getOrDefault(0).coerceAtLeast(0)
+    val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
+    if (stream == AudioManager.STREAM_RING) {
+        if (pct == 0) {
+            runCatching { am.setStreamVolume(AudioManager.STREAM_RING, 0, 0) }
+            if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                applyRingerMode(am, AudioManager.RINGER_MODE_VIBRATE)
+            }
+            return
+        }
+        if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+            applyRingerMode(am, AudioManager.RINGER_MODE_NORMAL)
+        }
+    }
+    val span = (max - min).coerceAtLeast(1)
+    val target = if (pct == 0 && min == 0) {
+        0
+    } else {
+        (min + ((pct * span + 50) / 100)).coerceIn(min, max)
+    }
+    runCatching { am.setStreamVolume(stream, target, 0) }
+}
+
+internal fun AndyBridgeService.setVibrationPreference(kind: String, enabled: Boolean) {
+    val flag = if (enabled) 1 else 0
+    val intensity = if (enabled) 2 else 0
+    when (kind) {
+        "ring" -> {
+            runCatching { Settings.System.putInt(contentResolver, "vibrate_when_ringing", flag) }
+            runCatching { Settings.System.putInt(contentResolver, "ring_vibration_intensity", intensity) }
+            runCatching { Settings.System.putInt(contentResolver, "notification_vibration_intensity", intensity) }
+        }
+        "haptics" -> {
+            runCatching { Settings.System.putInt(contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, flag) }
+            runCatching { Settings.System.putInt(contentResolver, "haptic_feedback_intensity", intensity) }
+        }
+    }
+}
+
+internal fun AndyBridgeService.applyRingerMode(am: AudioManager, targetMode: Int) {
+    runCatching { am.ringerMode = targetMode }
+    if (am.ringerMode != targetMode) {
+        runCatching {
+            val m = am.javaClass.getMethod("setRingerModeInternal", Int::class.javaPrimitiveType)
+            m.invoke(am, targetMode)
+        }
+    }
+    when (targetMode) {
+        AudioManager.RINGER_MODE_SILENT -> {
+            setVibrationPreference("ring", false)
+        }
+        AudioManager.RINGER_MODE_VIBRATE -> {
+            setVibrationPreference("ring", true)
+        }
+        AudioManager.RINGER_MODE_NORMAL -> {
+            setVibrationPreference("ring", true)
+            if (am.getStreamVolume(AudioManager.STREAM_RING) <= 0) {
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_RING).coerceAtLeast(1)
+                runCatching { am.setStreamVolume(AudioManager.STREAM_RING, (max / 2).coerceAtLeast(1), 0) }
+            }
+        }
+    }
+}
+
+internal fun AndyBridgeService.buildAudioStateJson(am: AudioManager, activeStream: Int): JSONObject {
+    val cur = am.getStreamVolume(activeStream)
+    val max = am.getStreamMaxVolume(activeStream).coerceAtLeast(1)
+    val ringerStr = when (am.ringerMode) {
+        AudioManager.RINGER_MODE_SILENT -> "silent"
+        AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+        else -> "normal"
+    }
+    val pct = streamVolumePercent(am, activeStream)
+    val muted = pct == 0 || am.isStreamMute(activeStream)
+    val vibrateOnRing = runCatching {
+        Settings.System.getInt(contentResolver, "vibrate_when_ringing", 1) != 0 &&
+            Settings.System.getInt(contentResolver, "ring_vibration_intensity", 2) != 0
+    }.getOrDefault(ringerStr != "silent")
+    val haptics = runCatching {
+        Settings.System.getInt(contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
+    }.getOrDefault(true)
+    return JSONObject()
+        .put("stream", audioStreamName(activeStream))
+        .put("percent", pct)
+        .put("muted", muted)
+        .put("current", cur)
+        .put("max", max)
+        .put("mediaPercent", streamVolumePercent(am, AudioManager.STREAM_MUSIC))
+        .put("ringPercent", streamVolumePercent(am, AudioManager.STREAM_RING))
+        .put("callPercent", streamVolumePercent(am, AudioManager.STREAM_VOICE_CALL))
+        .put("notificationPercent", streamVolumePercent(am, AudioManager.STREAM_NOTIFICATION))
+        .put("alarmPercent", streamVolumePercent(am, AudioManager.STREAM_ALARM))
+        .put("ringerMode", ringerStr)
+        .put("vibrateOnRing", vibrateOnRing)
+        .put("haptics", haptics)
+        .put("inCall", am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION)
+        .put("ringing", am.mode == AudioManager.MODE_RINGTONE)
 }
 
 internal fun AndyBridgeService.toolOk(text: String, structured: Any?): JSONObject {
