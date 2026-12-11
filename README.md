@@ -4,8 +4,8 @@
 
 **WM/DE-agnostic Linux-on-Android hardware, Wayland, D-Bus, and capability driver substrate.**
 
-> **Looking for Omarchy on Android?**  
-> The user-facing desktop profile and rootfs builder live in **[github.com/fbalazsy/omandy](https://github.com/fbalazsy/omandy)**.
+> **Looking for Omarchy + `omamobile` on Android?**  
+> Use the one-liner agentic bring-up entrypoint in **[github.com/fbalazsy/omandy](https://github.com/fbalazsy/omandy)**.
 
 `andy` runs an unprivileged bare-metal ARM64 Linux userspace (`CLONE_NEWNS` + `pivot_root` on `/data/andy/arch`, or an Android 15/16+ AVF/pKVM guest over `AF_VSOCK`) directly atop a phone's stock GKI kernel, unmodified `/vendor` HALs, and hardware KeyMint TEE — exporting standard Linux and Freedesktop APIs to **any unmodified Wayland compositor** (`Hyprland`, `Sway`, `Phosh`, `Plasma Mobile`, `Niri`, `Weston`).
 
@@ -73,7 +73,7 @@ ANDY_PROFILE=generic
 ANDY_SESSION=sway          # sway | hyprland | phosh | plasma-mobile | niri | weston
 ```
 
-For the pre-tuned **Omarchy / [omamobile](https://github.com/derekross/omamobile)** desktop profile (`ANDY_PROFILE=omandy`), use **[github.com/fbalazsy/omandy](https://github.com/fbalazsy/omandy)**.
+For the pre-tuned **Omarchy / [omamobile](https://github.com/derekross/omamobile)** setup (`ANDY_PROFILE=omamobile`), use **[github.com/fbalazsy/omandy](https://github.com/fbalazsy/omandy)**.
 
 ---
 
