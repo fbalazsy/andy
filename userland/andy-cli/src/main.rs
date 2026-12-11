@@ -1075,8 +1075,14 @@ fn run_mcp_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                 } else {
                     // Ensure the target Android app's embedded Wayland window is open & focused first
                     // so Android's PendingIntent contentIntent lands directly inside the Linux desktop.
-                    if !target_pkg.is_empty() {
-                        let desktop_id = format!("andy-android-{target_pkg}");
+                    // Route Android system notifications (`android` / `com.android.systemui`) to
+                    // `com.android.settings` inside an embedded VirtualDisplay.
+                    let effective_pkg = match target_pkg {
+                        "android" | "com.android.systemui" => "com.android.settings",
+                        other => other,
+                    };
+                    if !effective_pkg.is_empty() {
+                        let desktop_id = format!("andy-android-{effective_pkg}");
                         if std::path::Path::new("/usr/bin/omamobile-launch").is_file() {
                             let _ = std::process::Command::new("/usr/bin/omamobile-launch")
                                 .args(["app", &desktop_id])
@@ -1086,7 +1092,7 @@ fn run_mcp_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                                 .spawn();
                         } else if std::path::Path::new("/usr/local/bin/andy-app-window").is_file() {
                             let _ = std::process::Command::new("/usr/local/bin/andy-app-window")
-                                .arg(target_pkg)
+                                .arg(effective_pkg)
                                 .stdin(std::process::Stdio::null())
                                 .stdout(std::process::Stdio::null())
                                 .stderr(std::process::Stdio::null())
@@ -1095,12 +1101,12 @@ fn run_mcp_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                         let rdir = std::env::var("XDG_RUNTIME_DIR")
                             .unwrap_or_else(|_| "/run/user/10500".into());
                         let lock_file =
-                            std::path::PathBuf::from(rdir).join(format!("andy-win-{target_pkg}.stat"));
-                        for _ in 0..16 {
+                            std::path::PathBuf::from(rdir).join(format!("andy-win-{effective_pkg}.stat"));
+                        for _ in 0..40 {
                             if lock_file.exists() {
                                 break;
                             }
-                            std::thread::sleep(std::time::Duration::from_millis(60));
+                            std::thread::sleep(std::time::Duration::from_millis(50));
                         }
                     }
                     serde_json::json!({

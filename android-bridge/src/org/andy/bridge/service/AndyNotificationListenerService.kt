@@ -60,11 +60,29 @@ class AndyNotificationListenerService : NotificationListenerService() {
             val sbn = liveSbns[matchedKey]
                 ?: return JSONObject().put("ok", false).put("error", "Live StatusBarNotification unavailable: $matchedKey")
             val pkg = sbn.packageName ?: ""
-            val targetDisplayId = AndyVirtualWindowManager.listActiveWindows()[pkg]
-            val opts = ActivityOptions.makeBasic().apply {
-                if (targetDisplayId != null && targetDisplayId > 0) {
-                    launchDisplayId = targetDisplayId
+            val effectivePkg = when (pkg) {
+                "android", "com.android.systemui" -> "com.android.settings"
+                else -> pkg
+            }
+            var targetDisplayId = AndyVirtualWindowManager.listActiveWindows()[effectivePkg]
+            if (targetDisplayId == null || targetDisplayId <= 0) {
+                // Brief bounded wait if andy-app-window was just launched for this notification.
+                for (i in 0 until 8) {
+                    runCatching { Thread.sleep(50L) }
+                    targetDisplayId = AndyVirtualWindowManager.listActiveWindows()[effectivePkg]
+                    if (targetDisplayId != null && targetDisplayId > 0) break
                 }
+            }
+            if (targetDisplayId == null || targetDisplayId <= 0) {
+                // Never fire PendingIntent onto Display 0 (would cover AndySurfaceHost).
+                return JSONObject()
+                    .put("ok", false)
+                    .put("id", matchedKey)
+                    .put("packageName", effectivePkg)
+                    .put("error", "No embedded VirtualDisplay active for $effectivePkg")
+            }
+            val opts = ActivityOptions.makeBasic().apply {
+                launchDisplayId = targetDisplayId
                 runCatching {
                     ActivityOptions::class.java
                         .getMethod("setPendingIntentBackgroundActivityStartMode", Int::class.javaPrimitiveType)
@@ -80,10 +98,10 @@ class AndyNotificationListenerService : NotificationListenerService() {
                     true
                 }.getOrDefault(false)
             }
-            if (targetDisplayId != null && targetDisplayId > 0 && pkg.isNotEmpty()) {
+            if (effectivePkg.isNotEmpty()) {
                 for (delayMs in longArrayOf(80L, 250L, 600L)) {
                     mainHandler.postDelayed({
-                        AndyVirtualWindowManager.keepPackageTasksOnDisplay(context, pkg, targetDisplayId)
+                        AndyVirtualWindowManager.keepPackageTasksOnDisplay(context, effectivePkg, targetDisplayId)
                     }, delayMs)
                 }
             }
