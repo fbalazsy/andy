@@ -1262,6 +1262,7 @@ class AgentCoreService : Service() {
             "phone.tether.status" to "Read Wi-Fi hotspot / tethering active state and SoftAP credentials",
             "phone.tether.set" to "Enable or disable Wi-Fi/USB/Bluetooth tethering via TETHER_PRIVILEGED",
             "phone.brightness.set" to "Set display backlight brightness percentage (0..100)",
+            "phone.volume.adjust" to "Adjust or query Android hardware audio volume (raise/lower/mute-toggle/get) and return percentage",
             "phone.display.set_transform" to "Synchronize nested Wayland display rotation transform (0..3) with SurfaceHost touch mapper",
             "phone.notifications.list" to "List active User 0 notifications with automatic OTP/2FA redaction",
             "phone.notifications.dismiss" to "Dismiss an active User 0 notification by ID",
@@ -1512,6 +1513,34 @@ class AgentCoreService : Service() {
                     val bright = JSONObject().put("percent", percent).put("current", raw).put("max", 255)
                     broadcastPhoneEvent("brightness_changed", bright)
                     toolOk("Brightness set to $percent% ($raw/255)", bright)
+                }
+                "phone.volume.adjust" -> {
+                    val action = args.optString("action", "get").trim().lowercase()
+                    val am = getSystemService(AudioManager::class.java)
+                        ?: return toolErr("AudioManager unavailable")
+                    val stream = when (am.mode) {
+                        AudioManager.MODE_IN_CALL,
+                        AudioManager.MODE_IN_COMMUNICATION -> AudioManager.STREAM_VOICE_CALL
+                        else -> AudioManager.STREAM_MUSIC
+                    }
+                    when {
+                        action == "raise" || action.startsWith("+") ->
+                            am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
+                        action == "lower" || action.startsWith("-") ->
+                            am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
+                        action == "mute-toggle" || action == "mute" ->
+                            am.adjustStreamVolume(stream, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+                    }
+                    val cur = am.getStreamVolume(stream)
+                    val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
+                    val muted = am.isStreamMute(stream) || cur == 0
+                    val pct = if (muted) 0 else ((cur * 100) / max).coerceIn(0, 100)
+                    val vol = JSONObject()
+                        .put("percent", pct)
+                        .put("muted", muted)
+                        .put("current", cur)
+                        .put("max", max)
+                    toolOk("Volume $pct% ($cur/$max, muted=$muted)", vol)
                 }
                 "phone.display.set_transform" -> {
                     val transform = args.optInt("transform", 0) and 3

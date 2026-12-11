@@ -210,9 +210,11 @@ class AndyImeBridgeService : InputMethodService() {
                 AndyVirtualWindowManager.notifyImeState(prevPkg, false, 0)
             }
             lastEditablePkg = pkg
-            suppressHideUntilMs = SystemClock.uptimeMillis() + 600L
-            Log.i(TAG, "onStartInput pkg=$pkg inputType=0x${inputType.toString(16)} restarting=$restarting -> Linux OSK")
-            AndyVirtualWindowManager.notifyImeState(pkg, true, inputType)
+            if (!restarting) {
+                suppressHideUntilMs = SystemClock.uptimeMillis() + 600L
+                Log.i(TAG, "onStartInput pkg=$pkg inputType=0x${inputType.toString(16)} -> Linux OSK")
+                AndyVirtualWindowManager.notifyImeState(pkg, true, inputType)
+            }
         } else if (pkg == prevPkg && SystemClock.uptimeMillis() >= suppressHideUntilMs) {
             // Same embedded app explicitly moved focus to a non-editable view
             // (ignoring transient TYPE_NULL fired during VirtualDisplay OSK resize relayout).
