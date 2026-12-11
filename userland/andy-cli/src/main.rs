@@ -1,5 +1,5 @@
 //! Unified WM/DE-agnostic multicall binary `andy` — core Fusion OS substrate CLI,
-//! single-process `andyd` Freedesktop + `org.andy.*` D-Bus/MCP/Mesh daemon,
+//! single-process `andyd` Freedesktop + `org.andy.*` D-Bus/Varlink/Mesh daemon,
 //! `andy-activate` zero-Python `epoll` lazy socket activator, `brightnessctl` shim,
 //! and DSU dual-boot packager compiled into ONE static ARM64 binary.
 //!
@@ -52,8 +52,10 @@ fn main() -> ExitCode {
         "torch" => run_torch_applet(&rest),
         "wifi" => run_wifi_applet(&rest),
         "camera" => run_camera_applet(&rest),
-        "status" | "tools" | "launch" | "hardware" | "clipboard" | "tether" | "biometric"
-        | "notifications" | "call" | "modem" | "airplane" => run_mcp_cli_applet(&applet, &rest),
+        "call" => run_varlink_call(&rest),
+        "introspect" => run_varlink_introspect(&rest),
+        "status" | "tools" | "interfaces" | "launch" | "hardware" | "clipboard" | "tether"
+        | "biometric" | "notifications" | "modem" | "airplane" => run_cli_applet(&applet, &rest),
         "andy-session" | "boot" | "session" => run_session_applet(&rest),
         "andy-dsu" | "dsu" => run_dsu_applet(&rest),
         "andy-activate" | "activate" => run_activate_applet(&rest),
@@ -605,21 +607,12 @@ fn run_open_applet(rest: &[String]) -> ExitCode {
                     _ => None,
                 };
                 if let Some(target_pkg) = pkg {
-                    let sock_path = resolve_cli_mcp_socket();
-                    let req = serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "tools/call",
-                        "params": {
-                            "name": "phone.intent.send",
-                            "arguments": {
-                                "action": "android.intent.action.VIEW",
-                                "data": uri,
-                                "package": target_pkg,
-                            }
-                        }
+                    let sock_path = resolve_framework_socket();
+                    let params = serde_json::json!({
+                        "uri": uri,
+                        "package": target_pkg,
                     });
-                    if let Err(e) = mcp_rpc_call(&sock_path, &req) {
+                    if let Err(e) = varlink_call(&sock_path, "org.andy.Apps.OpenUri", params) {
                         eprintln!("andy-share: intent dispatch failed: {e}");
                         return ExitCode::FAILURE;
                     }
@@ -867,36 +860,152 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
     })
 }
 
-fn resolve_cli_mcp_socket() -> PathBuf {
+fn resolve_framework_socket() -> PathBuf {
     env::var("ANDY_FRAMEWORK_SOCKET")
         .map(PathBuf::from)
         .unwrap_or_else(|_| andyd::daemon::resolve_framework_socket(None))
 }
 
-fn mcp_rpc_call(sock_path: &Path, req: &serde_json::Value) -> Result<serde_json::Value, String> {
+fn varlink_call(
+    sock_path: &Path,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
 
-    let mut stream = UnixStream::connect(sock_path)
-        .map_err(|e| format!("failed to connect to MCP socket {}: {e}", sock_path.display()))?;
-    let line = format!("{req}\n");
+    let mut stream = UnixStream::connect(sock_path).map_err(|e| {
+        format!(
+            "failed to connect to Varlink socket {}: {e}",
+            sock_path.display()
+        )
+    })?;
+    let req = serde_json::json!({
+        "method": method,
+        "parameters": params,
+    });
+    let mut payload = serde_json::to_vec(&req)
+        .map_err(|e| format!("failed to serialize Varlink request: {e}"))?;
+    payload.push(0);
     stream
-        .write_all(line.as_bytes())
+        .write_all(&payload)
         .and_then(|_| stream.flush())
-        .map_err(|e| format!("failed to write MCP request: {e}"))?;
+        .map_err(|e| format!("failed to write Varlink request: {e}"))?;
+
     let mut reader = BufReader::new(stream);
-    let mut resp = String::new();
-    if reader.read_line(&mut resp).unwrap_or(0) == 0 {
-        return Err("empty MCP response".into());
+    let mut raw = Vec::new();
+    let n = reader
+        .read_until(0, &mut raw)
+        .map_err(|e| format!("failed to read Varlink response: {e}"))?;
+    if n == 0 {
+        return Err("empty Varlink response".into());
     }
-    serde_json::from_str::<serde_json::Value>(&resp).map_err(|e| format!("invalid MCP JSON: {e}"))
+    if raw.last() == Some(&0) {
+        raw.pop();
+    }
+    let resp = serde_json::from_slice::<serde_json::Value>(&raw)
+        .map_err(|e| format!("invalid Varlink JSON: {e}"))?;
+    if let Some(err) = resp.get("error").filter(|v| !v.is_null()) {
+        let err_name = err
+            .as_str()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| err.to_string());
+        if let Some(p) = resp.get("parameters").filter(|v| !v.is_null()) {
+            if p.as_object().map(|m| !m.is_empty()).unwrap_or(true) {
+                return Err(format!("{err_name}: {p}"));
+            }
+        }
+        return Err(err_name);
+    }
+    Ok(resp
+        .get("parameters")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({})))
+}
+
+fn parse_socket_flag(rest: &[String]) -> (PathBuf, Vec<String>) {
+    let mut sock_path = resolve_framework_socket();
+    let mut args = rest.to_vec();
+    if args.len() >= 2 && (args[0] == "--socket" || args[0] == "--framework-socket") {
+        sock_path = PathBuf::from(&args[1]);
+        args.drain(0..2);
+    }
+    (sock_path, args)
+}
+
+fn run_varlink_call(rest: &[String]) -> ExitCode {
+    let (sock_path, args) = parse_socket_flag(rest);
+    let Some(method) = args.first() else {
+        eprintln!("Usage: andy call [--socket <path>] <Interface>.<Method> [json_params]");
+        return ExitCode::from(2);
+    };
+    let params = match args.get(1) {
+        Some(raw) => match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("andy call: invalid JSON parameters: {e}");
+                return ExitCode::from(2);
+            }
+        },
+        None => serde_json::json!({}),
+    };
+    match varlink_call(&sock_path, method, params) {
+        Ok(v) => {
+            println!("{}", serde_json::to_string_pretty(&v).unwrap());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("andy call: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_varlink_introspect(rest: &[String]) -> ExitCode {
+    let (sock_path, args) = parse_socket_flag(rest);
+    match args.first() {
+        Some(iface) => {
+            match varlink_call(
+                &sock_path,
+                "org.varlink.service.GetInterfaceDescription",
+                serde_json::json!({ "interface": iface }),
+            ) {
+                Ok(v) => {
+                    if let Some(desc) = v.get("description").and_then(|d| d.as_str()) {
+                        println!("{desc}");
+                    } else {
+                        println!("{}", serde_json::to_string_pretty(&v).unwrap());
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("andy introspect: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        None => match varlink_call(
+            &sock_path,
+            "org.varlink.service.GetInfo",
+            serde_json::json!({}),
+        ) {
+            Ok(v) => {
+                println!("{}", serde_json::to_string_pretty(&v).unwrap());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("andy introspect: {e}");
+                ExitCode::FAILURE
+            }
+        },
+    }
 }
 
 /// Drop-in `brightnessctl` multicall shim + `andy brightness` applet backed by `AndyFramework`.
-/// Supports BOTH panel backlight (`phone.brightness.*`) AND rear flash LED torch
-/// (`--device=white:torch` -> `phone.torch.*`) for QuickSettings & Owl widgets.
+/// Supports BOTH panel backlight (`org.andy.Display`) AND rear flash LED torch
+/// (`--device=white:torch` -> `org.andy.Camera.{GetTorch,SetTorch}`) for QuickSettings & Owl widgets.
 fn run_brightness_applet(rest: &[String]) -> ExitCode {
-    let mut sock_path = resolve_cli_mcp_socket();
+    let mut sock_path = resolve_framework_socket();
     let mut machine_readable = false;
     let mut quiet = false;
     let mut is_torch = false;
@@ -948,20 +1057,27 @@ fn run_brightness_applet(rest: &[String]) -> ExitCode {
     }
 
     if is_torch {
-        let get_req = serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.torch.get", "arguments": {} }
-        });
         let read_torch = || -> Result<(bool, u32, u32), String> {
-            let v = mcp_rpc_call(&sock_path, &get_req)?;
-            if v.pointer("/result/isError") == Some(&serde_json::Value::Bool(true)) {
-                return Err("torch unavailable".into());
-            }
-            let t = v.pointer("/result/structuredContent");
-            let avail = t.and_then(|x| x.get("available")).and_then(|x| x.as_bool()).unwrap_or(false);
-            let enabled = t.and_then(|x| x.get("enabled")).and_then(|x| x.as_bool()).unwrap_or(false);
-            let max = t.and_then(|x| x.get("max")).and_then(|x| x.as_u64()).unwrap_or(1).max(1) as u32;
-            let cur = if enabled { max } else { 0 };
+            let v = varlink_call(&sock_path, "org.andy.Camera.GetTorch", serde_json::json!({}))?;
+            let t = v.get("torch");
+            let avail = t
+                .and_then(|x| x.get("available"))
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            let enabled = t
+                .and_then(|x| x.get("enabled"))
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            let max = t
+                .and_then(|x| x.get("maxLevel"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(1)
+                .max(1) as u32;
+            let level = t
+                .and_then(|x| x.get("level"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(if enabled { max as u64 } else { 0 }) as u32;
+            let cur = if enabled { level.max(1) } else { 0 };
             Ok((avail, cur, max))
         };
 
@@ -987,12 +1103,12 @@ fn run_brightness_applet(rest: &[String]) -> ExitCode {
                     return ExitCode::from(2);
                 };
                 let enable = !matches!(val.trim().to_ascii_lowercase().as_str(), "0" | "0%" | "off" | "false");
-                let set_req = serde_json::json!({
-                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                    "params": { "name": "phone.torch.set", "arguments": { "enabled": enable } }
-                });
-                match mcp_rpc_call(&sock_path, &set_req) {
-                    Ok(v) if v.pointer("/result/isError") != Some(&serde_json::Value::Bool(true)) => {
+                match varlink_call(
+                    &sock_path,
+                    "org.andy.Camera.SetTorch",
+                    serde_json::json!({ "enabled": enable }),
+                ) {
+                    Ok(_) => {
                         let cur = if enable { 1 } else { 0 };
                         let pct = if enable { 100 } else { 0 };
                         if !quiet {
@@ -1003,10 +1119,6 @@ fn run_brightness_applet(rest: &[String]) -> ExitCode {
                             }
                         }
                         ExitCode::SUCCESS
-                    }
-                    Ok(v) => {
-                        eprintln!("brightnessctl: {}", v.pointer("/result/content/0/text").and_then(|x| x.as_str()).unwrap_or("torch failed"));
-                        ExitCode::FAILURE
                     }
                     Err(e) => {
                         eprintln!("brightnessctl: {e}");
@@ -1032,13 +1144,15 @@ fn run_brightness_applet(rest: &[String]) -> ExitCode {
         };
     }
 
-    let snap_req = serde_json::json!({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": { "name": "phone.system.snapshot", "arguments": {} }
-    });
     let read_state = || -> (u32, u32, u32) {
-        if let Ok(v) = mcp_rpc_call(&sock_path, &snap_req) {
-            let b = v.pointer("/result/structuredContent/brightness");
+        if let Ok(v) = varlink_call(
+            &sock_path,
+            "org.andy.System.GetSnapshot",
+            serde_json::json!({}),
+        ) {
+            let b = v
+                .pointer("/snapshot/brightness")
+                .or_else(|| v.get("brightness"));
             let cur = b.and_then(|x| x.get("current")).and_then(|x| x.as_u64()).unwrap_or(191) as u32;
             let max = b.and_then(|x| x.get("max")).and_then(|x| x.as_u64()).unwrap_or(255).max(1) as u32;
             let pct = b
@@ -1086,13 +1200,13 @@ fn run_brightness_applet(rest: &[String]) -> ExitCode {
                 return ExitCode::from(2);
             };
             let clamped = target_pct.clamp(0, 100) as u32;
-            let set_req = serde_json::json!({
-                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                "params": { "name": "phone.brightness.set", "arguments": { "percent": clamped } }
-            });
-            match mcp_rpc_call(&sock_path, &set_req) {
+            match varlink_call(
+                &sock_path,
+                "org.andy.Display.SetBrightness",
+                serde_json::json!({ "percent": clamped }),
+            ) {
                 Ok(v) => {
-                    let b = v.pointer("/result/structuredContent");
+                    let b = v.get("brightness").or(Some(&v));
                     let cur = b
                         .and_then(|x| x.get("current"))
                         .and_then(|x| x.as_u64())
@@ -1132,43 +1246,32 @@ fn run_brightness_applet(rest: &[String]) -> ExitCode {
 
 /// `andy torch [on|off|toggle|status]` helper backed by `AndyFramework` (`CameraManager`).
 fn run_torch_applet(rest: &[String]) -> ExitCode {
-    let sock_path = resolve_cli_mcp_socket();
-    let req = match rest.first().map(String::as_str) {
-        Some("on" | "1" | "true") => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.torch.set", "arguments": { "enabled": true } }
-        }),
-        Some("off" | "0" | "false") => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.torch.set", "arguments": { "enabled": false } }
-        }),
+    let sock_path = resolve_framework_socket();
+    let (method, params) = match rest.first().map(String::as_str) {
+        Some("on" | "1" | "true") => (
+            "org.andy.Camera.SetTorch",
+            serde_json::json!({ "enabled": true }),
+        ),
+        Some("off" | "0" | "false") => (
+            "org.andy.Camera.SetTorch",
+            serde_json::json!({ "enabled": false }),
+        ),
         Some("toggle") => {
-            let get_req = serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.torch.get", "arguments": {} }
-            });
-            let cur = mcp_rpc_call(&sock_path, &get_req)
+            let cur = varlink_call(&sock_path, "org.andy.Camera.GetTorch", serde_json::json!({}))
                 .ok()
-                .and_then(|v| v.pointer("/result/structuredContent/enabled").and_then(|x| x.as_bool()))
+                .and_then(|v| v.pointer("/torch/enabled").and_then(|x| x.as_bool()))
                 .unwrap_or(false);
-            serde_json::json!({
-                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                "params": { "name": "phone.torch.set", "arguments": { "enabled": !cur } }
-            })
+            (
+                "org.andy.Camera.SetTorch",
+                serde_json::json!({ "enabled": !cur }),
+            )
         }
-        _ => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.torch.get", "arguments": {} }
-        }),
+        _ => ("org.andy.Camera.GetTorch", serde_json::json!({})),
     };
-    match mcp_rpc_call(&sock_path, &req) {
+    match varlink_call(&sock_path, method, params) {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap());
-            if v.pointer("/result/isError") == Some(&serde_json::Value::Bool(true)) {
-                ExitCode::FAILURE
-            } else {
-                ExitCode::SUCCESS
-            }
+            ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("andy torch: {e}");
@@ -1179,48 +1282,35 @@ fn run_torch_applet(rest: &[String]) -> ExitCode {
 
 /// `andy wifi [status|on|off|scan|connect <ssid> [psk]|disconnect|forget <ssid>]` helper.
 fn run_wifi_applet(rest: &[String]) -> ExitCode {
-    let sock_path = resolve_cli_mcp_socket();
-    let req = match rest.first().map(String::as_str) {
-        Some("on" | "enable") => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.wifi.set", "arguments": { "enabled": true } }
-        }),
-        Some("off" | "disable") => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.wifi.set", "arguments": { "enabled": false } }
-        }),
-        Some("scan") => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.wifi.scan", "arguments": {} }
-        }),
-        Some("connect") if rest.len() >= 2 => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.wifi.connect", "arguments": {
-                "ssid": rest[1],
-                "psk": rest.get(2).cloned().unwrap_or_default()
-            } }
-        }),
-        Some("disconnect") => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.wifi.disconnect", "arguments": {} }
-        }),
-        Some("forget") if rest.len() >= 2 => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.wifi.forget", "arguments": { "ssid": rest[1] } }
-        }),
-        _ => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.system.snapshot", "arguments": {} }
-        }),
+    let sock_path = resolve_framework_socket();
+    let (method, params) = match rest.first().map(String::as_str) {
+        Some("on" | "enable") => (
+            "org.andy.Network.SetWifiEnabled",
+            serde_json::json!({ "enabled": true }),
+        ),
+        Some("off" | "disable") => (
+            "org.andy.Network.SetWifiEnabled",
+            serde_json::json!({ "enabled": false }),
+        ),
+        Some("scan") => ("org.andy.Network.Scan", serde_json::json!({})),
+        Some("connect") if rest.len() >= 2 => {
+            let p = match rest.get(2) {
+                Some(psk) if !psk.is_empty() => serde_json::json!({ "ssid": rest[1], "psk": psk }),
+                _ => serde_json::json!({ "ssid": rest[1] }),
+            };
+            ("org.andy.Network.Connect", p)
+        }
+        Some("disconnect") => ("org.andy.Network.Disconnect", serde_json::json!({})),
+        Some("forget") if rest.len() >= 2 => (
+            "org.andy.Network.Forget",
+            serde_json::json!({ "ssid": rest[1] }),
+        ),
+        _ => ("org.andy.System.GetSnapshot", serde_json::json!({})),
     };
-    match mcp_rpc_call(&sock_path, &req) {
+    match varlink_call(&sock_path, method, params) {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap());
-            if v.pointer("/result/isError") == Some(&serde_json::Value::Bool(true)) {
-                ExitCode::FAILURE
-            } else {
-                ExitCode::SUCCESS
-            }
+            ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("andy wifi: {e}");
@@ -1229,49 +1319,37 @@ fn run_wifi_applet(rest: &[String]) -> ExitCode {
     }
 }
 
-/// `andy camera [list | capture [--lens back|front|wide] [--out <path>]]` CLI/agent helper
+/// `andy camera [list | capture [--lens back|front|wide]]` CLI/agent helper
 /// over `AndyFramework` Camera2 (`omamobile` GUI apps use `libcamera` `PipelineHandlerAndy`).
 fn run_camera_applet(rest: &[String]) -> ExitCode {
-    let sock_path = resolve_cli_mcp_socket();
-    let req = match rest.first().map(String::as_str) {
+    let sock_path = resolve_framework_socket();
+    let (method, params) = match rest.first().map(String::as_str) {
         Some("capture" | "shot") => {
             let mut lens = String::from("back");
-            let mut out_path = String::new();
             let mut i = 1;
             while i < rest.len() {
                 match rest[i].as_str() {
-                    "--lens" | "-l" if i + 1 < rest.len() => {
+                    "--lens" | "-l" | "--camera" | "-c" if i + 1 < rest.len() => {
                         lens = rest[i + 1].clone();
                         i += 2;
                     }
                     "--out" | "-o" if i + 1 < rest.len() => {
-                        out_path = rest[i + 1].clone();
                         i += 2;
                     }
                     _ => i += 1,
                 }
             }
-            serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": {
-                    "name": "phone.camera.capture",
-                    "arguments": { "lens": lens, "out_path": out_path }
-                }
-            })
+            (
+                "org.andy.Camera.Capture",
+                serde_json::json!({ "camera": lens }),
+            )
         }
-        _ => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.camera.list", "arguments": {} }
-        }),
+        _ => ("org.andy.Camera.List", serde_json::json!({})),
     };
-    match mcp_rpc_call(&sock_path, &req) {
+    match varlink_call(&sock_path, method, params) {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap());
-            if v.pointer("/result/isError") == Some(&serde_json::Value::Bool(true)) {
-                ExitCode::FAILURE
-            } else {
-                ExitCode::SUCCESS
-            }
+            ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("andy camera: {e}");
@@ -1283,7 +1361,7 @@ fn run_camera_applet(rest: &[String]) -> ExitCode {
 /// Minimal drop-in `nmcli` multicall shim for `omamobile-shell` (`WifiPanel.qml` & `tile-state.sh`)
 /// backed by `AndyFramework` (`WifiManager` / `TetheringManager`).
 fn run_nmcli_applet(rest: &[String]) -> ExitCode {
-    let sock_path = resolve_cli_mcp_socket();
+    let sock_path = resolve_framework_socket();
     let mut ask = false;
     let mut fields = String::new();
     let mut pos: Vec<&str> = Vec::new();
@@ -1310,28 +1388,64 @@ fn run_nmcli_applet(rest: &[String]) -> ExitCode {
     match pos.as_slice() {
         ["connection", "show"] | ["c", "show"] => {
             let active_only = rest.iter().any(|a| a == "--active");
-            let snap_req = serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.system.snapshot", "arguments": {} }
-            });
-            let Ok(v) = mcp_rpc_call(&sock_path, &snap_req) else {
+            let Ok(v) = varlink_call(
+                &sock_path,
+                "org.andy.System.GetSnapshot",
+                serde_json::json!({}),
+            ) else {
                 return ExitCode::SUCCESS;
             };
-            let wifi = v.pointer("/result/structuredContent/wifi");
+            let wifi = v.pointer("/snapshot/wifi").or_else(|| v.get("wifi"));
             if active_only {
-                let connected = wifi.and_then(|w| w.get("connected")).and_then(|x| x.as_bool()).unwrap_or(false);
-                let hotspot = wifi.and_then(|w| w.get("hotspotEnabled")).and_then(|x| x.as_bool()).unwrap_or(false);
-                let ssid = wifi.and_then(|w| w.get("ssid")).and_then(|x| x.as_str()).unwrap_or("");
+                let connected = wifi
+                    .and_then(|w| w.get("connected"))
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false);
+                let hotspot = wifi
+                    .and_then(|w| w.get("hotspotEnabled"))
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or_else(|| {
+                        varlink_call(
+                            &sock_path,
+                            "org.andy.Network.GetTethering",
+                            serde_json::json!({}),
+                        )
+                        .ok()
+                        .and_then(|t| {
+                            t.pointer("/tethering/enabled")
+                                .and_then(|a| a.as_array())
+                                .map(|arr| arr.iter().any(|m| m.as_str() == Some("wifi")))
+                        })
+                        .unwrap_or(false)
+                    });
+                let ssid = wifi
+                    .and_then(|w| w.get("ssid"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
                 if hotspot {
                     println!("Hotspot");
                 }
                 if connected && !ssid.is_empty() {
                     println!("{ssid}");
                 }
-            } else if let Some(arr) = wifi.and_then(|w| w.get("savedNetworks")).and_then(|x| x.as_array()) {
+            } else if let Some(arr) = wifi.and_then(|w| w.get("saved")).and_then(|x| x.as_array()) {
+                for item in arr {
+                    let name = item.as_str().unwrap_or("");
+                    if !name.is_empty() {
+                        if fields.contains("UUID") {
+                            println!("{name}:{name}:802-11-wireless");
+                        } else {
+                            println!("{name}");
+                        }
+                    }
+                }
+            } else if let Some(arr) = wifi
+                .and_then(|w| w.get("savedNetworks"))
+                .and_then(|x| x.as_array())
+            {
                 for item in arr {
                     let name = item.get("ssid").and_then(|x| x.as_str()).unwrap_or("");
-                    let uuid = item.get("uuid").and_then(|x| x.as_str()).unwrap_or("");
+                    let uuid = item.get("uuid").and_then(|x| x.as_str()).unwrap_or(name);
                     if !name.is_empty() {
                         if fields.contains("UUID") {
                             println!("{name}:{uuid}:802-11-wireless");
@@ -1344,11 +1458,17 @@ fn run_nmcli_applet(rest: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         ["connection", "delete", "uuid", uuid] | ["c", "delete", "uuid", uuid] => {
-            let req = serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.wifi.forget", "arguments": { "uuid": uuid } }
-            });
-            if mcp_rpc_call(&sock_path, &req).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            if varlink_call(
+                &sock_path,
+                "org.andy.Network.Forget",
+                serde_json::json!({ "ssid": uuid }),
+            )
+            .is_ok()
+            {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         ["device", "wifi", "connect", ssid, ..] | ["d", "wifi", "connect", ssid, ..] => {
             let mut psk = String::new();
@@ -1360,56 +1480,69 @@ fn run_nmcli_applet(rest: &[String]) -> ExitCode {
                     psk = (*pw).to_string();
                 }
             }
-            let req = serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.wifi.connect", "arguments": { "ssid": ssid, "psk": psk } }
-            });
-            match mcp_rpc_call(&sock_path, &req) {
-                Ok(v) if v.pointer("/result/isError") != Some(&serde_json::Value::Bool(true)) => ExitCode::SUCCESS,
-                _ => {
+            let params = if psk.is_empty() {
+                serde_json::json!({ "ssid": ssid })
+            } else {
+                serde_json::json!({ "ssid": ssid, "psk": psk })
+            };
+            match varlink_call(&sock_path, "org.andy.Network.Connect", params) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(_) => {
                     eprintln!("Error: Connection activation failed: Secrets were required, but not provided.");
                     ExitCode::FAILURE
                 }
             }
         }
         ["device", "wifi", "hotspot", ..] | ["d", "wifi", "hotspot", ..] => {
-            let req = serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.tether.set", "arguments": { "enabled": true, "mode": "wifi" } }
-            });
-            match mcp_rpc_call(&sock_path, &req) {
-                Ok(v) if v.pointer("/result/isError") != Some(&serde_json::Value::Bool(true)) => ExitCode::SUCCESS,
-                _ => ExitCode::FAILURE,
+            match varlink_call(
+                &sock_path,
+                "org.andy.Network.SetTethering",
+                serde_json::json!({ "mode": "wifi", "enabled": true }),
+            ) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
             }
         }
         ["connection", "down", name] | ["c", "down", name] => {
-            let tool = if name.eq_ignore_ascii_case("Hotspot") {
-                serde_json::json!({
-                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                    "params": { "name": "phone.tether.set", "arguments": { "enabled": false, "mode": "wifi" } }
-                })
+            let res = if name.eq_ignore_ascii_case("Hotspot") {
+                varlink_call(
+                    &sock_path,
+                    "org.andy.Network.SetTethering",
+                    serde_json::json!({ "mode": "wifi", "enabled": false }),
+                )
             } else {
-                serde_json::json!({
-                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                    "params": { "name": "phone.wifi.disconnect", "arguments": {} }
-                })
+                varlink_call(
+                    &sock_path,
+                    "org.andy.Network.Disconnect",
+                    serde_json::json!({}),
+                )
             };
-            if mcp_rpc_call(&sock_path, &tool).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            if res.is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         ["device", "wifi", "rescan", ..] => {
-            let req = serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.wifi.scan", "arguments": {} }
-            });
-            if mcp_rpc_call(&sock_path, &req).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            if varlink_call(&sock_path, "org.andy.Network.Scan", serde_json::json!({})).is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         ["radio", "wifi", state] => {
             let enabled = *state == "on";
-            let req = serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.wifi.set", "arguments": { "enabled": enabled } }
-            });
-            if mcp_rpc_call(&sock_path, &req).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            if varlink_call(
+                &sock_path,
+                "org.andy.Network.SetWifiEnabled",
+                serde_json::json!({ "enabled": enabled }),
+            )
+            .is_ok()
+            {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         _ => ExitCode::SUCCESS,
     }
@@ -1511,27 +1644,17 @@ fn launch_xdg_mime_app(mime: &str) -> bool {
         .is_ok()
 }
 
-fn run_mcp_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
-    let mut sock_path = resolve_cli_mcp_socket();
-    let mut args = rest.to_vec();
-    if args.len() >= 2 && (args[0] == "--socket" || args[0] == "--mcp-socket") {
-        sock_path = PathBuf::from(&args[1]);
-        args.drain(0..2);
-    }
+fn run_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
+    let (sock_path, args) = parse_socket_flag(rest);
 
-    let req = match cmd {
-        "status" => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.status", "arguments": {} }
-        }),
-        "tools" => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}
-        }),
+    let (method, params) = match cmd {
+        "status" => ("org.andy.System.GetSnapshot", serde_json::json!({})),
+        "tools" | "interfaces" => ("org.andy.Framework.GetInterfaces", serde_json::json!({})),
         "notifications" => match args.first().map(String::as_str) {
-            Some("dismiss") if args.len() >= 2 => serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.notifications.dismiss", "arguments": { "id": args[1] } }
-            }),
+            Some("dismiss") if args.len() >= 2 => (
+                "org.andy.Notifications.Dismiss",
+                serde_json::json!({ "key": args[1] }),
+            ),
             Some("open") if args.len() >= 2 => {
                 // Route headless Android telephony/SMS backend notifications (e.g. Missed calls from
                 // `com.android.server.telecom`) to the Linux desktop's standard Freedesktop XDG
@@ -1547,15 +1670,15 @@ fn run_mcp_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                 };
                 if let Some(mime) = native_scheme {
                     if launch_xdg_mime_app(mime) {
-                        serde_json::json!({
-                            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                            "params": { "name": "phone.notifications.dismiss", "arguments": { "id": args[1] } }
-                        })
+                        (
+                            "org.andy.Notifications.Dismiss",
+                            serde_json::json!({ "key": args[1] }),
+                        )
                     } else {
-                        serde_json::json!({
-                            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                            "params": { "name": "phone.notifications.open", "arguments": { "id": args[1] } }
-                        })
+                        (
+                            "org.andy.Notifications.Activate",
+                            serde_json::json!({ "key": args[1] }),
+                        )
                     }
                 } else {
                     // Ensure the target Android app's embedded Wayland window is open & focused first
@@ -1594,23 +1717,17 @@ fn run_mcp_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                             std::thread::sleep(std::time::Duration::from_millis(50));
                         }
                     }
-                    serde_json::json!({
-                        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                        "params": { "name": "phone.notifications.open", "arguments": { "id": args[1] } }
-                    })
+                    (
+                        "org.andy.Notifications.Activate",
+                        serde_json::json!({ "key": args[1] }),
+                    )
                 }
             }
-            Some("action") if args.len() >= 3 => serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": {
-                    "name": "phone.notifications.action",
-                    "arguments": { "id": args[1], "action": args[2] }
-                }
-            }),
-            _ => serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.notifications.list", "arguments": {} }
-            }),
+            Some("action") if args.len() >= 3 => (
+                "org.andy.Notifications.InvokeAction",
+                serde_json::json!({ "key": args[1], "action": args[2] }),
+            ),
+            _ => ("org.andy.Notifications.List", serde_json::json!({})),
         },
         "launch" => {
             let mut display0 = std::env::var("ANDY_EMBED_ANDROID").ok().as_deref() == Some("0");
@@ -1636,64 +1753,49 @@ fn run_mcp_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                     }
                 }
             }
-            serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.app.launch", "arguments": { "package": pkg } }
-            })
+            ("org.andy.Apps.Launch", serde_json::json!({ "package": pkg }))
         }
         "clipboard" => match args.first().map(String::as_str) {
-            Some("get") | None => serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.clipboard.get", "arguments": {} }
-            }),
-            Some("set") if args.len() >= 2 => serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.clipboard.set", "arguments": { "content": args[1..].join(" ") } }
-            }),
+            Some("get") | None => ("org.andy.Clipboard.Get", serde_json::json!({})),
+            Some("set") if args.len() >= 2 => (
+                "org.andy.Clipboard.Set",
+                serde_json::json!({ "text": args[1..].join(" ") }),
+            ),
             _ => {
                 eprintln!("Usage: andy clipboard get | set <text>");
                 return ExitCode::from(2);
             }
         },
         "tether" => match args.first().map(String::as_str) {
-            Some("status") | None => serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.tether.status", "arguments": {} }
-            }),
+            Some("status") | None => ("org.andy.Network.GetTethering", serde_json::json!({})),
             Some(s) => {
                 let enabled = matches!(s, "on" | "true" | "1");
                 let mode = args.get(1).cloned().unwrap_or_else(|| "wifi".into());
-                serde_json::json!({
-                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                    "params": { "name": "phone.tether.set", "arguments": { "enabled": enabled, "mode": mode } }
-                })
+                (
+                    "org.andy.Network.SetTethering",
+                    serde_json::json!({ "mode": mode, "enabled": enabled }),
+                )
             }
         },
         "modem" => match (args.first().map(String::as_str), args.get(1).map(String::as_str)) {
-            (Some("data"), Some(v)) => serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.modem.data_set", "arguments": { "enabled": matches!(v, "on" | "true" | "1") } }
-            }),
-            (Some("roaming"), Some(v)) => serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.modem.roaming_set", "arguments": { "enabled": matches!(v, "on" | "true" | "1") } }
-            }),
-            _ => serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.modem.status", "arguments": {} }
-            }),
+            (Some("data"), Some(v)) => (
+                "org.andy.Telephony.SetMobileData",
+                serde_json::json!({ "enabled": matches!(v, "on" | "true" | "1") }),
+            ),
+            (Some("roaming"), Some(v)) => (
+                "org.andy.Telephony.SetDataRoaming",
+                serde_json::json!({ "enabled": matches!(v, "on" | "true" | "1") }),
+            ),
+            _ => ("org.andy.Telephony.GetState", serde_json::json!({})),
         },
         "airplane" => {
             let enabled = matches!(args.first().map(String::as_str), Some("on" | "true" | "1"));
-            serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": "phone.airplane.set", "arguments": { "enabled": enabled } }
-            })
+            (
+                "org.andy.Telephony.SetAirplaneMode",
+                serde_json::json!({ "enabled": enabled }),
+            )
         }
-        "hardware" => serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "phone.hardware.info", "arguments": {} }
-        }),
+        "hardware" => ("org.andy.System.GetHardware", serde_json::json!({})),
         "biometric" => {
             let Some(challenge) = args.first() else {
                 eprintln!("Usage: andy biometric <challenge> [title]");
@@ -1703,41 +1805,18 @@ fn run_mcp_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                 .get(1)
                 .cloned()
                 .unwrap_or_else(|| "Approve sensitive action".into());
-            serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": {
-                    "name": "phone.biometric.approve",
-                    "arguments": { "challenge": challenge, "title": title }
-                }
-            })
-        }
-        "call" => {
-            let Some(tool) = args.first() else {
-                eprintln!("Usage: andy call <tool> [json_args]");
-                return ExitCode::from(2);
-            };
-            let parsed_args: serde_json::Value = args
-                .get(1)
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or_else(|| serde_json::json!({}));
-            serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": { "name": tool, "arguments": parsed_args }
-            })
+            (
+                "org.andy.Auth.Confirm",
+                serde_json::json!({ "challenge": challenge, "title": title }),
+            )
         }
         _ => unreachable!(),
     };
 
-    match mcp_rpc_call(&sock_path, &req) {
+    match varlink_call(&sock_path, method, params) {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap());
-            if v.get("error").is_some()
-                || v.pointer("/result/isError") == Some(&serde_json::Value::Bool(true))
-            {
-                ExitCode::FAILURE
-            } else {
-                ExitCode::SUCCESS
-            }
+            ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("andy: {e}");
@@ -1752,7 +1831,7 @@ fn print_applets() {
         env!("CARGO_PKG_VERSION")
     );
     println!(
-        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, status, tools, notifications, launch, pay, clipboard, tether, biometric, call, session, dsu, doctor, probe, open, guard, theme"
+        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, call, introspect, status, interfaces (tools), notifications, launch, clipboard, tether, modem, airplane, hardware, biometric, session, dsu, doctor, probe, open, guard, theme"
     );
 }
 
@@ -1964,5 +2043,151 @@ mod lock_auth_tests {
         assert!(!verify_lock_secret(&hash_path, "482911"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod varlink_client_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static TEST_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_sock_path(label: &str) -> PathBuf {
+        let n = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        PathBuf::from(format!(
+            "/tmp/av-{label}-{}-{n}.sock",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn varlink_call_nul_framing_and_audio_get_volume() {
+        let sock = temp_sock_path("audio");
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).expect("bind mock varlink listener");
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut raw = Vec::new();
+            let n = reader.read_until(0, &mut raw).expect("read_until NUL");
+            assert!(n > 1, "expected non-empty NUL-terminated frame");
+            assert_eq!(raw.last(), Some(&0), "frame must be NUL-terminated");
+            assert!(
+                !raw.contains(&b'\n'),
+                "Varlink frame must not contain newline framing"
+            );
+            raw.pop();
+
+            let req: serde_json::Value =
+                serde_json::from_slice(&raw).expect("valid JSON request");
+            assert_eq!(req["method"], "org.andy.Audio.GetVolume");
+            assert_eq!(req["parameters"], serde_json::json!({ "stream": "music" }));
+
+            let mut reply = serde_json::to_vec(&serde_json::json!({
+                "parameters": {
+                    "volume": {
+                        "stream": "music",
+                        "level": 9,
+                        "max": 15,
+                        "muted": false
+                    }
+                }
+            }))
+            .unwrap();
+            reply.push(0);
+            stream.write_all(&reply).expect("write reply");
+            stream.flush().expect("flush reply");
+        });
+
+        let res = varlink_call(
+            &sock,
+            "org.andy.Audio.GetVolume",
+            serde_json::json!({ "stream": "music" }),
+        )
+        .expect("varlink_call should succeed");
+
+        assert_eq!(res["volume"]["stream"], "music");
+        assert_eq!(res["volume"]["level"], 9);
+        assert_eq!(res["volume"]["max"], 15);
+        assert_eq!(res["volume"]["muted"], false);
+
+        server.join().expect("server thread");
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
+    fn varlink_call_returns_err_on_varlink_error_reply() {
+        let sock = temp_sock_path("error");
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).expect("bind mock varlink listener");
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut raw = Vec::new();
+            reader.read_until(0, &mut raw).expect("read_until NUL");
+
+            let mut reply = serde_json::to_vec(&serde_json::json!({
+                "error": "org.varlink.service.MethodNotFound",
+                "parameters": { "method": "org.andy.Audio.NoSuchMethod" }
+            }))
+            .unwrap();
+            reply.push(0);
+            stream.write_all(&reply).expect("write error reply");
+            stream.flush().expect("flush error reply");
+        });
+
+        let err = varlink_call(
+            &sock,
+            "org.andy.Audio.NoSuchMethod",
+            serde_json::json!({}),
+        )
+        .expect_err("varlink_call must return Err on error reply");
+
+        assert!(
+            err.contains("org.varlink.service.MethodNotFound"),
+            "unexpected error string: {err}"
+        );
+        assert!(
+            err.contains("org.andy.Audio.NoSuchMethod"),
+            "error parameters should be preserved: {err}"
+        );
+
+        server.join().expect("server thread");
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
+    fn varlink_call_defaults_missing_parameters_to_empty_object() {
+        let sock = temp_sock_path("empty-params");
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).expect("bind mock varlink listener");
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut raw = Vec::new();
+            reader.read_until(0, &mut raw).expect("read_until NUL");
+
+            let mut reply = b"{}".to_vec();
+            reply.push(0);
+            stream.write_all(&reply).expect("write empty reply");
+            stream.flush().expect("flush empty reply");
+        });
+
+        let res = varlink_call(
+            &sock,
+            "org.andy.Network.Disconnect",
+            serde_json::json!({}),
+        )
+        .expect("varlink_call should succeed on empty reply");
+        assert_eq!(res, serde_json::json!({}));
+
+        server.join().expect("server thread");
+        let _ = std::fs::remove_file(&sock);
     }
 }
