@@ -421,6 +421,15 @@ object AndyVirtualWindowManager {
         // and libandy_vd_dmabuf.so is loaded. Automatically degrades to single-memcpy wl_shm if
         // the host SELinux policy strips SCM_RIGHTS gralloc fds (client reports KIND_ACK_FRAME b=-1).
         val useDmabuf = AtomicBoolean(params.optBoolean("dmabuf", false) && AndyDmabufBridge.isAvailable())
+        val retainedLock = Any()
+        val retainedDmabufImages = ArrayDeque<android.media.Image>(3)
+        fun releaseRetainedDmabuf(keepCount: Int) {
+            synchronized(retainedLock) {
+                while (retainedDmabufImages.size > keepCount) {
+                    runCatching { retainedDmabufImages.removeFirst().close() }
+                }
+            }
+        }
 
         // Allocate double-buffered regular shared backing file in `/data/andy/run` (`/run/andy` in Linux)
         // so `fstat(fd).st_size == SHM_TOTAL_BYTES` for Wayland `wl_shm_create_pool` (unlike `/dev/ashmem`
@@ -460,8 +469,19 @@ object AndyVirtualWindowManager {
                 return
             }
             val img = runCatching { ir.acquireLatestImage() }.getOrNull() ?: return
+            var keepImage = false
             try {
                 if (useDmabuf.get()) {
+                    // Wait for the Android producer GPU acquire fence before exposing the DMA-BUF
+                    // to the nested Wayland compositor (eliminates half-rendered tile artifacts).
+                    runCatching {
+                        val fence = img.fence
+                        try {
+                            if (fence.isValid) fence.await(java.time.Duration.ofMillis(16))
+                        } finally {
+                            fence.close()
+                        }
+                    }
                     val hb = runCatching { img.hardwareBuffer }.getOrNull()
                     if (hb != null) {
                         try {
@@ -474,6 +494,7 @@ object AndyVirtualWindowManager {
                                         DRM_FORMAT_ABGR8888
                                     }
                                     frameCredits.decrementAndGet()
+                                    var sent = false
                                     synchronized(outLock) {
                                         if (alive.get()) {
                                             bufOut.flush()
@@ -487,6 +508,19 @@ object AndyVirtualWindowManager {
                                             rawOut.write(hdrBuf.array(), 0, 20)
                                             rawOut.flush()
                                             sock.setFileDescriptorsForSend(null)
+                                            sent = true
+                                        }
+                                    }
+                                    if (sent) {
+                                        // Pin the in-flight/displayed Image in the BufferQueue until
+                                        // Hyprland acknowledges the next frame (KIND_ACK_FRAME) so
+                                        // Android RenderThread cannot overwrite it mid-scanout.
+                                        keepImage = true
+                                        synchronized(retainedLock) {
+                                            retainedDmabufImages.addLast(img)
+                                            while (retainedDmabufImages.size > 2) {
+                                                runCatching { retainedDmabufImages.removeFirst().close() }
+                                            }
                                         }
                                     }
                                     return
@@ -591,7 +625,9 @@ object AndyVirtualWindowManager {
                 // Transient IllegalStateException during VirtualDisplay ImageReader resize swap is harmless.
                 Log.d(TAG, "drainLatestImage transient error during swap: ${e.message}")
             } finally {
-                runCatching { img.close() }
+                if (!keepImage) {
+                    runCatching { img.close() }
+                }
             }
         }
 
@@ -601,7 +637,7 @@ object AndyVirtualWindowManager {
                     w,
                     h,
                     PixelFormat.RGBA_8888,
-                    4,
+                    5,
                     HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
                         HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
                         HardwareBuffer.USAGE_CPU_READ_RARELY,
@@ -806,6 +842,9 @@ object AndyVirtualWindowManager {
                     KIND_ACK_FRAME -> {
                         if (b == -1 && useDmabuf.compareAndSet(true, false)) {
                             Log.i(TAG, "Client reported DMA-BUF fd unavailable for $pkg; falling back cleanly to wl_shm")
+                            releaseRetainedDmabuf(0)
+                        } else {
+                            releaseRetainedDmabuf(1)
                         }
                         val c = frameCredits.incrementAndGet()
                         if (c > 2) frameCredits.set(2)
@@ -901,6 +940,11 @@ object AndyVirtualWindowManager {
                                 if (!alive.get()) return@post
                                 frameCredits.set(2)
                                 pendingDirty.set(false)
+                                val oldImages = synchronized(retainedLock) {
+                                    val copy = ArrayList(retainedDmabufImages)
+                                    retainedDmabufImages.clear()
+                                    copy
+                                }
                                 val oldReader = reader
                                 val newReader = createReader(targetW, targetH)
                                 reader = newReader
@@ -915,8 +959,11 @@ object AndyVirtualWindowManager {
                                 // TouchInputMapper maps [0..vTouchW)x[0..vTouchH) linearly to the
                                 // resized display, and sendVirtualTouch() scales (x,y) accordingly.
                                 // Defer old ImageReader close so SurfaceFlinger finishes switching buffers cleanly.
-                                if (oldReader != null) {
-                                    handler.postDelayed({ runCatching { oldReader.close() } }, 200L)
+                                if (oldReader != null || oldImages.isNotEmpty()) {
+                                    handler.postDelayed({
+                                        oldImages.forEach { runCatching { it.close() } }
+                                        runCatching { oldReader?.close() }
+                                    }, 200L)
                                 }
                                 Log.i(TAG, "Resized VirtualDisplay id=$displayId ($pkg) -> ${targetW}x${targetH}@${dpi}dpi")
                             }
@@ -972,6 +1019,7 @@ object AndyVirtualWindowManager {
                 closeVirtualTouchscreen(vTouchRef)
                 vTouchRef = null
             }
+            releaseRetainedDmabuf(0)
             runCatching { vd?.release() }
             runCatching { reader?.close() }
             runCatching { handlerThread.quitSafely() }
