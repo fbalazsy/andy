@@ -471,9 +471,28 @@ static const struct wl_buffer_listener dmabuf_buf_listener = {
     .release = dmabuf_buf_release,
 };
 
+static void update_opaque_region(AppWin* app) {
+    if (!app->compositor || !app->surface) return;
+    int32_t w = app->logical_w > 0 ? app->logical_w : 480;
+    int32_t h = app->logical_h > 0 ? app->logical_h : 984;
+    struct wl_region* region = wl_compositor_create_region(app->compositor);
+    if (!region) return;
+    wl_region_add(region, 0, 0, w, h);
+    wl_surface_set_opaque_region(app->surface, region);
+    wl_region_destroy(region);
+}
+
 static struct wl_buffer* dmabuf_cache_acquire(AppWin* app, int dmabuf_fd,
                                               uint32_t w, uint32_t h,
                                               uint32_t stride, uint32_t fmt) {
+    /* Android VirtualDisplay RGBA_8888/BGRA_8888 frames are full-screen opaque apps;
+       coerce alpha-enabled fourccs to opaque XBGR8888/XRGB8888 so the Wayland compositor
+       never alpha-blends the desktop wallpaper through translucent Android window regions. */
+    if (fmt == 0x34324241U) { /* DRM_FORMAT_ABGR8888 -> DRM_FORMAT_XBGR8888 */
+        fmt = 0x34324258U;
+    } else if (fmt == 0x34325241U) { /* DRM_FORMAT_ARGB8888 -> DRM_FORMAT_XRGB8888 */
+        fmt = 0x34325258U;
+    }
     struct stat st;
     ino_t ino = (fstat(dmabuf_fd, &st) == 0) ? st.st_ino : 0;
     app->dmabuf_use_seq++;
@@ -1164,7 +1183,7 @@ static const struct xdg_surface_listener xdg_surface_listener = {
     .configure = xdg_surface_configure,
 };
 
-static void recompute_vd_size(AppWin* app, bool send_resize) {
+static void recompute_vd_size(AppWin* app, bool send_resize, bool force_scale) {
     int32_t lw = app->logical_w > 0 ? app->logical_w : 480;
     int32_t lh = app->logical_h > 0 ? app->logical_h : 984;
     uint32_t target_w = 0;
@@ -1202,17 +1221,16 @@ static void recompute_vd_size(AppWin* app, bool send_resize) {
             return;
         }
         /* Post-handshake runtime resize:
-         * 1. Never resize unfocused/backgrounded Android VirtualDisplays when App Switcher,
-         *    Launcher, or another window's OSK changes Hyprland's global layer exclusive zone
-         *    (eliminates N * ImageReader reallocation + Android relayout spikes during gestures).
-         * 2. Ignore transient <=120 px bottom-pill layer toggles (2214 <-> 2314) while allowing
-         *    real OSK resize (2214 -> 1742 = 472 px) and split-screen tiling. */
-        if (!app->activated) {
+         * 1. Never resize unfocused/backgrounded Android VirtualDisplays during gesture/layer churn,
+         *    EXCEPT when wp_fractional_scale_v1 delivers the exact monitor scale (force_scale=true)
+         *    so apps launched before preferred_scale never stay stuck at low-res fallback.
+         * 2. Ignore transient <=48 px bar tweaks while allowing OSK resize and split-screen tiling. */
+        if (!force_scale && !app->activated) {
             return;
         }
         uint32_t dw = (target_w > app->vd_w) ? (target_w - app->vd_w) : (app->vd_w - target_w);
         uint32_t dh = (target_h > app->vd_h) ? (target_h - app->vd_h) : (app->vd_h - target_h);
-        if (dw == 0 && dh <= 48U) {
+        if (!force_scale && dw == 0 && dh <= 48U) {
             return;
         }
         /* Detect when the user explicitly tapped Hide on the Linux OSK while an Android
@@ -1233,7 +1251,7 @@ static void frac_scale_preferred(void* data, struct wp_fractional_scale_v1* fs, 
     AppWin* app = (AppWin*)data;
     if (scale_120 >= 60U && scale_120 <= 600U && app->scale_120 != scale_120) {
         app->scale_120 = scale_120;
-        recompute_vd_size(app, app->mcp_fd >= 0);
+        recompute_vd_size(app, app->mcp_fd >= 0, true);
     }
 }
 static const struct wp_fractional_scale_v1_listener frac_scale_listener = {
@@ -1294,9 +1312,10 @@ static void xdg_toplevel_configure(void* data, struct xdg_toplevel* tl, int32_t 
         if (app->viewport) {
             wp_viewport_set_destination(app->viewport, w, h);
         }
-        recompute_vd_size(app, app->mcp_fd >= 0);
+        update_opaque_region(app);
+        recompute_vd_size(app, app->mcp_fd >= 0, false);
     } else if (became_active) {
-        recompute_vd_size(app, app->mcp_fd >= 0);
+        recompute_vd_size(app, app->mcp_fd >= 0, false);
     }
 
     if (became_active && app->frame_cb) {
@@ -1590,7 +1609,8 @@ int main(int argc, char** argv) {
     wl_surface_commit(app.surface);
     wl_display_roundtrip(app.display);
     wl_display_roundtrip(app.display);
-    recompute_vd_size(&app, false);
+    update_opaque_region(&app);
+    recompute_vd_size(&app, false, false);
 
     /* Connect to AndyFramework socket and start VirtualDisplay app/stream (dpi=0 -> native Display 0 DPI) */
     const char* mcp_sock = getenv("ANDY_FRAMEWORK_SOCKET");
