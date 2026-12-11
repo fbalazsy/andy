@@ -408,7 +408,7 @@ impl SnapshotManager {
         Ok(m)
     }
 
-    /// Records a compositor/boot crash (called by `omandy-linuxd` when Hyprland exits non-zero).
+    /// Records a compositor/boot crash (called by `andy-supervisor` when the compositor exits non-zero).
     pub fn record_boot_crash(&self) -> io::Result<u32> {
         fs::create_dir_all(&self.cfg.state_dir)?;
         let next = self.crash_count()? + 1;

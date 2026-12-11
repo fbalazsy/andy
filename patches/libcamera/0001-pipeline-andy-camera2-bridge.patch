@@ -27,7 +27,7 @@ new file mode 100644
 index 0000000..8c16ca3
 --- /dev/null
 +++ w/src/libcamera/pipeline/andy/andy.cpp
-@@ -0,0 +1,1148 @@
+@@ -0,0 +1,1170 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * PipelineHandlerAndy — mobile-agnostic Android Camera2 -> libcamera bridge
@@ -326,7 +326,10 @@ index 0000000..8c16ca3
 +
 +std::string resolveMcpSocketPath()
 +{
-+	const char *env = std::getenv("ANDY_MCP_SOCK");
++	const char *env = std::getenv("ANDY_FRAMEWORK_SOCKET");
++	if (env && env[0] != '\0')
++		return std::string(env);
++	env = std::getenv("ANDY_MCP_SOCK");
 +	if (env && env[0] != '\0')
 +		return std::string(env);
 +	return "/run/andy/org.andy.Framework";
@@ -403,6 +406,26 @@ index 0000000..8c16ca3
 +			return true;
 +		if (ch != '\r')
 +			line.push_back(ch);
++	}
++	return false;
++}
++
++bool readNul(int fd, std::string &msg, size_t maxBytes = 524288)
++{
++	msg.clear();
++	char ch = 0;
++	while (msg.size() < maxBytes) {
++		ssize_t n = ::recv(fd, &ch, 1, 0);
++		if (n < 0) {
++			if (errno == EINTR)
++				continue;
++			return false;
++		}
++		if (n == 0)
++			return !msg.empty();
++		if (ch == '\0')
++			return true;
++		msg.push_back(ch);
 +	}
 +	return false;
 +}
@@ -778,11 +801,10 @@ index 0000000..8c16ca3
 +		if (fd < 0)
 +			return false;
 +
-+		const std::string listReq =
-+			"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
-+			"\"params\":{\"name\":\"phone.camera.list\",\"arguments\":{}}}\n";
++		static const char listReq[] =
++			"{\"method\":\"org.andy.Camera.List\",\"parameters\":{}}";
 +		std::string respLine;
-+		bool ioOk = writeAll(fd, listReq.data(), listReq.size()) && readLine(fd, respLine, 524288);
++		bool ioOk = writeAll(fd, listReq, sizeof(listReq)) && readNul(fd, respLine, 524288);
 +		::close(fd);
 +		if (!ioOk)
 +			return false;
@@ -790,8 +812,8 @@ index 0000000..8c16ca3
 +		MiniJson root;
 +		if (!MiniJsonParser(respLine).parse(root))
 +			return false;
-+		const MiniJson *resObj = root.get("result");
-+		const MiniJson *camsArr = resObj ? resObj->get("structuredContent") : nullptr;
++		const MiniJson *paramsObj = root.get("parameters");
++		const MiniJson *camsArr = paramsObj ? paramsObj->get("cameras") : nullptr;
 +		if (!camsArr || camsArr->type != MiniJson::Type::Array || camsArr->arr.empty())
 +			return false;
 +
