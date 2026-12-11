@@ -4,12 +4,11 @@ use crate::dbus_hub::{
     AndySharedState, DaemonInterface, MeshInterface, PocketPcInterface, ThemeInterface,
     BUS_NAME_DAEMON, PATH_DAEMON, PATH_MESH, PATH_POCKET_PC, PATH_THEME,
 };
-use crate::fdo_bridge::{
-    run_mcp_event_stream, FdoBridgeHandle, FdoBridgeState, FdoStreamConfig, McpCaller,
+use crate::framework::Framework;
+use crate::projections::{
+    run_monitors, MonitorConfig, ProjectionHandle, ProjectionState, SharedState,
 };
-use andy_activity::dbus_service::{
-    AgentActivityState, IndicatorServiceHandle, McpRpcClient, SharedActivityState,
-};
+use andy_audit::dbus::{register as register_audit, SharedAuditState};
 use andy_display::multi_output::MultiOutputManager;
 use andy_kernel::hardware::HardwareCapabilities;
 use andy_kernel::kernel_power::{set_timer_slack_ns, TIMER_SLACK_BACKGROUND_NS};
@@ -26,40 +25,37 @@ use tokio::task::JoinHandle;
 use zbus::connection::Builder;
 use zbus::Connection;
 
-pub const DEFAULT_ANDY_MCP_SOCK: &str = "/run/andy/mcp.sock";
-pub const LEGACY_OMANDY_MCP_SOCK: &str = "/run/omandy/mcp.sock";
+pub const DEFAULT_FRAMEWORK_SOCKET: &str = "/run/andy/org.andy.Framework";
+pub const DEFAULT_SUPERVISOR_SOCKET: &str = "/run/andy/org.andy.Supervisor";
 
-/// Resolves the active `AndyBridge` / `OmandyAndyBridge` MCP AF_UNIX socket path.
-pub fn resolve_mcp_socket(explicit: Option<&Path>) -> PathBuf {
+/// Resolves the active `AndyFramework` Varlink `AF_UNIX` socket path.
+pub fn resolve_framework_socket(explicit: Option<&Path>) -> PathBuf {
     if let Some(p) = explicit {
         return p.to_path_buf();
     }
-    let primary = PathBuf::from(DEFAULT_ANDY_MCP_SOCK);
-    if primary.exists() {
-        return primary;
+    if let Ok(p) = std::env::var("ANDY_FRAMEWORK_SOCKET") {
+        if !p.is_empty() {
+            return PathBuf::from(p);
+        }
     }
-    let legacy = PathBuf::from(LEGACY_OMANDY_MCP_SOCK);
-    if legacy.exists() {
-        return legacy;
-    }
-    primary
+    PathBuf::from(DEFAULT_FRAMEWORK_SOCKET)
 }
 
 pub struct AndydConfig {
     pub dbus_address: Option<String>,
-    pub mcp_socket: PathBuf,
+    pub framework_socket: PathBuf,
     pub mesh_bind_addr: String,
     pub local_manifest: PeerNodeManifest,
     pub authorized_peers: HashMap<String, PublicKey>,
     pub apply_power_profile: bool,
-    /// Optional live Hyprland `(cmd_socket, event_socket2)` for zero-polling auto-docking & direct scanout.
+    /// Optional live compositor `(cmd_socket, event_socket2)` for zero-polling auto-docking & direct scanout.
     pub hypr_sockets: Option<(PathBuf, PathBuf)>,
     pub internal_display_connector: String,
-    /// Export Freedesktop D-Bus (UPower, NM, BlueZ, Notifications, Display) + Android `.desktop` + linuxd DNS sync
-    /// inside this same single process (eliminates any separate dbus-bridge daemon).
-    pub enable_fdo_bridge: bool,
+    /// Export Freedesktop D-Bus projections (UPower, NM, BlueZ, ModemManager1, CallAudio,
+    /// SensorProxy, Notifications, Display) + Android `.desktop` + `andy-supervisor` DNS sync.
+    pub enable_projections: bool,
     pub applications_dir: Option<PathBuf>,
-    pub linuxd_socket: Option<PathBuf>,
+    pub supervisor_socket: Option<PathBuf>,
 }
 
 impl AndydConfig {
@@ -74,7 +70,7 @@ impl AndydConfig {
 
         Self {
             dbus_address: None,
-            mcp_socket: resolve_mcp_socket(None),
+            framework_socket: resolve_framework_socket(None),
             mesh_bind_addr: "127.0.0.1:0".into(),
             local_manifest: PeerNodeManifest {
                 node_id: node_id.into(),
@@ -92,9 +88,9 @@ impl AndydConfig {
             apply_power_profile: true,
             hypr_sockets: None,
             internal_display_connector: "DSI-1".into(),
-            enable_fdo_bridge: false,
+            enable_projections: false,
             applications_dir: None,
-            linuxd_socket: None,
+            supervisor_socket: None,
         }
     }
 }
@@ -102,21 +98,21 @@ impl AndydConfig {
 pub struct AndydHandle {
     connection: Connection,
     mesh_server: MeshPeerServer,
-    activity_state: SharedActivityState,
+    audit_state: SharedAuditState,
+    projection_state: Option<SharedState>,
+    projection_handle: Option<Arc<ProjectionHandle>>,
     hypr_watcher: Option<JoinHandle<()>>,
-    fdo_shutdown: Option<watch::Sender<bool>>,
-    fdo_task: Option<JoinHandle<()>>,
+    monitor_shutdown: Option<watch::Sender<bool>>,
+    monitor_task: Option<JoinHandle<()>>,
 }
 
 impl AndydHandle {
     pub async fn start(cfg: AndydConfig) -> Result<Self, String> {
         if cfg.apply_power_profile {
-            // Coalesce background daemon timers to 50 ms for deep SoC sleep.
             let _ = set_timer_slack_ns(TIMER_SLACK_BACKGROUND_NS);
         }
 
-        // 1. Start live Ed25519 MeshPeerServer (owns the single Arc<RwLock<MeshFabric>>);
-        //    gracefully fall back to local-only mode if Android SELinux blocks TCP server bind().
+        // 1. Start live Ed25519 MeshPeerServer (gracefully fall back to local-only if SELinux blocks bind()).
         let mesh_server = match MeshPeerServer::start(
             &cfg.mesh_bind_addr,
             cfg.local_manifest.clone(),
@@ -156,18 +152,11 @@ impl AndydHandle {
             outputs: MultiOutputManager::new_default(),
             dock_plan: None,
             mesh_bind_addr: mesh_addr.to_string(),
-            mcp_socket: cfg.mcp_socket.display().to_string(),
+            mcp_socket: cfg.framework_socket.display().to_string(),
         }));
-        let activity_state = Arc::new(RwLock::new(AgentActivityState::default()));
 
-        // 4. Register ALL org.andy.* interfaces on the SAME connection & process!
-        let _ind = IndicatorServiceHandle::register(
-            connection.clone(),
-            activity_state.clone(),
-            McpRpcClient::new(cfg.mcp_socket.clone()),
-            true,
-        )
-        .await?;
+        // 4. Register ALL org.andy.* interfaces on the SAME connection & process
+        let audit_state = register_audit(&connection, cfg.framework_socket.clone(), true).await?;
 
         let obj = connection.object_server();
         obj.at(PATH_DAEMON, DaemonInterface { state: shared.clone() })
@@ -205,38 +194,35 @@ impl AndydHandle {
             None
         };
 
-        // 5b. Optional Freedesktop D-Bus bridge (UPower, NM, BlueZ, Notifications, Display)
-        //     + Android `.desktop` sync + `andy-linuxd` DNS sync on the SAME connection & process!
-        let (fdo_shutdown, fdo_task) = if cfg.enable_fdo_bridge {
-            let fdo_state = Arc::new(RwLock::new(FdoBridgeState::default()));
-            let fdo_handle = Arc::new(
-                FdoBridgeHandle::register(
-                    connection.clone(),
-                    fdo_state.clone(),
-                    McpCaller::new(cfg.mcp_socket.clone()),
-                    true,
-                )
-                .await?,
-            );
-            let (tx, rx) = watch::channel(false);
-            let stream_cfg = FdoStreamConfig {
-                mcp_socket: cfg.mcp_socket.clone(),
-                applications_dir: cfg.applications_dir.clone(),
-                linuxd_socket: cfg.linuxd_socket.clone(),
+        // 5. Optional Freedesktop D-Bus projections + Android `.desktop` sync + `andy-supervisor` DNS sync
+        let (projection_state, projection_handle, monitor_shutdown, monitor_task) =
+            if cfg.enable_projections {
+                let st = Arc::new(RwLock::new(ProjectionState::default()));
+                let fw = Framework::new(cfg.framework_socket.clone());
+                let handle = Arc::new(
+                    ProjectionHandle::register(connection.clone(), st.clone(), fw, true).await?,
+                );
+                let (tx, rx) = watch::channel(false);
+                let mcfg = MonitorConfig {
+                    framework_socket: cfg.framework_socket.clone(),
+                    applications_dir: cfg.applications_dir.clone(),
+                    supervisor_socket: cfg.supervisor_socket.clone(),
+                };
+                let task = tokio::spawn(run_monitors(mcfg, st.clone(), handle.clone(), rx));
+                (Some(st), Some(handle), Some(tx), Some(task))
+            } else {
+                (None, None, None, None)
             };
-            let task = tokio::spawn(run_mcp_event_stream(stream_cfg, fdo_state, fdo_handle, rx));
-            (Some(tx), Some(task))
-        } else {
-            (None, None)
-        };
 
         Ok(Self {
             connection,
             mesh_server,
-            activity_state,
+            audit_state,
+            projection_state,
+            projection_handle,
             hypr_watcher,
-            fdo_shutdown,
-            fdo_task,
+            monitor_shutdown,
+            monitor_task,
         })
     }
 
@@ -248,15 +234,23 @@ impl AndydHandle {
         &self.connection
     }
 
-    pub fn activity_state(&self) -> SharedActivityState {
-        self.activity_state.clone()
+    pub fn audit_state(&self) -> SharedAuditState {
+        self.audit_state.clone()
+    }
+
+    pub fn projection_state(&self) -> Option<SharedState> {
+        self.projection_state.clone()
+    }
+
+    pub fn projection_handle(&self) -> Option<Arc<ProjectionHandle>> {
+        self.projection_handle.clone()
     }
 
     pub async fn stop(self) {
-        if let Some(tx) = self.fdo_shutdown {
+        if let Some(tx) = self.monitor_shutdown {
             let _ = tx.send(true);
         }
-        if let Some(t) = self.fdo_task {
+        if let Some(t) = self.monitor_task {
             let _ = t.await;
         }
         if let Some(h) = self.hypr_watcher {

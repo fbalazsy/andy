@@ -4,7 +4,7 @@
 // Part of the WM/DE-agnostic Layer 2 `andy` infrastructure substrate.
 // Connects to the host Wayland compositor (Hyprland/omamobile, Phosh, Plasma Mobile, Sway, Niri)
 // as a first-class `xdg_toplevel` (`app_id = "andy-android-<pkg>"`) and streams the Android app's
-// VirtualDisplay (`method: "app/stream"` over `/run/andy/mcp.sock`) with zero Android system bars,
+// VirtualDisplay (`method: "app/stream"` over `/run/andy/org.andy.Framework`) with zero Android system bars,
 // native top status bar, native bottom pill/back gesture, full App Switcher integration, and
 // swipe-up close lifecycle.
 
@@ -185,7 +185,7 @@ typedef struct {
     bool                      stage_is_dmabuf;
     bool                      stage_dirty;
 
-    /* Zero-copy SharedMemory pool from AndyBridge */
+    /* Zero-copy SharedMemory pool from AndyFramework */
     int                       remote_shm_fd;
     void*                     remote_shm_map;
     size_t                    remote_total_bytes;
@@ -1592,9 +1592,9 @@ int main(int argc, char** argv) {
     wl_display_roundtrip(app.display);
     recompute_vd_size(&app, false);
 
-    /* Connect to AndyBridge MCP socket and start VirtualDisplay app/stream (dpi=0 -> native Display 0 DPI) */
-    const char* mcp_sock = getenv("ANDY_MCP_SOCK");
-    if (!mcp_sock || !*mcp_sock) mcp_sock = "/run/andy/mcp.sock";
+    /* Connect to AndyFramework socket and start VirtualDisplay app/stream (dpi=0 -> native Display 0 DPI) */
+    const char* mcp_sock = getenv("ANDY_FRAMEWORK_SOCKET");
+    if (!mcp_sock || !*mcp_sock) mcp_sock = "/run/andy/org.andy.Framework";
     app.mcp_fd = connect_mcp_socket(mcp_sock);
     if (app.mcp_fd < 0) {
         fprintf(stderr, "andy-app-window: cannot connect to %s: %s\n", mcp_sock, strerror(errno));

@@ -1,0 +1,305 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/uinput.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: User-level input devices ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  User-level input devices: every command of the upstream UAPI header and its andy contract.
+family: uinput
+device: /dev/uinput
+commands:
+  UI_DEV_CREATE:
+    kind: ioctl
+    dir: none
+    type: UINPUT_IOCTL_BASE
+    nr: '1'
+    arg: '-'
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_DEV_DESTROY:
+    kind: ioctl
+    dir: none
+    type: UINPUT_IOCTL_BASE
+    nr: '2'
+    arg: '-'
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_DEV_SETUP:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '3'
+    arg: struct uinput_setup
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_ABS_SETUP:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '4'
+    arg: struct uinput_abs_setup
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_EVBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '100'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_KEYBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '101'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_RELBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '102'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_ABSBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '103'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_MSCBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '104'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_LEDBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '105'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_SNDBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '106'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_FFBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '107'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_PHYS:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '108'
+    arg: char*
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_SWBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '109'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_SET_PROPBIT:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '110'
+    arg: int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_BEGIN_FF_UPLOAD:
+    kind: ioctl
+    dir: readwrite
+    type: UINPUT_IOCTL_BASE
+    nr: '200'
+    arg: struct uinput_ff_upload
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_END_FF_UPLOAD:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '201'
+    arg: struct uinput_ff_upload
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_BEGIN_FF_ERASE:
+    kind: ioctl
+    dir: readwrite
+    type: UINPUT_IOCTL_BASE
+    nr: '202'
+    arg: struct uinput_ff_erase
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_END_FF_ERASE:
+    kind: ioctl
+    dir: write
+    type: UINPUT_IOCTL_BASE
+    nr: '203'
+    arg: struct uinput_ff_erase
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_GET_VERSION:
+    kind: ioctl
+    dir: read
+    type: UINPUT_IOCTL_BASE
+    nr: '45'
+    arg: unsigned int
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev. Virtual input devices are created by the Android side of andy; Linux clients use
+        Wayland input and org.andy.Input.
+    review: derived
+  UI_GET_SYSNAME:
+    kind: ioctl
+    dir: read
+    type: UINPUT_IOCTL_BASE
+    nr: '44'
+    arg: char[]
+    andy:
+      mode: mediated
+      errno: ENOENT
+      reason: host-owned
+      api: [org.andy.Input.CreateDevice]
+      note: Absent from the session /dev; virtual input devices are managed through org.andy.Input.
+    review: curated

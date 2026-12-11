@@ -1,0 +1,325 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/unistd.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <unistd.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: unistd.h
+functions:
+  access:
+    via: libc-composite
+    syscalls: [faccessat]
+    review: derived
+  alarm:
+    via: libc-composite
+    syscalls: [setitimer]
+    review: derived
+  chdir:
+    via: direct
+    syscalls: [chdir]
+    review: derived
+  chown:
+    via: libc-composite
+    syscalls: [fchownat]
+    review: derived
+  close:
+    via: direct
+    syscalls: [close]
+    review: derived
+  confstr: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  crypt: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  dup:
+    via: direct
+    syscalls: [dup]
+    review: derived
+  dup2:
+    via: libc-composite
+    syscalls: [dup3]
+    review: derived
+  encrypt: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  execl:
+    via: libc-composite
+    syscalls: [execve]
+    review: derived
+  execle:
+    via: libc-composite
+    syscalls: [execve]
+    review: derived
+  execlp:
+    via: libc-composite
+    syscalls: [execve]
+    review: derived
+  execv:
+    via: libc-composite
+    syscalls: [execve]
+    review: derived
+  execve:
+    via: direct
+    syscalls: [execve]
+    review: derived
+  execvp:
+    via: libc-composite
+    syscalls: [execve]
+    review: derived
+  faccessat:
+    via: direct
+    syscalls: [faccessat]
+    review: derived
+  fchdir:
+    via: direct
+    syscalls: [fchdir]
+    review: derived
+  fchown:
+    via: direct
+    syscalls: [fchown]
+    review: derived
+  fchownat:
+    via: direct
+    syscalls: [fchownat]
+    review: derived
+  fdatasync:
+    via: direct
+    syscalls: [fdatasync]
+    review: derived
+  fexecve:
+    via: libc-composite
+    syscalls: [execveat]
+    review: derived
+  fork:
+    via: libc-composite
+    syscalls: [clone]
+    review: derived
+  fpathconf:
+    via: libc-composite
+    syscalls: [fstatfs]
+    review: derived
+  fsync:
+    via: direct
+    syscalls: [fsync]
+    review: derived
+  ftruncate:
+    via: direct
+    syscalls: [ftruncate]
+    review: derived
+  getcwd:
+    via: direct
+    syscalls: [getcwd]
+    review: derived
+  getegid:
+    via: direct
+    syscalls: [getegid]
+    review: derived
+  geteuid:
+    via: direct
+    syscalls: [geteuid]
+    review: derived
+  getgid:
+    via: direct
+    syscalls: [getgid]
+    review: derived
+  getgroups:
+    via: direct
+    syscalls: [getgroups]
+    review: derived
+  gethostid: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  gethostname:
+    via: libc-composite
+    syscalls: [uname]
+    review: derived
+  getlogin:
+    via: libc-composite
+    syscalls: [openat, read]
+    review: derived
+  getlogin_r:
+    via: libc-composite
+    syscalls: [openat, read]
+    review: derived
+  getopt: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getpgid:
+    via: direct
+    syscalls: [getpgid]
+    review: derived
+  getpgrp:
+    via: libc-composite
+    syscalls: [getpgid]
+    review: derived
+  getpid:
+    via: direct
+    syscalls: [getpid]
+    review: derived
+  getppid:
+    via: direct
+    syscalls: [getppid]
+    review: derived
+  getsid:
+    via: direct
+    syscalls: [getsid]
+    review: derived
+  getuid:
+    via: direct
+    syscalls: [getuid]
+    review: derived
+  isatty:
+    via: libc-composite
+    syscalls: [ioctl]
+    review: derived
+  lchown:
+    via: libc-composite
+    syscalls: [fchownat]
+    review: derived
+  link:
+    via: libc-composite
+    syscalls: [linkat]
+    review: derived
+  linkat:
+    via: direct
+    syscalls: [linkat]
+    review: derived
+  lockf:
+    via: libc-composite
+    syscalls: [fcntl]
+    review: derived
+  lseek:
+    via: direct
+    syscalls: [lseek]
+    review: derived
+  nice:
+    via: libc-composite
+    syscalls: [setpriority, getpriority]
+    review: derived
+  optarg: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  opterr: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  optind: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  optopt: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pathconf:
+    via: libc-composite
+    syscalls: [statfs]
+    review: derived
+  pause:
+    via: libc-composite
+    syscalls: [rt_sigsuspend]
+    review: derived
+  pipe:
+    via: libc-composite
+    syscalls: [pipe2]
+    review: derived
+  pread:
+    via: libc-composite
+    syscalls: [pread64]
+    review: derived
+  pwrite:
+    via: libc-composite
+    syscalls: [pwrite64]
+    review: derived
+  read:
+    via: direct
+    syscalls: [read]
+    review: derived
+  readlink:
+    via: libc-composite
+    syscalls: [readlinkat]
+    review: derived
+  readlinkat:
+    via: direct
+    syscalls: [readlinkat]
+    review: derived
+  rmdir:
+    via: libc-composite
+    syscalls: [unlinkat]
+    review: derived
+  setegid:
+    via: libc-composite
+    syscalls: [setresgid]
+    review: derived
+  seteuid:
+    via: libc-composite
+    syscalls: [setresuid]
+    review: derived
+  setgid:
+    via: direct
+    syscalls: [setgid]
+    review: derived
+  setpgid:
+    via: direct
+    syscalls: [setpgid]
+    review: derived
+  setpgrp:
+    via: libc-composite
+    syscalls: [setpgid]
+    review: derived
+  setregid:
+    via: direct
+    syscalls: [setregid]
+    review: derived
+  setreuid:
+    via: direct
+    syscalls: [setreuid]
+    review: derived
+  setsid:
+    via: direct
+    syscalls: [setsid]
+    review: derived
+  setuid:
+    via: direct
+    syscalls: [setuid]
+    review: derived
+  sleep:
+    via: libc-composite
+    syscalls: [clock_nanosleep]
+    review: derived
+  swab: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  symlink:
+    via: libc-composite
+    syscalls: [symlinkat]
+    review: derived
+  symlinkat:
+    via: direct
+    syscalls: [symlinkat]
+    review: derived
+  sync:
+    via: direct
+    syscalls: [sync]
+    review: derived
+  sysconf:
+    via: libc-composite
+    syscalls: [sysinfo, sched_getaffinity, prlimit64]
+    review: derived
+  tcgetpgrp:
+    via: libc-composite
+    syscalls: [ioctl]
+    review: derived
+  tcsetpgrp:
+    via: libc-composite
+    syscalls: [ioctl]
+    review: derived
+  truncate:
+    via: direct
+    syscalls: [truncate]
+    review: derived
+  ttyname:
+    via: libc-composite
+    syscalls: [readlinkat]
+    review: derived
+  ttyname_r:
+    via: libc-composite
+    syscalls: [readlinkat]
+    review: derived
+  unlink:
+    via: libc-composite
+    syscalls: [unlinkat]
+    review: derived
+  unlinkat:
+    via: direct
+    syscalls: [unlinkat]
+    review: derived
+  write:
+    via: direct
+    syscalls: [write]
+    review: derived

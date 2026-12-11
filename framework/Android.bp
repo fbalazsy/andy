@@ -1,0 +1,51 @@
+// AOSP 17 Soong build blueprint for AndyFramework (/system_ext/priv-app).
+// Signed with our own platform key from keys/ during local signing.
+
+android_app {
+    name: "AndyFramework",
+    srcs: ["src/**/*.kt"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    privileged: true,
+    system_ext_specific: true,
+    compile_multilib: "64",
+    certificate: "platform",
+    optimize: {
+        enabled: false,
+    },
+    jni_libs: [
+        "libandy_vd_dmabuf",
+    ],
+    required: [
+        "privapp_whitelist_org.andy.framework",
+        "libandy_vd_dmabuf",
+    ],
+}
+
+cc_library_shared {
+    name: "libandy_vd_dmabuf",
+    system_ext_specific: true,
+    compile_multilib: "64",
+    srcs: ["jni/andy_vd_dmabuf.c"],
+    header_libs: [
+        "jni_headers",
+    ],
+    shared_libs: [
+        "libandroid",
+        "libnativewindow",
+    ],
+    cflags: [
+        "-O2",
+        "-Wall",
+        "-Wextra",
+    ],
+}
+
+prebuilt_etc {
+    name: "privapp_whitelist_org.andy.framework",
+    system_ext_specific: true,
+    sub_dir: "permissions",
+    src: "privapp-permissions-org.andy.framework.xml",
+    filename_from_src: true,
+}

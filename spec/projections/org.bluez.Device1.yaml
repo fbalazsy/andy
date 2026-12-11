@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.bluez.Device1.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.bluez.Device1 projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.bluez.Device1 (BlueZ 5.83).
+interface: org.bluez.Device1
+standard: BlueZ 5.83
+members:
+  CancelPairing: {kind: method, status: planned, review: derived}
+  Connect: {kind: method, status: planned, review: derived}
+  ConnectProfile: {kind: method, status: planned, review: derived}
+  Disconnect: {kind: method, status: planned, review: derived}
+  DisconnectProfile: {kind: method, status: planned, review: derived}
+  GetServiceRecords: {kind: method, status: planned, review: derived}
+  Pair: {kind: method, status: planned, review: derived}
+  Adapter:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  Address:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  AddressType: {kind: property, status: planned, review: derived}
+  Alias:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  Appearance: {kind: property, status: planned, review: derived}
+  Blocked: {kind: property, status: planned, review: derived}
+  Bonded: {kind: property, status: planned, review: derived}
+  CablePairing: {kind: property, status: planned, review: derived}
+  Class: {kind: property, status: planned, review: derived}
+  Connected:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  Icon: {kind: property, status: planned, review: derived}
+  LegacyPairing: {kind: property, status: planned, review: derived}
+  ManufacturerData: {kind: property, status: planned, review: derived}
+  Modalias: {kind: property, status: planned, review: derived}
+  Name:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  Paired:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  RSSI: {kind: property, status: planned, review: derived}
+  ServiceData: {kind: property, status: planned, review: derived}
+  Trusted: {kind: property, status: planned, review: derived}
+  TxPower: {kind: property, status: planned, review: derived}
+  UUIDs: {kind: property, status: planned, review: derived}
+  WakeAllowed: {kind: property, status: planned, review: derived}
+  Disconnected: {kind: signal, status: planned, review: derived}

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/semaphore.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <semaphore.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: semaphore.h
+functions:
+  sem_close: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sem_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sem_getvalue: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sem_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sem_open: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sem_post:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived
+  sem_timedwait:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived
+  sem_trywait: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sem_unlink: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sem_wait:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived

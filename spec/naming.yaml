@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/naming.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/naming.schema.yaml#
+title: andy component and identifier registry
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Canonical names of every andy component and of the identifiers it owns on
+  both sides of the boundary. Code, build files, SELinux policy, init scripts
+  and documentation use these names and nothing else.
+
+  `replaces` lists retired identifiers. `andy-spec check` fails when a
+  retired identifier still occurs in the tree (outside spec/ and git history).
+
+  Conventions:
+    * binaries, init services and crates: lower-case, hyphen separated;
+    * SELinux types: lower-case, underscore separated, `andy_` prefix;
+    * D-Bus and Varlink names: reverse-DNS `org.andy.<Interface>`, the
+      interface part in UpperCamelCase (D-Bus specification, "Naming");
+    * Android packages: `org.andy.<component>`, lower case;
+    * Varlink service sockets are named after the service they serve
+      (systemd convention, `/run/<service>`), in the andy runtime directory.
+
+runtime:
+  android: /data/andy/run
+  session: /run/andy
+  description: |
+    The supervisor creates the runtime directory on the Android side and bind
+    mounts it at /run/andy inside the session mount namespace, so every
+    socket has exactly one name on each side.
+
+contexts:
+  supervisor:
+    description: |
+      Android native init service that owns the Linux root file system,
+      builds the private mount namespace (CLONE_NEWNS + pivot_root), creates
+      the private /dev, starts sessions and reaps them. Holds the only
+      capabilities granted to andy.
+    selinux: andy_supervisor
+  session:
+    description: |
+      Every Linux program started by the supervisor. Runs with the session
+      user's uid/gid, no capabilities and no andy seccomp filter.
+    selinux: andy_session
+    status: planned
+    note: Until the domain transition lands, session programs inherit the supervisor domain without its capabilities.
+
+components:
+  supervisor:
+    side: android
+    description: Linux namespace supervisor (init service).
+    path: supervisor/
+    binary: andy-supervisor
+    init_service: andy-supervisor
+    selinux: [andy_supervisor, andy_supervisor_exec]
+    varlink: org.andy.Supervisor
+    replaces: [andy-linuxd, andy_linuxd, andy_linuxd_exec, andy_linuxd_sock_file, andy_linuxd_bin,
+               libandy_linuxd, linuxd.sock, linuxd/]
+
+  framework:
+    side: android
+    description: |
+      Privileged platform-signed application that implements the org.andy
+      interfaces on top of the Android framework APIs (the Android half of
+      the translation layer).
+    path: framework/
+    android_module: AndyFramework
+    android_package: org.andy.framework
+    selinux: [andy_framework_app, andy_framework_socket]
+    varlink: org.andy.Framework
+    replaces: [android-bridge/, AndyBridge, org.andy.bridge, org.andy.agentcore, AndyAgentCore,
+               andy_bridge_app, andy_bridge_sock_file, mcp.sock, AndyBridgeToolDispatcher, McpServer]
+
+  surface:
+    side: android
+    description: Wayland server that presents session surfaces through Android SurfaceControl.
+    path: surface/
+    android_module: AndySurface
+    android_package: org.andy.surface
+    selinux: [andy_surface_app, andy_surface_socket, andy_surface_socket_dir]
+    replaces: [surface-host/, AndySurfaceHost, org.andy.surfacehost, libandy_surface_host,
+               andy_surface_host_app, andy_surface_sock_file, andy_surface_sock_dir]
+
+  venus:
+    side: android
+    description: Vulkan (Venus) render server for session GPU clients.
+    path: backends/andy-universal/
+    binary: andy-venus
+    selinux: [andy_venus, andy_venus_exec, andy_venus_socket]
+    replaces: [andy_venus_host, andy_venus_host_exec, andy_venus_sock_file]
+
+  andyd:
+    side: session
+    description: |
+      Session daemon: the Linux half of the translation layer. Consumes the
+      org.andy Varlink interfaces and projects them onto the freedesktop
+      D-Bus interfaces listed in spec/interfaces.
+    path: userland/andyd/
+    binary: andyd
+    dbus: org.andy.Daemon
+
+  andy:
+    side: session
+    description: Command line front end for every org.andy interface (`andy <interface> <method> --json`).
+    path: userland/andy-cli/
+    binary: andy
+
+  andy-share:
+    side: session
+    description: Clipboard synchronisation, URI handler routing and Android share-target inbox.
+    path: userland/andy-share/
+    binary: andy-share
+    replaces: [userland/andy-bridge/, andy-bridge, andy-open, omandy-open, OmandyAndyBridge]
+
+  andy-audit:
+    side: session
+    description: Audit log reader and verifier for privileged operations.
+    path: userland/andy-audit/
+    binary: andy-audit
+    dbus: org.andy.Audit
+    replaces: [userland/andy-activity/, andy-activity, org.andy.Activity, mcp_watcher]
+
+identifiers:
+  dbus:
+    org.andy.Session: {replaces: [org.andy.linux], description: Sender identity of notifications raised by session programs.}
+    org.andy.Terminal: {replaces: [org.andy.terminal]}
+  settings:
+    andy_theme: {replaces: [omandy_theme], description: Settings.Secure key holding the active theme name.}
+  wire:
+    description: |
+      The Linux <-> Android wire protocol is Varlink (varlink.org), generated
+      from spec/interfaces. JSON-RPC/MCP framing and `phone.*` tool names are
+      retired.
+    replaces: [McpServer, mcp.sock, mcp_watcher, run_mcp_event_stream, process_mcp_event_line]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Real Vulkan compute shader E2E verification client exercising Mesa `libvulkan_virtio.so`
-// (`VN_DEBUG=vtest`, `VTEST_SOCKET_NAME=...`) -> `andy-universal venus-gate` ->
+// (`VN_DEBUG=vtest`, `VTEST_SOCKET_NAME=...`) -> `andy-venus venus-gate` ->
 // `virglrenderer --venus` -> hardware GPU (`buf[i] = i * 3 + 7` for 4096 elements).
 
 #include <vulkan/vulkan.h>

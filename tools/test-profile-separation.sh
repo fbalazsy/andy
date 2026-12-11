@@ -7,9 +7,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # 1. Core `andy` driver files must never hardcode desktop-profile or QML shell hooks
 for core_file in \
-    "$REPO_ROOT/linuxd/src/supervisor.rs" \
+    "$REPO_ROOT/supervisor/src/supervisor.rs" \
     "$REPO_ROOT/shell/andy-session.sh" \
-    "$REPO_ROOT/linuxd/gpu/kgsl_egl_shim.c"; do
+    "$REPO_ROOT/supervisor/gpu/kgsl_egl_shim.c"; do
     if grep -n -iE "omamobile|omandy|omarchy-shell|omarchy-lock-password|omarchy-brightness|Launcher\.qml|LockView\.qml|squeekboard" "$core_file"; then
         echo "FAIL: profile-specific coupling leaked into andy core file: $core_file" >&2
         exit 1

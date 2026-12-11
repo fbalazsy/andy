@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/complex.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <complex.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: complex.h
+functions:
+  cabs: {via: userspace, review: derived}
+  cabsf: {via: userspace, review: derived}
+  cabsl: {via: userspace, review: derived}
+  cacos: {via: userspace, review: derived}
+  cacosf: {via: userspace, review: derived}
+  cacosh: {via: userspace, review: derived}
+  cacoshf: {via: userspace, review: derived}
+  cacoshl: {via: userspace, review: derived}
+  cacosl: {via: userspace, review: derived}
+  carg: {via: userspace, review: derived}
+  cargf: {via: userspace, review: derived}
+  cargl: {via: userspace, review: derived}
+  casin: {via: userspace, review: derived}
+  casinf: {via: userspace, review: derived}
+  casinh: {via: userspace, review: derived}
+  casinhf: {via: userspace, review: derived}
+  casinhl: {via: userspace, review: derived}
+  casinl: {via: userspace, review: derived}
+  catan: {via: userspace, review: derived}
+  catanf: {via: userspace, review: derived}
+  catanh: {via: userspace, review: derived}
+  catanhf: {via: userspace, review: derived}
+  catanhl: {via: userspace, review: derived}
+  catanl: {via: userspace, review: derived}
+  ccos: {via: userspace, review: derived}
+  ccosf: {via: userspace, review: derived}
+  ccosh: {via: userspace, review: derived}
+  ccoshf: {via: userspace, review: derived}
+  ccoshl: {via: userspace, review: derived}
+  ccosl: {via: userspace, review: derived}
+  cexp: {via: userspace, review: derived}
+  cexpf: {via: userspace, review: derived}
+  cexpl: {via: userspace, review: derived}
+  cimag: {via: userspace, review: derived}
+  cimagf: {via: userspace, review: derived}
+  cimagl: {via: userspace, review: derived}
+  clog: {via: userspace, review: derived}
+  clogf: {via: userspace, review: derived}
+  clogl: {via: userspace, review: derived}
+  conj: {via: userspace, review: derived}
+  conjf: {via: userspace, review: derived}
+  conjl: {via: userspace, review: derived}
+  cpow: {via: userspace, review: derived}
+  cpowf: {via: userspace, review: derived}
+  cpowl: {via: userspace, review: derived}
+  cproj: {via: userspace, review: derived}
+  cprojf: {via: userspace, review: derived}
+  cprojl: {via: userspace, review: derived}
+  creal: {via: userspace, review: derived}
+  crealf: {via: userspace, review: derived}
+  creall: {via: userspace, review: derived}
+  csin: {via: userspace, review: derived}
+  csinf: {via: userspace, review: derived}
+  csinh: {via: userspace, review: derived}
+  csinhf: {via: userspace, review: derived}
+  csinhl: {via: userspace, review: derived}
+  csinl: {via: userspace, review: derived}
+  csqrt: {via: userspace, review: derived}
+  csqrtf: {via: userspace, review: derived}
+  csqrtl: {via: userspace, review: derived}
+  ctan: {via: userspace, review: derived}
+  ctanf: {via: userspace, review: derived}
+  ctanh: {via: userspace, review: derived}
+  ctanhf: {via: userspace, review: derived}
+  ctanhl: {via: userspace, review: derived}
+  ctanl: {via: userspace, review: derived}

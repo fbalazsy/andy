@@ -1,0 +1,43 @@
+# AndySurface (system_ext/private/sepolicy).
+# Platform-signed HOME app serving the Wayland socket /data/andy/run/wayland-0
+# to the session; not reachable from untrusted_app.
+
+type andy_surface_app, domain, coredomain;
+app_domain(andy_surface_app)
+
+type andy_surface_socket_dir, file_type, data_file_type, core_data_file_type, mlstrustedobject;
+type andy_surface_socket, file_type, data_file_type, core_data_file_type, mlstrustedobject;
+
+# Create and serve /data/andy/run/wayland-0.
+allow andy_surface_app andy_data_file:dir search;
+allow andy_surface_app andy_run_file:dir { add_name getattr remove_name search write };
+allow andy_surface_app andy_surface_socket_dir:dir create_dir_perms;
+allow andy_surface_app andy_surface_socket:sock_file create_file_perms;
+type_transition andy_surface_app andy_run_file:sock_file andy_surface_socket "wayland-0";
+
+# Session clients (supervisor domain, spec/naming.yaml) connect and pass dma-buf
+# and sync_file descriptors in both directions.
+allow andy_supervisor andy_surface_socket_dir:dir search;
+allow andy_supervisor andy_surface_app:unix_stream_socket connectto;
+allow andy_surface_app andy_supervisor:fd use;
+allow andy_supervisor andy_surface_app:fd use;
+allow andy_supervisor appdomain_tmpfs:file { getattr map read write };
+allow andy_surface_app tmpfs:file { getattr map read write };
+
+# dma-buf heap, framework services, SurfaceFlinger, GPU and ADPF.
+allow andy_surface_app dmabuf_system_heap_device:chr_file { getattr ioctl open read };
+allow andy_surface_app app_api_service:service_manager find;
+allow andy_surface_app system_api_service:service_manager find;
+allow andy_surface_app surfaceflinger_service:service_manager find;
+allow andy_surface_app gpu_service:service_manager find;
+neverallow andy_surface_app service_manager_type:service_manager add;
+
+# 1. untrusted_app (including isolated apps) cannot reach the socket.
+neverallow untrusted_app andy_surface_socket_dir:dir *;
+neverallow untrusted_app andy_surface_socket:sock_file *;
+neverallow untrusted_app_all andy_surface_socket:sock_file *;
+
+# 2. No su transition, no raw block devices. Private app_data_file isolation is
+#    enforced by the AOSP MLS categories.
+neverallow andy_surface_app su:process transition;
+neverallow andy_surface_app block_device:blk_file { read write open };

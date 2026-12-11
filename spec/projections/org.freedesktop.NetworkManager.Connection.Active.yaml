@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.NetworkManager.Connection.Active.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.NetworkManager.Connection.Active projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.NetworkManager.Connection.Active (NetworkManager 1.52.0).
+interface: org.freedesktop.NetworkManager.Connection.Active
+standard: NetworkManager 1.52.0
+members:
+  Connection:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Controller: {kind: property, status: planned, review: derived}
+  Default: {kind: property, status: planned, review: derived}
+  Default6: {kind: property, status: planned, review: derived}
+  Devices:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Dhcp4Config: {kind: property, status: planned, review: derived}
+  Dhcp6Config: {kind: property, status: planned, review: derived}
+  Id:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Ip4Config: {kind: property, status: planned, review: derived}
+  Ip6Config: {kind: property, status: planned, review: derived}
+  Master: {kind: property, status: planned, review: derived}
+  SpecificObject:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  State:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  StateFlags: {kind: property, status: planned, review: derived}
+  Type:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Uuid:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Vpn: {kind: property, status: planned, review: derived}
+  StateChanged:
+    kind: signal
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived

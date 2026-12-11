@@ -1,10 +1,10 @@
-//! CLI entrypoint for `omandy-tee-auth`:
-//!   - `omandy-tee-auth pam ...` (drop-in `pam_exec.so` helper for `sudo`)
-//!   - `omandy-tee-auth polkit ...` (polkit authorization helper)
-//!   - `omandy-tee-auth ssh-proxy ...` (TEE-gated OpenSSH `ssh-agent` proxy)
+//! `andy-tee`:
+//!   - `andy-tee pam ...` (`pam_exec.so` helper for `sudo`)
+//!   - `andy-tee polkit ...` (polkit authorization helper)
+//!   - `andy-tee ssh-proxy ...` (confirmation-gated `ssh-agent` proxy)
 
 use andy_tee::{
-    AuthRequest, AuthService, McpApprovalClient, PamPolkitAuthenticator, SshAgentProxy,
+    AuthClient, AuthRequest, AuthService, PamPolkitAuthenticator, SshAgentProxy,
     SshAgentProxyConfig, TeeApprovalVerifier,
 };
 use std::env;
@@ -16,11 +16,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn usage() {
     eprintln!(
-        "omandy-tee-auth {} — Hardware TEE fingerprint authenticator for Linux sudo/polkit/ssh-agent
+        "andy-tee {} — biometric confirmation for sudo, polkit and ssh-agent
 Usage:
-  omandy-tee-auth pam --pubkey <PATH> [--mcp <SOCK>] [--user <U>] [--command <CMD>] [--timeout-secs <N>]
-  omandy-tee-auth polkit --pubkey <PATH> --action <ID> [--mcp <SOCK>] [--user <U>] [--command <CMD>] [--timeout-secs <N>]
-  omandy-tee-auth ssh-proxy --pubkey <PATH> --listen <SOCK> --upstream <SOCK> [--mcp <SOCK>] [--user <U>] [--timeout-secs <N>]",
+  andy-tee pam --pubkey <PATH> [--socket <SOCK>] [--user <U>] [--command <CMD>] [--timeout-secs <N>]
+  andy-tee polkit --pubkey <PATH> --action <ID> [--socket <SOCK>] [--user <U>] [--command <CMD>] [--timeout-secs <N>]
+  andy-tee ssh-proxy --pubkey <PATH> --listen <SOCK> --upstream <SOCK> [--socket <SOCK>] [--user <U>] [--timeout-secs <N>]",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -32,27 +32,25 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
-    let mut mcp = PathBuf::from(
-        env::var("OMANDY_MCP_SOCKET").unwrap_or_else(|_| "/run/omandy/mcp.sock".into()),
-    );
-    let mut pubkey_path: Option<PathBuf> = env::var("OMANDY_TEE_PUBKEY").ok().map(PathBuf::from);
+    let mut socket = PathBuf::from(andy_varlink::FRAMEWORK_SOCKET);
+    let mut pubkey_path: Option<PathBuf> = env::var("ANDY_TEE_PUBKEY").ok().map(PathBuf::from);
     let mut user = env::var("PAM_USER")
         .or_else(|_| env::var("USER"))
-        .unwrap_or_else(|_| "omarchy".into());
+        .unwrap_or_else(|_| "andy".into());
     let mut command = env::var("SUDO_COMMAND").unwrap_or_else(|_| "privileged-command".into());
-    let mut action = "org.omandy.sudo".to_string();
+    let mut action = "org.andy.sudo".to_string();
     let mut tty = env::var("PAM_TTY").unwrap_or_else(|_| "tty".into());
     let mut timeout_secs: u64 = 60;
-    let mut listen = PathBuf::from("/run/omandy/ssh-agent.sock");
+    let mut listen = PathBuf::from("/run/andy/ssh-agent.sock");
     let mut upstream = PathBuf::from(
         env::var("SSH_AUTH_SOCK").unwrap_or_else(|_| "/run/user/1000/ssh-agent.sock".into()),
     );
 
     while let Some(flag) = args.next() {
         match flag.as_str() {
-            "--mcp" => {
+            "--socket" => {
                 if let Some(v) = args.next() {
-                    mcp = PathBuf::from(v);
+                    socket = PathBuf::from(v);
                 }
             }
             "--pubkey" => {
@@ -108,24 +106,24 @@ fn main() -> ExitCode {
     }
 
     let Some(pk_path) = pubkey_path else {
-        eprintln!("omandy-tee-auth: --pubkey <PATH> (or OMANDY_TEE_PUBKEY) is required");
+        eprintln!("andy-tee: --pubkey <PATH> (or ANDY_TEE_PUBKEY) is required");
         return ExitCode::from(2);
     };
     let pk_str = match fs::read_to_string(&pk_path) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("omandy-tee-auth: failed to read pubkey {}: {e}", pk_path.display());
+            eprintln!("andy-tee: failed to read pubkey {}: {e}", pk_path.display());
             return ExitCode::from(1);
         }
     };
     let verifier = match TeeApprovalVerifier::from_spki_pem_or_b64(&pk_str) {
         Ok(v) => Arc::new(v),
         Err(e) => {
-            eprintln!("omandy-tee-auth: {e}");
+            eprintln!("andy-tee: {e}");
             return ExitCode::from(1);
         }
     };
-    let client = Arc::new(McpApprovalClient::new(mcp, Duration::from_secs(timeout_secs)));
+    let client = Arc::new(AuthClient::new(socket, Duration::from_secs(timeout_secs)));
     let authenticator = Arc::new(PamPolkitAuthenticator::new(client, verifier));
 
     let nonce = format!(
@@ -150,11 +148,11 @@ fn main() -> ExitCode {
             };
             match authenticator.authorize(&req) {
                 Ok(cid) => {
-                    eprintln!("omandy-tee-auth: approved (challenge={cid})");
+                    eprintln!("andy-tee: approved (challenge {cid})");
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("omandy-tee-auth: {e}");
+                    eprintln!("andy-tee: {e}");
                     ExitCode::from(1)
                 }
             }
@@ -171,11 +169,11 @@ fn main() -> ExitCode {
             };
             match authenticator.authorize(&req) {
                 Ok(cid) => {
-                    eprintln!("omandy-tee-auth: approved (challenge={cid})");
+                    eprintln!("andy-tee: approved (challenge {cid})");
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("omandy-tee-auth: {e}");
+                    eprintln!("andy-tee: {e}");
                     ExitCode::from(1)
                 }
             }
@@ -190,7 +188,7 @@ fn main() -> ExitCode {
                 authenticator,
             );
             if let Err(e) = proxy.run() {
-                eprintln!("omandy-tee-auth ssh-proxy error: {e}");
+                eprintln!("andy-tee ssh-proxy error: {e}");
                 return ExitCode::from(1);
             }
             ExitCode::SUCCESS

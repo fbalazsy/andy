@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/netdb.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <netdb.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: netdb.h
+functions:
+  endhostent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  endnetent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  endprotoent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  endservent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  gai_strerror: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  gethostent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getnetbyaddr: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getnetbyname: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getnetent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getprotent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getprotobyname: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getprotobynumber: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getprotoent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getservbyname: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getservbyport: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getservent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sethostent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  setnetent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  setprotoent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  setservent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}

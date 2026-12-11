@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.ModemManager1.Sms.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.ModemManager1.Sms projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.ModemManager1.Sms (ModemManager 1.24.0).
+interface: org.freedesktop.ModemManager1.Sms
+standard: ModemManager 1.24.0
+members:
+  Send:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.SendSms]
+    review: derived
+  Store:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  Class:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  Data:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  DeliveryReportRequest:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  DeliveryState:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  DischargeTimestamp:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  MessageReference:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  Number:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  PduType:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  SMSC:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  ServiceCategory:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  State:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  Storage:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  TeleserviceId:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  Text:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  Timestamp:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived
+  Validity:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms]
+    review: derived

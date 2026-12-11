@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/sync_file.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: Explicit fences ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Explicit fences: every command of the upstream UAPI header and its andy contract.
+family: sync_file
+device: sync_file fd
+commands:
+  SYNC_IOC_MERGE:
+    kind: ioctl
+    dir: readwrite
+    type: SYNC_IOC_MAGIC
+    nr: '3'
+    arg: struct sync_merge_data
+    andy: {mode: native, note: Fences cross the Linux/Android boundary with SCM_RIGHTS.}
+    review: derived
+  SYNC_IOC_FILE_INFO:
+    kind: ioctl
+    dir: readwrite
+    type: SYNC_IOC_MAGIC
+    nr: '4'
+    arg: struct sync_file_info
+    andy: {mode: native, note: Fences cross the Linux/Android boundary with SCM_RIGHTS.}
+    review: derived
+  SYNC_IOC_SET_DEADLINE:
+    kind: ioctl
+    dir: write
+    type: SYNC_IOC_MAGIC
+    nr: '5'
+    arg: struct sync_set_deadline
+    andy: {mode: native, note: Fences cross the Linux/Android boundary with SCM_RIGHTS.}
+    review: derived

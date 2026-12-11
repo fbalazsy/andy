@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/sys-socket.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <sys/socket.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: sys/socket.h
+functions:
+  accept:
+    via: libc-composite
+    syscalls: [accept4]
+    review: derived
+  bind:
+    via: direct
+    syscalls: [bind]
+    review: derived
+  connect:
+    via: direct
+    syscalls: [connect]
+    review: derived
+  freeaddrinfo: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getaddrinfo:
+    via: libc-composite
+    syscalls: [socket, connect, sendto, recvfrom, openat]
+    review: derived
+  getnameinfo:
+    via: libc-composite
+    syscalls: [socket, connect, sendto, recvfrom]
+    review: derived
+  getpeername:
+    via: direct
+    syscalls: [getpeername]
+    review: derived
+  getsockname:
+    via: direct
+    syscalls: [getsockname]
+    review: derived
+  getsockopt:
+    via: direct
+    syscalls: [getsockopt]
+    review: derived
+  listen:
+    via: direct
+    syscalls: [listen]
+    review: derived
+  recv:
+    via: libc-composite
+    syscalls: [recvfrom]
+    review: derived
+  recvfrom:
+    via: direct
+    syscalls: [recvfrom]
+    review: derived
+  recvmsg:
+    via: direct
+    syscalls: [recvmsg]
+    review: derived
+  send:
+    via: libc-composite
+    syscalls: [sendto]
+    review: derived
+  sendmsg:
+    via: direct
+    syscalls: [sendmsg]
+    review: derived
+  sendto:
+    via: direct
+    syscalls: [sendto]
+    review: derived
+  setsockopt:
+    via: direct
+    syscalls: [setsockopt]
+    review: derived
+  shutdown:
+    via: direct
+    syscalls: [shutdown]
+    review: derived
+  sockatmark:
+    via: libc-composite
+    syscalls: [ioctl]
+    review: derived
+  socket:
+    via: direct
+    syscalls: [socket]
+    review: derived
+  socketpair:
+    via: direct
+    syscalls: [socketpair]
+    review: derived

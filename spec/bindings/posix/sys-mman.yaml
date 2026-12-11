@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/sys-mman.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <sys/mman.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: sys/mman.h
+functions:
+  mlock:
+    via: direct
+    syscalls: [mlock]
+    review: derived
+  mlockall:
+    via: direct
+    syscalls: [mlockall]
+    review: derived
+  mmap:
+    via: direct
+    syscalls: [mmap]
+    review: derived
+  mprotect:
+    via: direct
+    syscalls: [mprotect]
+    review: derived
+  msync:
+    via: direct
+    syscalls: [msync]
+    review: derived
+  munlock:
+    via: direct
+    syscalls: [munlock]
+    review: derived
+  munlockall:
+    via: direct
+    syscalls: [munlockall]
+    review: derived
+  munmap:
+    via: direct
+    syscalls: [munmap]
+    review: derived
+  posix_madvise:
+    via: libc-composite
+    syscalls: [madvise]
+    review: derived
+  posix_mem_offset: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_typed_mem_get_info: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_typed_mem_open: {via: userspace, review: derived}
+  shm_open:
+    via: libc-composite
+    syscalls: [openat]
+    review: derived
+  shm_unlink:
+    via: libc-composite
+    syscalls: [unlinkat]
+    review: derived

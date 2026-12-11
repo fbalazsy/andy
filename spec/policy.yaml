@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/policy.yaml#
+title: andy platform invariants
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Data the framework component enforces on every call, whatever the caller.
+  The generated code embeds these lists; changing them is a spec change.
+
+    forbidden_settings  keys org.andy.Settings.Set refuses (Forbidden) and
+                        org.andy.Settings.Get never returns;
+    protected_packages  package-name prefixes whose windows, notifications
+                        and clipboard content are never exposed to the
+                        session, and which org.andy.Apps.Stop refuses
+                        (Protected).
+forbidden_settings:
+- accessibility_enabled
+- adb_enabled
+- adb_wifi_enabled
+- default_input_method
+- development_settings_enabled
+- device_provisioned
+- enabled_accessibility_services
+- enabled_input_methods
+- enabled_notification_listeners
+- install_non_market_apps
+- touch_exploration_enabled
+- verifier_verify_adb_installs
+protected_packages:
+- com.android.settings.biometrics
+- com.authy.authy
+- com.azure.authenticator
+- com.beemdevelopment.aegis
+- com.bitwarden.
+- com.duosecurity.
+- com.example.bank.
+- com.example.bank2.
+- com.example.bank3.
+- com.example.bank4.
+- com.example.bank5.
+- com.example.bank6.
+- com.example.egov
+- com.example.eid.
+- com.example.esign.
+- com.example.health
+- com.github.android
+- com.google.android.apps.authenticator2
+- com.google.android.apps.walletnfcrel
+- com.kunzisoft.keepass
+- com.microsoft.windowsintune.
+- com.okta.android.auth
+- com.onepassword.
+- com.paypal.android.
+- com.pingidentity.
+- com.revolut.
+- com.x8bit.bitwarden
+- org.fedorahosted.freeotp
+- prod.com.pingidentity.

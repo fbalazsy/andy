@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.NetworkManager.Device.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.NetworkManager.Device projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.NetworkManager.Device (NetworkManager 1.52.0).
+interface: org.freedesktop.NetworkManager.Device
+standard: NetworkManager 1.52.0
+members:
+  Delete: {kind: method, status: planned, review: derived}
+  Disconnect:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Disconnect]
+    review: derived
+  GetAppliedConnection: {kind: method, status: planned, review: derived}
+  Reapply: {kind: method, status: planned, review: derived}
+  ActiveConnection:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Autoconnect:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  AvailableConnections:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Capabilities: {kind: property, status: planned, review: derived}
+  DeviceType:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Dhcp4Config: {kind: property, status: planned, review: derived}
+  Dhcp6Config: {kind: property, status: planned, review: derived}
+  Driver: {kind: property, status: planned, review: derived}
+  DriverVersion: {kind: property, status: planned, review: derived}
+  FirmwareMissing: {kind: property, status: planned, review: derived}
+  FirmwareVersion: {kind: property, status: planned, review: derived}
+  HwAddress:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Interface:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  InterfaceFlags:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Ip4Address: {kind: property, status: planned, review: derived}
+  Ip4Config: {kind: property, status: planned, review: derived}
+  Ip4Connectivity: {kind: property, status: planned, review: derived}
+  Ip6Config: {kind: property, status: planned, review: derived}
+  Ip6Connectivity: {kind: property, status: planned, review: derived}
+  IpInterface: {kind: property, status: planned, review: derived}
+  LldpNeighbors: {kind: property, status: planned, review: derived}
+  Managed:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Metered: {kind: property, status: planned, review: derived}
+  Mtu: {kind: property, status: planned, review: derived}
+  NmPluginMissing: {kind: property, status: planned, review: derived}
+  Path: {kind: property, status: planned, review: derived}
+  PhysicalPortId: {kind: property, status: planned, review: derived}
+  Ports: {kind: property, status: planned, review: derived}
+  Real: {kind: property, status: planned, review: derived}
+  State:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  StateReason:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Udi: {kind: property, status: planned, review: derived}
+  StateChanged:
+    kind: signal
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived

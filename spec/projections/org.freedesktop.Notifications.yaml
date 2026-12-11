@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.Notifications.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.Notifications projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.Notifications (Desktop Notifications Specification 1.3).
+interface: org.freedesktop.Notifications
+standard: Desktop Notifications Specification 1.3
+members:
+  CloseNotification:
+    kind: method
+    status: implemented
+    via: [org.andy.Notifications.Dismiss]
+    review: derived
+  GetCapabilities:
+    kind: method
+    status: implemented
+    via: [org.andy.Notifications.Monitor]
+    review: derived
+  GetServerInformation:
+    kind: method
+    status: implemented
+    via: [org.andy.Notifications.Monitor]
+    review: derived
+  Notify:
+    kind: method
+    status: implemented
+    via: [org.andy.Notifications.Post]
+    review: derived
+  ActionInvoked:
+    kind: signal
+    status: planned
+    via: [org.andy.Notifications.InvokeAction]
+    review: derived
+  ActivationToken: {kind: signal, status: planned, review: derived}
+  NotificationClosed:
+    kind: signal
+    status: implemented
+    via: [org.andy.Notifications.Monitor]
+    review: derived

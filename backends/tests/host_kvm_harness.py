@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Host-side mock Android services (`mcp.sock`, `SCM_RIGHTS` `OMCA` `camera.sock`, and
-`SCM_RIGHTS` `wayland-0`) paired with `andy-universal vsock-host` to verify real
+Host-side mock Android services (Varlink `org.andy.Framework`, `SCM_RIGHTS` `OMCA`
+`camera.sock` and `SCM_RIGHTS` `wayland-0`) paired with `andy-venus vsock-host` to verify real
 ARM64 `/dev/kvm` + `vhost-vsock-pci` cross-hypervisor FD virtualization end-to-end.
 """
 
@@ -34,16 +34,16 @@ def recv_with_fd(sock: socket.socket) -> tuple[bytes, list[int]]:
     return msg, list(fds)
 
 
-def serve_mcp(run_dir: Path, results: dict[str, bool]) -> None:
-    p = run_dir / "mcp.sock"
+def serve_framework(run_dir: Path, results: dict[str, bool]) -> None:
+    p = run_dir / "org.andy.Framework"
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.bind(str(p))
     s.listen(4)
     conn, _ = s.accept()
     data = conn.recv(512)
-    if b"phone.status" in data:
-        conn.sendall(b'{"jsonrpc":"2.0","id":7,"result":{"kvm_bridge":"ok"}}\n')
-        results["mcp"] = True
+    if data == b'{"method":"org.varlink.service.GetInfo","parameters":{}}\0':
+        conn.sendall(b'{"parameters":{"product":"andy-framework"}}\0')
+        results["framework"] = True
     conn.close()
     s.close()
 
@@ -110,21 +110,21 @@ def main() -> int:
     results: dict[str, bool] = {}
 
     threads = [
-        threading.Thread(target=serve_mcp, args=(run_dir, results), daemon=True),
+        threading.Thread(target=serve_framework, args=(run_dir, results), daemon=True),
         threading.Thread(target=serve_camera, args=(run_dir, results), daemon=True),
         threading.Thread(target=serve_wayland, args=(run_dir, results), daemon=True),
     ]
     for t in threads:
         t.start()
 
-    while not all((run_dir / name).exists() for name in ("mcp.sock", "camera.sock", "wayland-0")):
+    while not all((run_dir / name).exists() for name in ("org.andy.Framework", "camera.sock", "wayland-0")):
         time.sleep(0.01)
     ready_file.write_text("ready\n")
 
     for t in threads:
         t.join(timeout=25.0)
 
-    if results.get("mcp") and results.get("camera") and results.get("wayland"):
+    if results.get("framework") and results.get("camera") and results.get("wayland"):
         done_file.write_text("HOST_ALL_OK\n")
         return 0
     done_file.write_text(f"HOST_INCOMPLETE:{results}\n")

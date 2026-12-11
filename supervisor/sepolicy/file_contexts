@@ -1,0 +1,6 @@
+# andy-supervisor (system_ext/private/sepolicy)
+
+/system_ext/bin/andy-supervisor          u:object_r:andy_supervisor_exec:s0
+/data/andy(/.*)?                         u:object_r:andy_data_file:s0
+/data/andy/run(/.*)?                     u:object_r:andy_run_file:s0
+/data/andy/run/org\.andy\.Supervisor     u:object_r:andy_supervisor_socket:s0

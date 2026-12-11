@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.NetworkManager.Settings.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.NetworkManager.Settings projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.NetworkManager.Settings (NetworkManager 1.52.0).
+interface: org.freedesktop.NetworkManager.Settings
+standard: NetworkManager 1.52.0
+members:
+  AddConnection: {kind: method, status: planned, review: derived}
+  AddConnection2: {kind: method, status: planned, review: derived}
+  AddConnectionUnsaved: {kind: method, status: planned, review: derived}
+  GetConnectionByUuid: {kind: method, status: planned, review: derived}
+  ListConnections:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  LoadConnections: {kind: method, status: planned, review: derived}
+  ReloadConnections: {kind: method, status: planned, review: derived}
+  SaveHostname: {kind: method, status: planned, review: derived}
+  CanModify: {kind: property, status: planned, review: derived}
+  Connections:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Hostname: {kind: property, status: planned, review: derived}
+  VersionId: {kind: property, status: planned, review: derived}
+  ConnectionRemoved:
+    kind: signal
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  NewConnection:
+    kind: signal
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived

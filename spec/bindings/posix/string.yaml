@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/string.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <string.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: string.h
+functions:
+  memccpy: {via: userspace, review: derived}
+  memchr: {via: userspace, review: derived}
+  memcmp: {via: userspace, review: derived}
+  memcpy: {via: userspace, review: derived}
+  memmove: {via: userspace, review: derived}
+  memset: {via: userspace, review: derived}
+  stpcpy: {via: userspace, review: derived}
+  stpncpy: {via: userspace, review: derived}
+  strcat: {via: userspace, review: derived}
+  strchr: {via: userspace, review: derived}
+  strcmp: {via: userspace, review: derived}
+  strcoll: {via: userspace, review: derived}
+  strcoll_l: {via: userspace, review: derived}
+  strcpy: {via: userspace, review: derived}
+  strcspn: {via: userspace, review: derived}
+  strdup: {via: userspace, review: derived}
+  strerror: {via: userspace, review: derived}
+  strerror_l: {via: userspace, review: derived}
+  strerror_r: {via: userspace, review: derived}
+  strlen: {via: userspace, review: derived}
+  strncat: {via: userspace, review: derived}
+  strncmp: {via: userspace, review: derived}
+  strncpy: {via: userspace, review: derived}
+  strndup: {via: userspace, review: derived}
+  strnlen: {via: userspace, review: derived}
+  strpbrk: {via: userspace, review: derived}
+  strrchr: {via: userspace, review: derived}
+  strsignal: {via: userspace, review: derived}
+  strspn: {via: userspace, review: derived}
+  strstr: {via: userspace, review: derived}
+  strtok: {via: userspace, review: derived}
+  strtok_r: {via: userspace, review: derived}
+  strxfrm: {via: userspace, review: derived}
+  strxfrm_l: {via: userspace, review: derived}

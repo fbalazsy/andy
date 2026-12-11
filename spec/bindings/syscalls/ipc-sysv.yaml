@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/ipc-sysv.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: System V IPC system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  System V IPC as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: ipc-sysv
+syscalls:
+  msgctl:
+    nr: {arm64: 187, arm: 304}
+    since_gki: '5.4'
+    entry: {arm64: sys_msgctl, arm: compat_sys_old_msgctl}
+    args: [int msqid, int cmd, struct msqid_ds __user *buf]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  msgget:
+    nr: {arm64: 186, arm: 303}
+    since_gki: '5.4'
+    entry: {arm64: sys_msgget, arm: sys_msgget}
+    args: [key_t key, int msgflg]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  msgrcv:
+    nr: {arm64: 188, arm: 302}
+    since_gki: '5.4'
+    entry: {arm64: sys_msgrcv, arm: compat_sys_msgrcv}
+    args: [int msqid, struct msgbuf __user *msgp, size_t msgsz, long msgtyp, int msgflg]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  msgsnd:
+    nr: {arm64: 189, arm: 301}
+    since_gki: '5.4'
+    entry: {arm64: sys_msgsnd, arm: compat_sys_msgsnd}
+    args: [int msqid, struct msgbuf __user *msgp, size_t msgsz, int msgflg]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  semctl:
+    nr: {arm64: 191, arm: 300}
+    since_gki: '5.4'
+    entry: {arm64: sys_semctl, arm: compat_sys_old_semctl}
+    args: [int semid, int semnum, int cmd, unsigned long arg]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  semget:
+    nr: {arm64: 190, arm: 299}
+    since_gki: '5.4'
+    entry: {arm64: sys_semget, arm: sys_semget}
+    args: [key_t key, int nsems, int semflg]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  semop:
+    nr: {arm64: 193, arm: 298}
+    since_gki: '5.4'
+    entry: {arm64: sys_semop, arm: sys_semop}
+    args: [int semid, struct sembuf __user *sops, unsigned nsops]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  semtimedop:
+    nr: {arm64: 192, arm: 312}
+    since_gki: '5.4'
+    entry: {arm64: sys_semtimedop, arm: sys_semtimedop_time32}
+    args: [int semid, struct sembuf __user *sops, unsigned nsops, const struct __kernel_timespec __user *timeout]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    y2038: semtimedop_time64
+    review: derived
+    evidence: designed
+  semtimedop_time64:
+    nr: {arm: 420}
+    since_gki: '5.4'
+    entry: {arm: sys_semtimedop}
+    args: [int semid, struct sembuf __user *sops, unsigned nsops, const struct __kernel_timespec __user *timeout]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  shmat:
+    nr: {arm64: 196, arm: 305}
+    since_gki: '5.4'
+    entry: {arm64: sys_shmat, arm: compat_sys_shmat}
+    args: [int shmid, char __user *shmaddr, int shmflg]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  shmctl:
+    nr: {arm64: 195, arm: 308}
+    since_gki: '5.4'
+    entry: {arm64: sys_shmctl, arm: compat_sys_old_shmctl}
+    args: [int shmid, int cmd, struct shmid_ds __user *buf]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  shmdt:
+    nr: {arm64: 197, arm: 306}
+    since_gki: '5.4'
+    entry: {arm64: sys_shmdt, arm: sys_shmdt}
+    args: [char __user *shmaddr]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  shmget:
+    nr: {arm64: 194, arm: 307}
+    since_gki: '5.4'
+    entry: {arm64: sys_shmget, arm: sys_shmget}
+    args: [key_t key, size_t size, int flag]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed

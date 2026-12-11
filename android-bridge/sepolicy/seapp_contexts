@@ -1,2 +1,0 @@
-# Assign platform-signed AndyBridge priv-app to its isolated User 0 SELinux domain.
-user=_app seinfo=platform name=org.andy.bridge domain=andy_bridge_app type=app_data_file levelFrom=user

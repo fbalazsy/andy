@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/dirent.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <dirent.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: dirent.h
+functions:
+  alphasort: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  closedir:
+    via: libc-composite
+    syscalls: [close]
+    review: derived
+  dirfd: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  fdopendir:
+    via: libc-composite
+    syscalls: [fcntl]
+    review: derived
+  opendir:
+    via: libc-composite
+    syscalls: [openat]
+    review: derived
+  readdir:
+    via: libc-composite
+    syscalls: [getdents64]
+    review: derived
+  readdir_r:
+    via: libc-composite
+    syscalls: [getdents64]
+    review: derived
+  rewinddir:
+    via: libc-composite
+    syscalls: [lseek]
+    review: derived
+  scandir:
+    via: libc-composite
+    syscalls: [openat, getdents64]
+    review: derived
+  seekdir:
+    via: libc-composite
+    syscalls: [lseek]
+    review: derived
+  telldir:
+    via: libc-composite
+    syscalls: [lseek]
+    review: derived

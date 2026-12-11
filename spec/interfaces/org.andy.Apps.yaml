@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Apps.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Android applications
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Android applications as seen by the Linux desktop: XDG desktop entries and
+  icons are generated from the launcher activities, launching opens the app
+  in its own Wayland window, URIs are handed to Android activities.
+interface: org.andy.Apps
+version: 1
+android: [android.content.pm.PackageManager, android.app.ActivityManager, android.content.Intent]
+linux:
+  - {kind: xdg, name: desktop-entry, standard: Desktop Entry Specification 1.5}
+  - {kind: xdg, name: org.freedesktop.portal.OpenURI, standard: xdg-desktop-portal 1.20}
+types:
+  App:
+    fields: {package: string, label: string, launchable: bool, system: bool, versionName: string}
+  Event:
+    fields: {apps: '[]App'}
+methods:
+  List:
+    description: Returns installed applications.
+    returns: {apps: '[]App'}
+    android:
+      api: [android.content.pm.PackageManager#getInstalledApplications]
+      permission: [android.permission.QUERY_ALL_PACKAGES]
+    authorization: none
+    status: implemented
+    replaces: phone.pkg.list
+  Launch:
+    description: Starts the launcher activity of an app in a session window.
+    parameters: {package: string}
+    errors: [NotFound]
+    android:
+      api: [android.content.pm.PackageManager#getLaunchIntentForPackage, android.app.ActivityOptions#setLaunchDisplayId]
+    authorization: none
+    status: implemented
+    replaces: phone.app.launch
+  Stop:
+    description: Force-stops an app.
+    parameters: {package: string}
+    errors: [NotFound, Protected]
+    android:
+      api: [android.app.ActivityManager#forceStopPackage]
+      permission: [android.permission.FORCE_STOP_PACKAGES]
+    authorization: none
+    status: implemented
+    replaces: phone.pkg.stop
+  GetIcon:
+    description: Returns the app icon as PNG.
+    parameters: {package: string, size: '?int'}
+    returns: {png: string}
+    errors: [NotFound]
+    android:
+      api: [android.content.pm.PackageManager#getApplicationIcon]
+    authorization: none
+    status: implemented
+    replaces: phone.app.icon
+  OpenUri:
+    description: Opens a URI (tel:, sms:, geo:, https:, ...) with the Android handler.
+    parameters: {uri: string, mimeType: '?string', package: '?string'}
+    errors: [NotFound]
+    android:
+      api: [android.content.Intent#ACTION_VIEW]
+    authorization: none
+    status: implemented
+    replaces: phone.intent.send
+  Monitor:
+    description: Streams state changes. The first reply carries the current state, every further reply one change.
+    returns: {event: Event}
+    streaming: true
+    android:
+      api: [android.content.Intent#ACTION_PACKAGE_ADDED]
+    authorization: none
+    status: implemented
+errors:
+  NotFound: {description: No such package or no handler.}
+  Protected: {description: The package is protected and cannot be stopped.}

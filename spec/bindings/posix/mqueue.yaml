@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/mqueue.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <mqueue.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: mqueue.h
+functions:
+  mq_close:
+    via: libc-composite
+    syscalls: [close]
+    review: derived
+  mq_getattr:
+    via: libc-composite
+    syscalls: [mq_getsetattr]
+    review: derived
+  mq_notify:
+    via: direct
+    syscalls: [mq_notify]
+    review: derived
+  mq_open:
+    via: direct
+    syscalls: [mq_open]
+    review: derived
+  mq_receive:
+    via: libc-composite
+    syscalls: [mq_timedreceive]
+    review: derived
+  mq_send:
+    via: libc-composite
+    syscalls: [mq_timedsend]
+    review: derived
+  mq_setattr:
+    via: libc-composite
+    syscalls: [mq_getsetattr]
+    review: derived
+  mq_timedreceive:
+    via: direct
+    syscalls: [mq_timedreceive]
+    review: derived
+  mq_timedsend:
+    via: direct
+    syscalls: [mq_timedsend]
+    review: derived
+  mq_unlink:
+    via: direct
+    syscalls: [mq_unlink]
+    review: derived

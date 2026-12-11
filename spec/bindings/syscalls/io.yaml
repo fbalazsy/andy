@@ -1,0 +1,710 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/io.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: File descriptor I/O, polling and descriptor management system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  File descriptor I/O, polling and descriptor management as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: io
+syscalls:
+  _llseek:
+    nr: {arm: 140}
+    since_gki: '5.4'
+    entry: {arm: sys_llseek}
+    args: [unsigned int fd, unsigned long offset_high, unsigned long offset_low, loff_t __user *result, unsigned int whence]
+    android: {arm: allow/allow}
+    bionic: [__llseek]
+    andy: {mode: native}
+    superseded_by: lseek
+    review: derived
+    evidence: designed
+  _newselect:
+    nr: {arm: 142}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_select}
+    args: [int n, compat_ulong_t __user *inp, compat_ulong_t __user *outp, compat_ulong_t __user *exp, struct old_timeval32
+        __user *tvp]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: pselect6
+    review: derived
+    evidence: designed
+  arm_fadvise64_64:
+    nr: {arm: 270}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_aarch32_fadvise64_64}
+    args: [int fd, int advice, u32 offset_lo, u32 offset_hi, u32 len_lo, u32 len_hi]
+    android: {arm: allow/allow}
+    bionic: [__arm_fadvise64_64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  arm_sync_file_range:
+    nr: {arm: 341}
+    since_gki: '6.12'
+    entry: {arm: compat_sys_aarch32_sync_file_range2}
+    args: []
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  close:
+    nr: {arm64: 57, arm: 6}
+    since_gki: '5.4'
+    entry: {arm64: sys_close, arm: sys_close}
+    args: [unsigned int fd]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__close]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  close_range:
+    nr: {arm64: 436, arm: 436}
+    since_gki: '5.10'
+    entry: {arm64: sys_close_range, arm: sys_close_range}
+    args: [unsigned int fd, unsigned int max_fd, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [close_range]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  copy_file_range:
+    nr: {arm64: 285, arm: 391}
+    since_gki: '5.4'
+    entry: {arm64: sys_copy_file_range, arm: sys_copy_file_range}
+    args: [int fd_in, loff_t __user *off_in, int fd_out, loff_t __user *off_out, size_t len, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [copy_file_range]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  dup:
+    nr: {arm64: 23, arm: 41}
+    since_gki: '5.4'
+    entry: {arm64: sys_dup, arm: sys_dup}
+    args: [unsigned int fildes]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__dup]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  dup2:
+    nr: {arm: 63}
+    since_gki: '5.4'
+    entry: {arm: sys_dup2}
+    args: [unsigned int oldfd, unsigned int newfd]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: dup3
+    review: derived
+    evidence: designed
+  dup3:
+    nr: {arm64: 24, arm: 358}
+    since_gki: '5.4'
+    entry: {arm64: sys_dup3, arm: sys_dup3}
+    args: [unsigned int oldfd, unsigned int newfd, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__dup3]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  epoll_create:
+    nr: {arm: 250}
+    since_gki: '5.4'
+    entry: {arm: sys_epoll_create}
+    args: [int size]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: epoll_create1
+    review: derived
+    evidence: designed
+  epoll_create1:
+    nr: {arm64: 20, arm: 357}
+    since_gki: '5.4'
+    entry: {arm64: sys_epoll_create1, arm: sys_epoll_create1}
+    args: [int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__epoll_create1]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  epoll_ctl:
+    nr: {arm64: 21, arm: 251}
+    since_gki: '5.4'
+    entry: {arm64: sys_epoll_ctl, arm: sys_epoll_ctl}
+    args: [int epfd, int op, int fd, struct epoll_event __user *event]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [epoll_ctl]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  epoll_pwait:
+    nr: {arm64: 22, arm: 346}
+    since_gki: '5.4'
+    entry: {arm64: sys_epoll_pwait, arm: compat_sys_epoll_pwait}
+    args: [int epfd, struct epoll_event __user *events, int maxevents, int timeout, const sigset_t __user *sigmask, size_t
+        sigsetsize]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__epoll_pwait]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  epoll_pwait2:
+    nr: {arm64: 441, arm: 441}
+    since_gki: '5.15'
+    entry: {arm64: sys_epoll_pwait2, arm: compat_sys_epoll_pwait2}
+    args: [int epfd, struct epoll_event __user *events, int maxevents, const struct __kernel_timespec __user *timeout, const
+        sigset_t __user *sigmask, size_t sigsetsize]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__epoll_pwait2]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  epoll_wait:
+    nr: {arm: 252}
+    since_gki: '5.4'
+    entry: {arm: sys_epoll_wait}
+    args: [int epfd, struct epoll_event __user *events, int maxevents, int timeout]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: epoll_pwait
+    review: derived
+    evidence: designed
+  eventfd:
+    nr: {arm: 351}
+    since_gki: '5.4'
+    entry: {arm: sys_eventfd}
+    args: [unsigned int count]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: eventfd2
+    review: derived
+    evidence: designed
+  eventfd2:
+    nr: {arm64: 19, arm: 356}
+    since_gki: '5.4'
+    entry: {arm64: sys_eventfd2, arm: sys_eventfd2}
+    args: [unsigned int count, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__eventfd]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fadvise64:
+    nr: {arm64: 223}
+    since_gki: '5.4'
+    entry: {arm64: sys_fadvise64_64}
+    args: [int fd, loff_t offset, loff_t len, int advice]
+    android: {arm64: allow/allow}
+    bionic: [__fadvise64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fallocate:
+    nr: {arm64: 47, arm: 352}
+    since_gki: '5.4'
+    entry: {arm64: sys_fallocate, arm: compat_sys_aarch32_fallocate}
+    args: [int fd, int mode, loff_t offset, loff_t len]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [fallocate, fallocate64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fanotify_init:
+    nr: {arm64: 262, arm: 367}
+    since_gki: '5.4'
+    entry: {arm64: sys_fanotify_init, arm: sys_fanotify_init}
+    args: [unsigned int flags, unsigned int event_f_flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SYS_ADMIN', 'kconfig:CONFIG_FANOTIFY']
+      note: Unprivileged fanotify needs FAN_REPORT_FID (5.13+).
+    review: derived
+    evidence: designed
+  fanotify_mark:
+    nr: {arm64: 263, arm: 368}
+    since_gki: '5.4'
+    entry: {arm64: sys_fanotify_mark, arm: compat_sys_fanotify_mark}
+    args: [int fanotify_fd, unsigned int flags, u64 mask, int fd, const char __user *pathname]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SYS_ADMIN', 'kconfig:CONFIG_FANOTIFY']
+      note: Unprivileged fanotify needs FAN_REPORT_FID (5.13+).
+    review: derived
+    evidence: designed
+  fcntl:
+    nr: {arm64: 25, arm: 55}
+    since_gki: '5.4'
+    entry: {arm64: sys_fcntl, arm: compat_sys_fcntl}
+    args: [unsigned int fd, unsigned int cmd, unsigned long arg]
+    android: {arm64: allow/allow, arm: allow/block}
+    bionic: [__fcntl]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fcntl64:
+    nr: {arm: 221}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_fcntl64}
+    args: [unsigned int fd, unsigned int cmd, compat_ulong_t arg]
+    android: {arm: allow/allow}
+    bionic: [__fcntl64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fdatasync:
+    nr: {arm64: 83, arm: 148}
+    since_gki: '5.4'
+    entry: {arm64: sys_fdatasync, arm: sys_fdatasync}
+    args: [unsigned int fd]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [fdatasync]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  file_getattr:
+    nr: {arm64: 468, arm: 468}
+    since_gki: '6.18'
+    entry: {arm64: sys_file_getattr, arm: sys_file_getattr}
+    args: [int dfd, const char __user *filename, struct file_attr __user *attr, size_t usize, unsigned int at_flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  file_setattr:
+    nr: {arm64: 469, arm: 469}
+    since_gki: '6.18'
+    entry: {arm64: sys_file_setattr, arm: sys_file_setattr}
+    args: [int dfd, const char __user *filename, struct file_attr __user *attr, size_t usize, unsigned int at_flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  flock:
+    nr: {arm64: 32, arm: 143}
+    since_gki: '5.4'
+    entry: {arm64: sys_flock, arm: sys_flock}
+    args: [unsigned int fd, unsigned int cmd]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [flock]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fsync:
+    nr: {arm64: 82, arm: 118}
+    since_gki: '5.4'
+    entry: {arm64: sys_fsync, arm: sys_fsync}
+    args: [unsigned int fd]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [fsync]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  ftruncate:
+    nr: {arm64: 46, arm: 93}
+    since_gki: '5.4'
+    entry: {arm64: sys_ftruncate, arm: compat_sys_ftruncate}
+    args: [unsigned int fd, off_t length]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [ftruncate, ftruncate64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  ftruncate64:
+    nr: {arm: 194}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_aarch32_ftruncate64}
+    args: []
+    android: {arm: allow/allow}
+    bionic: [ftruncate64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getdents:
+    nr: {arm: 141}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_getdents}
+    args: [unsigned int fd, struct compat_linux_dirent __user *dirent, unsigned int count]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: getdents64
+    review: derived
+    evidence: designed
+  getdents64:
+    nr: {arm64: 61, arm: 217}
+    since_gki: '5.4'
+    entry: {arm64: sys_getdents64, arm: sys_getdents64}
+    args: [unsigned int fd, struct linux_dirent64 __user *dirent, unsigned int count]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__getdents64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  inotify_add_watch:
+    nr: {arm64: 27, arm: 317}
+    since_gki: '5.4'
+    entry: {arm64: sys_inotify_add_watch, arm: sys_inotify_add_watch}
+    args: [int fd, const char __user *path, u32 mask]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [inotify_add_watch]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  inotify_init:
+    nr: {arm: 316}
+    since_gki: '5.4'
+    entry: {arm: sys_inotify_init}
+    args: []
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: inotify_init1
+    review: derived
+    evidence: designed
+  inotify_init1:
+    nr: {arm64: 26, arm: 360}
+    since_gki: '5.4'
+    entry: {arm64: sys_inotify_init1, arm: sys_inotify_init1}
+    args: [int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [inotify_init1]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  inotify_rm_watch:
+    nr: {arm64: 28, arm: 318}
+    since_gki: '5.4'
+    entry: {arm64: sys_inotify_rm_watch, arm: sys_inotify_rm_watch}
+    args: [int fd, __s32 wd]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [inotify_rm_watch]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  ioctl:
+    nr: {arm64: 29, arm: 54}
+    since_gki: '5.4'
+    entry: {arm64: sys_ioctl, arm: compat_sys_ioctl}
+    args: [unsigned int fd, unsigned int cmd, unsigned long arg]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__ioctl]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  lseek:
+    nr: {arm64: 62, arm: 19}
+    since_gki: '5.4'
+    entry: {arm64: sys_lseek, arm: compat_sys_lseek}
+    args: [unsigned int fd, off_t offset, unsigned int whence]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [lseek, lseek64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  name_to_handle_at:
+    nr: {arm64: 264, arm: 370}
+    since_gki: '5.4'
+    entry: {arm64: sys_name_to_handle_at, arm: sys_name_to_handle_at}
+    args: [int dfd, const char __user *name, struct file_handle __user *handle, void __user *mnt_id, int flag]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  open_by_handle_at:
+    nr: {arm64: 265, arm: 371}
+    since_gki: '5.4'
+    entry: {arm64: sys_open_by_handle_at, arm: compat_sys_open_by_handle_at}
+    args: [int mountdirfd, struct file_handle __user *handle, int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: denied
+      errno: EPERM
+      reason: capability
+      gated_by: ['cap:CAP_DAC_READ_SEARCH']
+    review: derived
+    evidence: designed
+  pipe:
+    nr: {arm: 42}
+    since_gki: '5.4'
+    entry: {arm: sys_pipe}
+    args: [int __user *fildes]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: pipe2
+    review: derived
+    evidence: designed
+  pipe2:
+    nr: {arm64: 59, arm: 359}
+    since_gki: '5.4'
+    entry: {arm64: sys_pipe2, arm: sys_pipe2}
+    args: [int __user *fildes, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__pipe2]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  poll:
+    nr: {arm: 168}
+    since_gki: '5.4'
+    entry: {arm: sys_poll}
+    args: [struct pollfd __user *ufds, unsigned int nfds, int timeout]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: ppoll
+    review: derived
+    evidence: designed
+  ppoll:
+    nr: {arm64: 73, arm: 336}
+    since_gki: '5.4'
+    entry: {arm64: sys_ppoll, arm: compat_sys_ppoll_time32}
+    args: [struct pollfd __user *, unsigned int, struct __kernel_timespec __user *, const sigset_t __user *, size_t]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__ppoll]
+    andy: {mode: native}
+    y2038: ppoll_time64
+    review: derived
+    evidence: designed
+  ppoll_time64:
+    nr: {arm: 414}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_ppoll_time64}
+    args: [struct pollfd __user *ufds, unsigned int nfds, struct __kernel_timespec __user *tsp, const compat_sigset_t __user
+        *sigmask, compat_size_t sigsetsize]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pread64:
+    nr: {arm64: 67, arm: 180}
+    since_gki: '5.4'
+    entry: {arm64: sys_pread64, arm: compat_sys_aarch32_pread64}
+    args: [unsigned int fd, char __user *buf, size_t count, loff_t pos]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [pread, pread64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  preadv:
+    nr: {arm64: 69, arm: 361}
+    since_gki: '5.4'
+    entry: {arm64: sys_preadv, arm: compat_sys_preadv}
+    args: [unsigned long fd, const struct iovec __user *vec, unsigned long vlen, unsigned long pos_l, unsigned long pos_h]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__preadv64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  preadv2:
+    nr: {arm64: 286, arm: 392}
+    since_gki: '5.4'
+    entry: {arm64: sys_preadv2, arm: compat_sys_preadv2}
+    args: [unsigned long fd, const struct iovec __user *vec, unsigned long vlen, unsigned long pos_l, unsigned long pos_h,
+      rwf_t flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__preadv64v2]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pselect6:
+    nr: {arm64: 72, arm: 335}
+    since_gki: '5.4'
+    entry: {arm64: sys_pselect6, arm: compat_sys_pselect6_time32}
+    args: [int, fd_set __user *, fd_set __user *, fd_set __user *, struct __kernel_timespec __user *, void __user *]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__pselect6]
+    andy: {mode: native}
+    y2038: pselect6_time64
+    review: derived
+    evidence: designed
+  pselect6_time64:
+    nr: {arm: 413}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_pselect6_time64}
+    args: [int n, compat_ulong_t __user *inp, compat_ulong_t __user *outp, compat_ulong_t __user *exp, struct __kernel_timespec
+        __user *tsp, void __user *sig]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pwrite64:
+    nr: {arm64: 68, arm: 181}
+    since_gki: '5.4'
+    entry: {arm64: sys_pwrite64, arm: compat_sys_aarch32_pwrite64}
+    args: [unsigned int fd, const char __user *buf, size_t count, loff_t pos]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [pwrite, pwrite64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pwritev:
+    nr: {arm64: 70, arm: 362}
+    since_gki: '5.4'
+    entry: {arm64: sys_pwritev, arm: compat_sys_pwritev}
+    args: [unsigned long fd, const struct iovec __user *vec, unsigned long vlen, unsigned long pos_l, unsigned long pos_h]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__pwritev64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pwritev2:
+    nr: {arm64: 287, arm: 393}
+    since_gki: '5.4'
+    entry: {arm64: sys_pwritev2, arm: compat_sys_pwritev2}
+    args: [unsigned long fd, const struct iovec __user *vec, unsigned long vlen, unsigned long pos_l, unsigned long pos_h,
+      rwf_t flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__pwritev64v2]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  read:
+    nr: {arm64: 63, arm: 3}
+    since_gki: '5.4'
+    entry: {arm64: sys_read, arm: sys_read}
+    args: [unsigned int fd, char __user *buf, size_t count]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [read]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  readahead:
+    nr: {arm64: 213, arm: 225}
+    since_gki: '5.4'
+    entry: {arm64: sys_readahead, arm: compat_sys_aarch32_readahead}
+    args: [int fd, loff_t offset, size_t count]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [readahead]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  readv:
+    nr: {arm64: 65, arm: 145}
+    since_gki: '5.4'
+    entry: {arm64: sys_readv, arm: sys_readv}
+    args: [unsigned long fd, const struct iovec __user *vec, unsigned long vlen]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [readv]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sendfile:
+    nr: {arm64: 71, arm: 187}
+    since_gki: '5.4'
+    entry: {arm64: sys_sendfile64, arm: compat_sys_sendfile}
+    args: [int out_fd, int in_fd, loff_t __user *offset, size_t count]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sendfile, sendfile64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sendfile64:
+    nr: {arm: 239}
+    since_gki: '5.4'
+    entry: {arm: sys_sendfile64}
+    args: [int out_fd, int in_fd, loff_t __user *offset, size_t count]
+    android: {arm: allow/allow}
+    bionic: [sendfile64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  splice:
+    nr: {arm64: 76, arm: 340}
+    since_gki: '5.4'
+    entry: {arm64: sys_splice, arm: sys_splice}
+    args: [int fd_in, loff_t __user *off_in, int fd_out, loff_t __user *off_out, size_t len, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [splice]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sync_file_range:
+    nr: {arm64: 84}
+    since_gki: '5.4'
+    entry: {arm64: sys_sync_file_range}
+    args: [int fd, loff_t offset, loff_t nbytes, unsigned int flags]
+    android: {arm64: allow/allow}
+    bionic: [sync_file_range]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sync_file_range2:
+    nr: {arm: 341}
+    since_gki: '5.4'
+    entry: {arm: ''}
+    args: []
+    android: {arm: allow/allow}
+    bionic: [__sync_file_range2]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  tee:
+    nr: {arm64: 77, arm: 342}
+    since_gki: '5.4'
+    entry: {arm64: sys_tee, arm: sys_tee}
+    args: [int fdin, int fdout, size_t len, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [tee]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  truncate:
+    nr: {arm64: 45, arm: 92}
+    since_gki: '5.4'
+    entry: {arm64: sys_truncate, arm: compat_sys_truncate}
+    args: [const char __user *path, long length]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [truncate, truncate64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  truncate64:
+    nr: {arm: 193}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_aarch32_truncate64}
+    args: []
+    android: {arm: allow/allow}
+    bionic: [truncate64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  vmsplice:
+    nr: {arm64: 75, arm: 343}
+    since_gki: '5.4'
+    entry: {arm64: sys_vmsplice, arm: sys_vmsplice}
+    args: [int fd, const struct iovec __user *iov, unsigned long nr_segs, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [vmsplice]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  write:
+    nr: {arm64: 64, arm: 4}
+    since_gki: '5.4'
+    entry: {arm64: sys_write, arm: sys_write}
+    args: [unsigned int fd, const char __user *buf, size_t count]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [write]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  writev:
+    nr: {arm64: 66, arm: 146}
+    since_gki: '5.4'
+    entry: {arm64: sys_writev, arm: sys_writev}
+    args: [unsigned long fd, const struct iovec __user *vec, unsigned long vlen]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [writev]
+    andy: {mode: native}
+    review: derived
+    evidence: designed

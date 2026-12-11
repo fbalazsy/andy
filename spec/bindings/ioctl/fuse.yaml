@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/fuse.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: FUSE ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  FUSE: every command of the upstream UAPI header and its andy contract.
+family: fuse
+device: /dev/fuse
+commands:
+  FUSE_DEV_IOC_CLONE:
+    kind: ioctl
+    dir: read
+    type: FUSE_DEV_IOC_MAGIC
+    nr: '0'
+    arg: uint32_t
+    andy: {mode: native, note: Mounting requires the supervisor; FUSE servers inside the namespace work once mounted.}
+    review: derived
+  FUSE_DEV_IOC_BACKING_OPEN:
+    kind: ioctl
+    dir: write
+    type: FUSE_DEV_IOC_MAGIC
+    nr: '1'
+    arg: struct fuse_backing_map
+    andy: {mode: native, note: Mounting requires the supervisor; FUSE servers inside the namespace work once mounted.}
+    review: derived
+  FUSE_DEV_IOC_BACKING_CLOSE:
+    kind: ioctl
+    dir: write
+    type: FUSE_DEV_IOC_MAGIC
+    nr: '2'
+    arg: uint32_t
+    andy: {mode: native, note: Mounting requires the supervisor; FUSE servers inside the namespace work once mounted.}
+    review: derived
+  FUSE_DEV_IOC_SYNC_INIT:
+    kind: ioctl
+    dir: none
+    type: FUSE_DEV_IOC_MAGIC
+    nr: '3'
+    arg: '-'
+    andy: {mode: native, note: Mounting requires the supervisor; FUSE servers inside the namespace work once mounted.}
+    review: derived

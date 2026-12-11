@@ -76,14 +76,14 @@ pub fn run_bringup_doctor() -> BringupDoctorReport {
         },
     });
 
-    // 3. Android host bridge sockets (andy canonical or omandy legacy)
-    let mcp = ["/run/andy/mcp.sock", "/run/omandy/mcp.sock"]
+    // 3. Android host framework sockets
+    let framework_sock = ["/run/andy/org.andy.Framework"]
         .into_iter()
         .find(|p| Path::new(p).exists());
     checks.push(CheckItem {
-        name: "agent_core_mcp_socket".into(),
-        ok: mcp.is_some(),
-        detail: mcp
+        name: "framework_varlink_socket".into(),
+        ok: framework_sock.is_some(),
+        detail: framework_sock
             .map(|p| format!("live at {p}"))
             .unwrap_or_else(|| "not running yet (expected on Android host)".into()),
     });

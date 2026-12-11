@@ -1,4 +1,4 @@
-//! `andy-universal` — Device-agnostic multi-SoC GPU & VM infrastructure for `andy`.
+//! GPU backend selection, the Venus render server gate (`andy-venus`) and the AVF/pKVM bridge.
 //!
 //! Covers the two hardware tiers beyond Qualcomm Snapdragon KGSL (`refphone`):
 //! 1. **Closed-GPU / ARM Mali Hardware Vulkan Proxy (`venus_gate`)**:
@@ -9,7 +9,7 @@
 //!    (`/data/andy/run/venus.sock`). Zero `libhybris`, zero kernel patches, zero Mesa forks.
 //! 2. **Android AVF / pKVM Backend (`avf_vm` + `vsock_bridge`)**:
 //!    Generates Android 16/17 VirtualizationService `vm_config.json` (`virtio-gpu` Venus +
-//!    `virtio-fs` + `AF_VSOCK`) and bridges `/run/andy/{mcp.sock,linuxd.sock,aaudio-*,camera.sock,wayland-0}`
+//!    `virtio-fs` + `AF_VSOCK`) and bridges `/run/andy/{org.andy.Framework,org.andy.Supervisor,camera.sock,wayland-0}`
 //!    across the hypervisor boundary with live 4 KiB page-diffing `MAP_SHARED` `memfd` +
 //!    `SCM_RIGHTS` file-descriptor virtualization so `andyd`, `andy`, `PipeWire`,
 //!    `PipelineHandlerAndy` (`libcamera`), and unmodified `omamobile` (`omacam`, `omamobile-shell`)

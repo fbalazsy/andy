@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/time.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <time.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: time.h
+functions:
+  asctime: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  asctime_r: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  clock:
+    via: vdso
+    syscalls: [clock_gettime]
+    review: derived
+  clock_getcpuclockid: {via: userspace, review: derived}
+  clock_getres:
+    via: vdso
+    syscalls: [clock_getres]
+    review: derived
+  clock_gettime:
+    via: vdso
+    syscalls: [clock_gettime]
+    review: derived
+  clock_nanosleep:
+    via: direct
+    syscalls: [clock_nanosleep]
+    review: derived
+  clock_settime:
+    via: direct
+    syscalls: [clock_settime]
+    review: derived
+  ctime: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  ctime_r: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  daylight: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  difftime: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getdate:
+    via: libc-composite
+    syscalls: [openat, read]
+    review: derived
+  gmtime: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  gmtime_r: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  localtime: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  localtime_r: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  mktime: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  nanosleep:
+    via: libc-composite
+    syscalls: [clock_nanosleep]
+    review: derived
+  posix_trace_attr_getclockres: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_attr_getcreatetime: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_attr_getgenversion: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_attr_getname: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_attr_setname: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strftime: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strftime_l: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strptime: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  time:
+    via: vdso
+    syscalls: [clock_gettime]
+    review: derived
+  timer_delete:
+    via: direct
+    syscalls: [timer_delete]
+    review: derived
+  timer_getoverrun:
+    via: direct
+    syscalls: [timer_getoverrun]
+    review: derived
+  timer_gettime:
+    via: direct
+    syscalls: [timer_gettime]
+    review: derived
+  timer_settime:
+    via: direct
+    syscalls: [timer_settime]
+    review: derived
+  timezone: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  tzname: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  tzset: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}

@@ -3,11 +3,11 @@ name = "andy-universal"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Device-agnostic GPU & VM infrastructure for andy: Closed-GPU/Mali Venus Vulkan proxy gate + Android AVF/pKVM AF_VSOCK & SCM_RIGHTS multiplexer"
+description = "andy-venus: Venus Vulkan render server gate, GPU backend selection and AVF/pKVM AF_VSOCK bridge"
 
 [[bin]]
-name = "andy-universal"
-path = "src/bin/andy-universal.rs"
+name = "andy-venus"
+path = "src/bin/andy-venus.rs"
 
 [dependencies]
 libc = "0.2"

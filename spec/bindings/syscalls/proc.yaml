@@ -1,0 +1,306 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/proc.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Process and thread lifecycle system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Process and thread lifecycle as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: proc
+syscalls:
+  bdflush:
+    nr: {arm: 134}
+    since_gki: '5.4'
+    entry: {arm: sys_ni_syscall}
+    args: []
+    android: {arm: block/block}
+    andy: {mode: denied, errno: ENOSYS, reason: not-implemented, note: Reserved slot; the kernel returns ENOSYS (sys_ni_syscall
+        or CONFIG_USELIB=n in GKI).}
+    review: derived
+    evidence: designed
+  clone:
+    nr: {arm64: 220, arm: 120}
+    since_gki: '5.4'
+    entry: {arm64: sys_clone, arm: sys_clone}
+    args: [unsigned long, unsigned long, int __user *, int __user *, unsigned long]
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  clone3:
+    nr: {arm64: 435, arm: 435}
+    since_gki: '5.4'
+    entry: {arm64: sys_clone3, arm: sys_clone3}
+    args: [struct clone_args __user *uargs, size_t size]
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  execve:
+    nr: {arm64: 221, arm: 11}
+    since_gki: '5.4'
+    entry: {arm64: sys_execve, arm: compat_sys_execve}
+    args: [const char __user *filename, const char __user *const __user *argv, const char __user *const __user *envp]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [execve]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  execveat:
+    nr: {arm64: 281, arm: 387}
+    since_gki: '5.4'
+    entry: {arm64: sys_execveat, arm: compat_sys_execveat}
+    args: [int dfd, const char __user *filename, const char __user *const __user *argv, const char __user *const __user
+        *envp, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  exit:
+    nr: {arm64: 93, arm: 1}
+    since_gki: '5.4'
+    entry: {arm64: sys_exit, arm: sys_exit}
+    args: [int error_code]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__exit]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  exit_group:
+    nr: {arm64: 94, arm: 248}
+    since_gki: '5.4'
+    entry: {arm64: sys_exit_group, arm: sys_exit_group}
+    args: [int error_code]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [_Exit, _exit]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fork:
+    nr: {arm: 2}
+    since_gki: '5.4'
+    entry: {arm: sys_fork}
+    args: []
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: clone
+    review: derived
+    evidence: designed
+  getpgrp:
+    nr: {arm: 65}
+    since_gki: '5.4'
+    entry: {arm: sys_getpgrp}
+    args: []
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getpid:
+    nr: {arm64: 172, arm: 20}
+    since_gki: '5.4'
+    entry: {arm64: sys_getpid, arm: sys_getpid}
+    args: []
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__getpid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getppid:
+    nr: {arm64: 173, arm: 64}
+    since_gki: '5.4'
+    entry: {arm64: sys_getppid, arm: sys_getppid}
+    args: []
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getppid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getsid:
+    nr: {arm64: 156, arm: 147}
+    since_gki: '5.4'
+    entry: {arm64: sys_getsid, arm: sys_getsid}
+    args: [pid_t pid]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getsid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  gettid:
+    nr: {arm64: 178, arm: 224}
+    since_gki: '5.4'
+    entry: {arm64: sys_gettid, arm: sys_gettid}
+    args: []
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pciconfig_iobase:
+    nr: {arm: 271}
+    since_gki: '5.4'
+    entry: {arm: sys_pciconfig_iobase}
+    args: [long which, unsigned long bus, unsigned long devfn]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pciconfig_read:
+    nr: {arm: 272}
+    since_gki: '5.4'
+    entry: {arm: sys_pciconfig_read}
+    args: [unsigned long bus, unsigned long dfn, unsigned long off, unsigned long len, void __user *buf]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pciconfig_write:
+    nr: {arm: 273}
+    since_gki: '5.4'
+    entry: {arm: sys_pciconfig_write}
+    args: [unsigned long bus, unsigned long dfn, unsigned long off, unsigned long len, void __user *buf]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pidfd_getfd:
+    nr: {arm64: 438, arm: 438}
+    since_gki: '5.10'
+    entry: {arm64: sys_pidfd_getfd, arm: sys_pidfd_getfd}
+    args: [int pidfd, int fd, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__pidfd_getfd]
+    andy:
+      mode: native
+      gated_by: ['selinux:process.ptrace']
+      note: Allowed within the session context for same-uid processes (debuggers, crash handlers); never across into Android
+        domains.
+    review: derived
+    evidence: designed
+  pidfd_open:
+    nr: {arm64: 434, arm: 434}
+    since_gki: '5.4'
+    entry: {arm64: sys_pidfd_open, arm: sys_pidfd_open}
+    args: [pid_t pid, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__pidfd_open]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  prctl:
+    nr: {arm64: 167, arm: 172}
+    since_gki: '5.4'
+    entry: {arm64: sys_prctl, arm: sys_prctl}
+    args: [int option, unsigned long arg2, unsigned long arg3, unsigned long arg4, unsigned long arg5]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [prctl]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  recvmmsg_time64:
+    nr: {arm: 417}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_recvmmsg_time64}
+    args: [int fd, struct compat_mmsghdr __user *mmsg, unsigned vlen, unsigned int flags, struct __kernel_timespec __user
+        *timeout]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rseq:
+    nr: {arm64: 293, arm: 398}
+    since_gki: '5.4'
+    entry: {arm64: sys_rseq, arm: sys_rseq}
+    args: [struct rseq __user *rseq, uint32_t rseq_len, int flags, uint32_t sig]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rt_tgsigqueueinfo:
+    nr: {arm64: 240, arm: 363}
+    since_gki: '5.4'
+    entry: {arm64: sys_rt_tgsigqueueinfo, arm: compat_sys_rt_tgsigqueueinfo}
+    args: [pid_t tgid, pid_t pid, int sig, siginfo_t __user *uinfo]
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  set_tid_address:
+    nr: {arm64: 96, arm: 256}
+    since_gki: '5.4'
+    entry: {arm64: sys_set_tid_address, arm: sys_set_tid_address}
+    args: [int __user *tidptr]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__set_tid_address]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  setsid:
+    nr: {arm64: 157, arm: 66}
+    since_gki: '5.4'
+    entry: {arm64: sys_setsid, arm: sys_setsid}
+    args: []
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [setsid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  uselib:
+    nr: {arm: 86}
+    since_gki: '5.4'
+    entry: {arm: sys_uselib}
+    args: [const char __user *library]
+    android: {arm: block/block}
+    andy: {mode: denied, errno: ENOSYS, reason: not-implemented, note: Reserved slot; the kernel returns ENOSYS (sys_ni_syscall
+        or CONFIG_USELIB=n in GKI).}
+    superseded_by: mmap
+    review: derived
+    evidence: designed
+  vfork:
+    nr: {arm: 190}
+    since_gki: '5.4'
+    entry: {arm: sys_vfork}
+    args: []
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    superseded_by: clone
+    review: derived
+    evidence: designed
+  vserver:
+    nr: {arm: 313}
+    since_gki: '5.4'
+    entry: {arm: sys_ni_syscall}
+    args: []
+    android: {arm: block/block}
+    andy: {mode: denied, errno: ENOSYS, reason: not-implemented, note: Reserved slot; the kernel returns ENOSYS (sys_ni_syscall
+        or CONFIG_USELIB=n in GKI).}
+    review: derived
+    evidence: designed
+  wait4:
+    nr: {arm64: 260, arm: 114}
+    since_gki: '5.4'
+    entry: {arm64: sys_wait4, arm: compat_sys_wait4}
+    args: [pid_t pid, int __user *stat_addr, int options, struct rusage __user *ru]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [wait4]
+    andy: {mode: native}
+    superseded_by: waitid
+    review: derived
+    evidence: designed
+  waitid:
+    nr: {arm64: 95, arm: 280}
+    since_gki: '5.4'
+    entry: {arm64: sys_waitid, arm: compat_sys_waitid}
+    args: [int which, pid_t pid, struct siginfo __user *infop, int options, struct rusage __user *ru]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__waitid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed

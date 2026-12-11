@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/schema/naming.schema.yaml#
+$schema: https://json-schema.org/draft/2020-12/schema
+title: andy naming registry
+type: object
+required: [$id, $schema, title, maintainers, description, runtime, contexts, components, identifiers]
+additionalProperties: false
+properties:
+  $id: true
+  $schema: true
+  title: {type: string}
+  maintainers: {type: array, items: {type: string}}
+  description: {type: string}
+  runtime: {type: object}
+  contexts: {type: object}
+  components:
+    type: object
+    propertyNames: {pattern: "^[a-z][a-z0-9-]*$"}
+    additionalProperties:
+      type: object
+      required: [side, description, path]
+      additionalProperties: false
+      properties:
+        side: {enum: [android, session]}
+        description: {type: string}
+        path: {type: string}
+        binary: {type: string}
+        init_service: {type: string}
+        android_module: {type: string}
+        android_package: {type: string}
+        selinux: {type: array, items: {type: string, pattern: "^andy_[a-z_]+$"}}
+        varlink: {type: string}
+        dbus: {type: string}
+        replaces: {type: array, items: {type: string}}
+  identifiers: {type: object}

@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.NetworkManager.Device.Wireless.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.NetworkManager.Device.Wireless projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.NetworkManager.Device.Wireless (NetworkManager 1.52.0).
+interface: org.freedesktop.NetworkManager.Device.Wireless
+standard: NetworkManager 1.52.0
+members:
+  GetAccessPoints:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  GetAllAccessPoints:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  RequestScan:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Scan]
+    review: derived
+  AccessPoints:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  ActiveAccessPoint:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Bitrate: {kind: property, status: planned, review: derived}
+  HwAddress: {kind: property, status: planned, review: derived}
+  LastScan:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Mode:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  PermHwAddress: {kind: property, status: planned, review: derived}
+  WirelessCapabilities:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  AccessPointAdded:
+    kind: signal
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  AccessPointRemoved:
+    kind: signal
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived

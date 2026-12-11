@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/trace.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <trace.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: trace.h
+functions:
+  posix_trace_attr_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_attr_getlogfullpolicy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_attr_getstreamfullpolicy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_attr_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_attr_setinherited: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_attr_setlogfullpolicy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_attr_setstreamfullpolicy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_close: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_eventid_equal: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_eventid_get_name: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_eventset_del: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_eventset_empty: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_eventset_fill: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_eventset_ismember: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_eventtypelist_getnext_id: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_eventtypelist_rewind: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_trace_get_attr: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_get_filter: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_get_status: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_open: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_rewind: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_set_filter: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_start: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_stop: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_trace_trid_eventid_open: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}

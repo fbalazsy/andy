@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/sched.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Scheduling and resource limits system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Scheduling and resource limits as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: sched
+syscalls:
+  getpriority:
+    nr: {arm64: 141, arm: 96}
+    since_gki: '5.4'
+    entry: {arm64: sys_getpriority, arm: sys_getpriority}
+    args: [int which, int who]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__getpriority]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getrlimit:
+    nr: {arm64: 163}
+    since_gki: '5.4'
+    entry: {arm64: sys_getrlimit}
+    args: [unsigned int resource, struct rlimit __user *rlim]
+    android: {arm64: allow/allow}
+    bionic: [getrlimit, getrlimit64]
+    andy: {mode: native}
+    superseded_by: prlimit64
+    review: derived
+    evidence: designed
+  ioprio_get:
+    nr: {arm64: 31, arm: 315}
+    since_gki: '5.4'
+    entry: {arm64: sys_ioprio_get, arm: sys_ioprio_get}
+    args: [int which, int who]
+    android: {arm64: allow/allow, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  ioprio_set:
+    nr: {arm64: 30, arm: 314}
+    since_gki: '5.4'
+    entry: {arm64: sys_ioprio_set, arm: sys_ioprio_set}
+    args: [int which, int who, int ioprio]
+    android: {arm64: allow/allow, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SYS_NICE']
+      note: Raising priority above the cgroup limits needs CAP_SYS_NICE; foreground boosting is done by the supervisor through
+        the cgroup v2 top-app handoff.
+    review: derived
+    evidence: designed
+  nice:
+    nr: {arm: 34}
+    since_gki: '5.4'
+    entry: {arm: sys_nice}
+    args: [int increment]
+    android: {arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SYS_NICE']
+      note: Raising priority above the cgroup limits needs CAP_SYS_NICE; foreground boosting is done by the supervisor through
+        the cgroup v2 top-app handoff.
+    superseded_by: setpriority
+    review: derived
+    evidence: designed
+  prlimit64:
+    nr: {arm64: 261, arm: 369}
+    since_gki: '5.4'
+    entry: {arm64: sys_prlimit64, arm: sys_prlimit64}
+    args: [pid_t pid, unsigned int resource, const struct rlimit64 __user *new_rlim, struct rlimit64 __user *old_rlim]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [prlimit, prlimit64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sched_get_priority_max:
+    nr: {arm64: 125, arm: 159}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_get_priority_max, arm: sys_sched_get_priority_max}
+    args: [int policy]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_get_priority_max]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sched_get_priority_min:
+    nr: {arm64: 126, arm: 160}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_get_priority_min, arm: sys_sched_get_priority_min}
+    args: [int policy]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_get_priority_min]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sched_getaffinity:
+    nr: {arm64: 123, arm: 242}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_getaffinity, arm: compat_sys_sched_getaffinity}
+    args: [pid_t pid, unsigned int len, unsigned long __user *user_mask_ptr]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__sched_getaffinity]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sched_getattr:
+    nr: {arm64: 275, arm: 381}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_getattr, arm: sys_sched_getattr}
+    args: [pid_t pid, struct sched_attr __user *attr, unsigned int size, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_getattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sched_getparam:
+    nr: {arm64: 121, arm: 155}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_getparam, arm: sys_sched_getparam}
+    args: [pid_t pid, struct sched_param __user *param]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_getparam]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sched_getscheduler:
+    nr: {arm64: 120, arm: 157}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_getscheduler, arm: sys_sched_getscheduler}
+    args: [pid_t pid]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_getscheduler]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sched_rr_get_interval:
+    nr: {arm64: 127, arm: 161}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_rr_get_interval, arm: sys_sched_rr_get_interval_time32}
+    args: [pid_t pid, struct __kernel_timespec __user *interval]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_rr_get_interval]
+    andy: {mode: native}
+    y2038: sched_rr_get_interval_time64
+    review: derived
+    evidence: designed
+  sched_rr_get_interval_time64:
+    nr: {arm: 423}
+    since_gki: '5.4'
+    entry: {arm: sys_sched_rr_get_interval}
+    args: [pid_t pid, struct __kernel_timespec __user *interval]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sched_setaffinity:
+    nr: {arm64: 122, arm: 241}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_setaffinity, arm: compat_sys_sched_setaffinity}
+    args: [pid_t pid, unsigned int len, unsigned long __user *user_mask_ptr]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_setaffinity]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sched_setattr:
+    nr: {arm64: 274, arm: 380}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_setattr, arm: sys_sched_setattr}
+    args: [pid_t pid, struct sched_attr __user *attr, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_setattr]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SYS_NICE']
+      note: Raising priority above the cgroup limits needs CAP_SYS_NICE; foreground boosting is done by the supervisor through
+        the cgroup v2 top-app handoff.
+    review: derived
+    evidence: designed
+  sched_setparam:
+    nr: {arm64: 118, arm: 154}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_setparam, arm: sys_sched_setparam}
+    args: [pid_t pid, struct sched_param __user *param]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_setparam]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SYS_NICE']
+      note: Raising priority above the cgroup limits needs CAP_SYS_NICE; foreground boosting is done by the supervisor through
+        the cgroup v2 top-app handoff.
+    review: derived
+    evidence: designed
+  sched_setscheduler:
+    nr: {arm64: 119, arm: 156}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_setscheduler, arm: sys_sched_setscheduler}
+    args: [pid_t pid, int policy, struct sched_param __user *param]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_setscheduler]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SYS_NICE']
+      note: Raising priority above the cgroup limits needs CAP_SYS_NICE; foreground boosting is done by the supervisor through
+        the cgroup v2 top-app handoff.
+    review: derived
+    evidence: designed
+  sched_yield:
+    nr: {arm64: 124, arm: 158}
+    since_gki: '5.4'
+    entry: {arm64: sys_sched_yield, arm: sys_sched_yield}
+    args: []
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sched_yield]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  setpriority:
+    nr: {arm64: 140, arm: 97}
+    since_gki: '5.4'
+    entry: {arm64: sys_setpriority, arm: sys_setpriority}
+    args: [int which, int who, int niceval]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [setpriority]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SYS_NICE']
+      note: Raising priority above the cgroup limits needs CAP_SYS_NICE; foreground boosting is done by the supervisor through
+        the cgroup v2 top-app handoff.
+    review: derived
+    evidence: designed
+  setrlimit:
+    nr: {arm64: 164, arm: 75}
+    since_gki: '5.4'
+    entry: {arm64: sys_setrlimit, arm: compat_sys_setrlimit}
+    args: [unsigned int resource, struct rlimit __user *rlim]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [setrlimit, setrlimit64]
+    andy: {mode: native}
+    superseded_by: prlimit64
+    review: derived
+    evidence: designed
+  ugetrlimit:
+    nr: {arm: 191}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_getrlimit}
+    args: [unsigned int resource, struct compat_rlimit __user *rlim]
+    android: {arm: allow/allow}
+    bionic: [getrlimit]
+    andy: {mode: native}
+    superseded_by: prlimit64
+    review: derived
+    evidence: designed

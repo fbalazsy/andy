@@ -1,13 +1,13 @@
 //! PAM (`sudo`) and `polkit` hardware TEE biometric authenticator.
 
-use crate::mcp_client::McpApprovalClient;
-use crate::protocol::canonical_arguments;
+use crate::client::AuthClient;
+use crate::protocol::{canonical_arguments, Challenge};
 use crate::verify::{ApprovalError, TeeApprovalVerifier};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthService {
@@ -17,7 +17,7 @@ pub enum AuthService {
 }
 
 impl AuthService {
-    pub fn tool_name(self) -> &'static str {
+    pub fn scope(self) -> &'static str {
         match self {
             Self::Sudo => "linux.sudo.authorize",
             Self::Polkit => "linux.polkit.authorize",
@@ -84,23 +84,23 @@ struct GraceKey {
     pid: u32,
 }
 
-/// Combines `McpApprovalClient`, local ECDSA P-256 `TeeApprovalVerifier`, and an optional
-/// hardware-bound short-lived session grace cache (default `Duration::ZERO` = strict per-action).
-/// Call `invalidate_grace_cache()` immediately on screen-lock / suspend events.
+/// Combines `AuthClient`, the local `TeeApprovalVerifier` and an optional
+/// short-lived grace cache (default `Duration::ZERO`: every action is confirmed).
+/// Call `invalidate_grace_cache()` on screen lock and suspend.
 pub struct PamPolkitAuthenticator {
-    client: Arc<McpApprovalClient>,
+    client: Arc<AuthClient>,
     verifier: Arc<TeeApprovalVerifier>,
     grace_ttl: Duration,
     grace_cache: Mutex<HashMap<GraceKey, (String, Instant)>>,
 }
 
 impl PamPolkitAuthenticator {
-    pub fn new(client: Arc<McpApprovalClient>, verifier: Arc<TeeApprovalVerifier>) -> Self {
+    pub fn new(client: Arc<AuthClient>, verifier: Arc<TeeApprovalVerifier>) -> Self {
         Self::with_grace(client, verifier, Duration::ZERO)
     }
 
     pub fn with_grace(
-        client: Arc<McpApprovalClient>,
+        client: Arc<AuthClient>,
         verifier: Arc<TeeApprovalVerifier>,
         grace_ttl: Duration,
     ) -> Self {
@@ -120,13 +120,14 @@ impl PamPolkitAuthenticator {
             .clear();
     }
 
-    /// Executes the complete end-to-end hardware fingerprint authorization flow:
-    /// 1. If `grace_ttl > 0`, checks whether `(service, user, tty, pid)` holds an unexpired
-    ///    hardware-verified token from a recent BiometricPrompt approval.
-    /// 2. Builds canonical JSON payload bound to user/service/command/pid/nonce.
-    /// 3. Calls `OmandyAndyBridge` `phone.approval.request` over `/run/omandy/mcp.sock`.
-    /// 4. Verifies the returned ASN.1 DER ECDSA P-256 signature against the pinned TEE key.
-    /// 5. Enforces challenge expiry, payload hash match, and single-use replay protection.
+    /// Authorises one request:
+    /// 1. with a non-zero grace period, reuses a recent confirmation for the
+    ///    same `(service, user, tty, pid)`;
+    /// 2. builds a fresh challenge bound to the canonical request arguments;
+    /// 3. asks for confirmation with `org.andy.Auth.Confirm`;
+    /// 4. verifies expiry, single use, signing key and signature locally.
+    ///
+    /// Returns the challenge nonce.
     pub fn authorize(&self, req: &AuthRequest) -> Result<String, ApprovalError> {
         let gkey = GraceKey {
             service: req.service.label(),
@@ -144,27 +145,21 @@ impl PamPolkitAuthenticator {
             }
         }
 
-        let tool = req.service.tool_name();
-        let args = req.to_arguments_json();
-        let canonical = canonical_arguments(&args);
-        let summary = req.human_summary();
-
-        let outcome = self
-            .client
-            .request_biometric_approval(tool, &args, &summary)?;
-        self.verifier
-            .verify_and_consume(&outcome.challenge, &outcome.signed, tool, &canonical)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let canonical = canonical_arguments(&req.to_arguments_json());
+        let ttl = self.client.timeout().as_secs().max(1) as i64;
+        let challenge = Challenge::new(req.service.scope(), &canonical, now, ttl);
+        let confirmation = self.client.confirm(&req.human_summary(), Some(&req.command), &challenge.encode())?;
+        let done = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        self.verifier.verify_and_consume(&challenge, &confirmation, done)?;
 
         if !self.grace_ttl.is_zero() {
             let mut cache = self.grace_cache.lock().unwrap_or_else(|e| e.into_inner());
             cache.insert(
                 gkey,
-                (
-                    outcome.challenge.challenge_id.clone(),
-                    Instant::now() + self.grace_ttl,
-                ),
+                (challenge.nonce.clone(), Instant::now() + self.grace_ttl),
             );
         }
-        Ok(outcome.challenge.challenge_id)
+        Ok(challenge.nonce)
     }
 }

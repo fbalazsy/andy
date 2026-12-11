@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/wchar.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <wchar.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: wchar.h
+functions:
+  getwchar: {via: userspace, review: derived}
+  mbrlen: {via: userspace, review: derived}
+  mbrtowc: {via: userspace, review: derived}
+  mbsinit: {via: userspace, review: derived}
+  mbsnrtowcs: {via: userspace, review: derived}
+  mbsrtowcs: {via: userspace, review: derived}
+  putwchar: {via: userspace, review: derived}
+  wcpcpy: {via: userspace, review: derived}
+  wcpncpy: {via: userspace, review: derived}
+  wcrtomb: {via: userspace, review: derived}
+  wcscasecmp: {via: userspace, review: derived}
+  wcscasecmp_l: {via: userspace, review: derived}
+  wcscat: {via: userspace, review: derived}
+  wcschr: {via: userspace, review: derived}
+  wcscmp: {via: userspace, review: derived}
+  wcscoll: {via: userspace, review: derived}
+  wcscoll_l: {via: userspace, review: derived}
+  wcscpy: {via: userspace, review: derived}
+  wcscspn: {via: userspace, review: derived}
+  wcsdup: {via: userspace, review: derived}
+  wcsftime: {via: userspace, review: derived}
+  wcslen: {via: userspace, review: derived}
+  wcsncasecmp: {via: userspace, review: derived}
+  wcsncasecmp_l: {via: userspace, review: derived}
+  wcsncat: {via: userspace, review: derived}
+  wcsncmp: {via: userspace, review: derived}
+  wcsncpy: {via: userspace, review: derived}
+  wcsnlen: {via: userspace, review: derived}
+  wcsnrtombs: {via: userspace, review: derived}
+  wcspbrk: {via: userspace, review: derived}
+  wcsrchr: {via: userspace, review: derived}
+  wcsrtombs: {via: userspace, review: derived}
+  wcsspn: {via: userspace, review: derived}
+  wcsstr: {via: userspace, review: derived}
+  wcstod: {via: userspace, review: derived}
+  wcstof: {via: userspace, review: derived}
+  wcstok: {via: userspace, review: derived}
+  wcstol: {via: userspace, review: derived}
+  wcstold: {via: userspace, review: derived}
+  wcstoll: {via: userspace, review: derived}
+  wcstoul: {via: userspace, review: derived}
+  wcstoull: {via: userspace, review: derived}
+  wcswidth: {via: userspace, review: derived}
+  wcsxfrm: {via: userspace, review: derived}
+  wcsxfrm_l: {via: userspace, review: derived}
+  wcwidth: {via: userspace, review: derived}
+  wmemchr: {via: userspace, review: derived}
+  wmemcmp: {via: userspace, review: derived}
+  wmemcpy: {via: userspace, review: derived}
+  wmemmove: {via: userspace, review: derived}
+  wmemset: {via: userspace, review: derived}

@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Display.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Panel brightness, orientation and output transform
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Panel state owned by Android DisplayManager/WindowManager. Brightness is
+  projected onto logind Session.SetBrightness, the accelerometer onto
+  iio-sensor-proxy.
+interface: org.andy.Display
+version: 1
+android: [android.hardware.display.DisplayManager, android.provider.Settings.System, android.view.Surface]
+linux:
+  - {kind: dbus, name: org.freedesktop.login1.Session, standard: systemd 258}
+  - {kind: dbus, name: net.hadess.SensorProxy, standard: iio-sensor-proxy 3.7}
+types:
+  Orientation:
+    enum: [undefined, normal, bottom_up, left_up, right_up]
+  Transform:
+    enum: [normal, rotate_90, rotate_180, rotate_270]
+  DisplayKind:
+    enum: [internal, external, virtual, wifi]
+  ColorMode:
+    enum: [natural, boosted, saturated, automatic]
+  PowerState:
+    enum: ['off', doze, 'on']
+  Rect:
+    fields: {left: int, top: int, right: int, bottom: int}
+  DisplayInfo:
+    fields:
+      id: int
+      kind: DisplayKind
+      widthPx: int
+      heightPx: int
+      dpi: int
+      refreshRatesHz: '[]float'
+      hdrSupported: bool
+      wideColorGamut: bool
+      cutoutRects: '[]Rect'
+      roundedCornerRadiusPx: int
+      powerState: PowerState
+  Brightness:
+    fields: {percent: int, current: int, max: int}
+  AppOrientation:
+    fields: {appId: string, orientation: Orientation}
+  Event:
+    fields: {brightness: '?Brightness', orientation: '?Orientation', appOrientation: '?AppOrientation'}
+methods:
+  SetBrightness:
+    description: Sets panel brightness in percent of the panel range.
+    parameters: {percent: int}
+    returns: {brightness: Brightness}
+    android:
+      api: [android.provider.Settings.System#SCREEN_BRIGHTNESS]
+      permission: [android.permission.WRITE_SETTINGS]
+    authorization: none
+    status: implemented
+    replaces: phone.brightness.set
+  SetTransform:
+    description: Sets the transform applied to the session output.
+    parameters: {transform: Transform}
+    android:
+      api: [android.view.Surface#ROTATION_0]
+    authorization: none
+    status: implemented
+    replaces: phone.display.set_transform
+  Monitor:
+    description: Streams state changes. The first reply carries the current state, every further reply one change.
+    returns: {event: Event}
+    streaming: true
+    android:
+      api: [android.hardware.display.DisplayManager#registerDisplayListener, android.hardware.SensorManager#registerListener]
+    authorization: none
+    status: implemented
+  GetInfo:
+    description: Returns geometry, refresh rates, HDR/WCG flags, display cutout rectangles and rounded corner radius for active displays.
+    returns: {displays: '[]DisplayInfo'}
+    android:
+      api: [android.hardware.display.DisplayManager#getDisplays, android.view.Display#getCutout, android.view.Display#getRoundedCorner]
+    authorization: none
+    status: planned
+  SetRefreshRate:
+    description: Sets minimum and peak refresh rate bounds in Hz.
+    parameters: {minHz: float, peakHz: float}
+    android:
+      api: [android.provider.Settings.System#putFloat]
+      permission: [android.permission.WRITE_SETTINGS]
+    authorization: none
+    status: planned
+  SetColorMode:
+    description: Selects the active display color mode.
+    parameters: {mode: ColorMode}
+    android:
+      api: [android.hardware.display.ColorDisplayManager#setColorMode]
+      permission: [android.permission.CONTROL_DISPLAY_COLOR_TRANSFORMS]
+    authorization: none
+    status: planned
+  SetNightLight:
+    description: Enables or disables night display color temperature transform.
+    parameters: {enabled: bool, colorTemperatureK: '?int'}
+    android:
+      api: [android.hardware.display.ColorDisplayManager#setNightDisplayActivated, android.hardware.display.ColorDisplayManager#setNightDisplayColorTemperature]
+      permission: [android.permission.CONTROL_DISPLAY_COLOR_TRANSFORMS]
+    authorization: none
+    status: planned
+  SetExtraDim:
+    description: Enables or disables extra-dim brightness attenuation.
+    parameters: {enabled: bool, intensityPercent: '?int'}
+    android:
+      api: [android.hardware.display.ColorDisplayManager#setReduceBrightColorsActivated]
+      permission: [android.permission.CONTROL_DISPLAY_COLOR_TRANSFORMS]
+    authorization: none
+    status: planned
+  SetAutoBrightness:
+    description: Enables or disables adaptive screen brightness.
+    parameters: {enabled: bool}
+    android:
+      api: [android.provider.Settings.System#putInt]
+      permission: [android.permission.WRITE_SETTINGS]
+    authorization: none
+    status: planned
+  SetPowerState:
+    description: Requests display power state (on, doze, off).
+    parameters: {state: PowerState}
+    android:
+      api: [android.os.PowerManager#goToSleep, android.os.PowerManager#wakeUp]
+      permission: [android.permission.DEVICE_POWER]
+    authorization: none
+    status: planned

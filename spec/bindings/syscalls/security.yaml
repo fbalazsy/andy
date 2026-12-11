@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/security.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Security modules, keys and sandboxing system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Security modules, keys and sandboxing as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: security
+syscalls:
+  add_key:
+    nr: {arm64: 217, arm: 309}
+    since_gki: '5.4'
+    entry: {arm64: sys_add_key, arm: sys_add_key}
+    args: [const char __user *_type, const char __user *_description, const void __user *_payload, size_t plen, key_serial_t
+        destringid]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['selinux:key']
+      note: Session keyrings only; Android keystore is reached through org.andy.Secrets, not the kernel keyring.
+    review: derived
+    evidence: designed
+  keyctl:
+    nr: {arm64: 219, arm: 311}
+    since_gki: '5.4'
+    entry: {arm64: sys_keyctl, arm: compat_sys_keyctl}
+    args: [int cmd, unsigned long arg2, unsigned long arg3, unsigned long arg4, unsigned long arg5]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['selinux:key']
+      note: Session keyrings only; Android keystore is reached through org.andy.Secrets, not the kernel keyring.
+    review: derived
+    evidence: designed
+  landlock_add_rule:
+    nr: {arm64: 445, arm: 445}
+    since_gki: '5.15'
+    entry: {arm64: sys_landlock_add_rule, arm: sys_landlock_add_rule}
+    args: [int ruleset_fd, enum landlock_rule_type rule_type, const void __user *rule_attr, __u32 flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['kconfig:CONFIG_SECURITY_LANDLOCK']
+      note: Available when the GKI enables Landlock (android15-6.6+).
+    review: derived
+    evidence: designed
+  landlock_create_ruleset:
+    nr: {arm64: 444, arm: 444}
+    since_gki: '5.15'
+    entry: {arm64: sys_landlock_create_ruleset, arm: sys_landlock_create_ruleset}
+    args: [const struct landlock_ruleset_attr __user *attr, size_t size, __u32 flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['kconfig:CONFIG_SECURITY_LANDLOCK']
+      note: Available when the GKI enables Landlock (android15-6.6+).
+    review: derived
+    evidence: designed
+  landlock_restrict_self:
+    nr: {arm64: 446, arm: 446}
+    since_gki: '5.15'
+    entry: {arm64: sys_landlock_restrict_self, arm: sys_landlock_restrict_self}
+    args: [int ruleset_fd, __u32 flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['kconfig:CONFIG_SECURITY_LANDLOCK']
+      note: Available when the GKI enables Landlock (android15-6.6+).
+    review: derived
+    evidence: designed
+  lsm_get_self_attr:
+    nr: {arm64: 459, arm: 459}
+    since_gki: '6.12'
+    entry: {arm64: sys_lsm_get_self_attr, arm: sys_lsm_get_self_attr}
+    args: [unsigned int attr, struct lsm_ctx __user *ctx, u32 __user *size, u32 flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['selinux:process.setcurrent']
+    review: derived
+    evidence: designed
+  lsm_list_modules:
+    nr: {arm64: 461, arm: 461}
+    since_gki: '6.12'
+    entry: {arm64: sys_lsm_list_modules, arm: sys_lsm_list_modules}
+    args: [u64 __user *ids, u32 __user *size, u32 flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['selinux:process.setcurrent']
+    review: derived
+    evidence: designed
+  lsm_set_self_attr:
+    nr: {arm64: 460, arm: 460}
+    since_gki: '6.12'
+    entry: {arm64: sys_lsm_set_self_attr, arm: sys_lsm_set_self_attr}
+    args: [unsigned int attr, struct lsm_ctx __user *ctx, u32 size, u32 flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['selinux:process.setcurrent']
+    review: derived
+    evidence: designed
+  memfd_secret:
+    nr: {arm64: 447}
+    since_gki: '5.15'
+    entry: {arm64: sys_memfd_secret}
+    args: [unsigned int flags]
+    android: {arm64: block/block}
+    andy:
+      mode: native
+      gated_by: ['kconfig:CONFIG_SECRETMEM']
+      note: Disabled in GKI; returns ENOSYS.
+    review: derived
+    evidence: designed
+  request_key:
+    nr: {arm64: 218, arm: 310}
+    since_gki: '5.4'
+    entry: {arm64: sys_request_key, arm: sys_request_key}
+    args: [const char __user *_type, const char __user *_description, const char __user *_callout_info, key_serial_t destringid]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['selinux:key']
+      note: Session keyrings only; Android keystore is reached through org.andy.Secrets, not the kernel keyring.
+    review: derived
+    evidence: designed
+  seccomp:
+    nr: {arm64: 277, arm: 383}
+    since_gki: '5.4'
+    entry: {arm64: sys_seccomp, arm: sys_seccomp}
+    args: [unsigned int op, unsigned int flags, void __user *uargs]
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native, note: Linux programs may install their own filters; andy installs none.}
+    review: derived
+    evidence: designed

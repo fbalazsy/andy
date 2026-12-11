@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.login1.Session.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.login1.Session projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.login1.Session (systemd v258).
+interface: org.freedesktop.login1.Session
+standard: systemd v258
+members:
+  Activate: {kind: method, status: planned, review: derived}
+  Lock: {kind: method, status: planned, review: derived}
+  ReleaseControl: {kind: method, status: planned, review: derived}
+  SetClass: {kind: method, status: planned, review: derived}
+  SetDisplay: {kind: method, status: planned, review: derived}
+  SetIdleHint: {kind: method, status: planned, review: derived}
+  SetLockedHint: {kind: method, status: planned, review: derived}
+  SetTTY: {kind: method, status: planned, review: derived}
+  SetType: {kind: method, status: planned, review: derived}
+  TakeControl: {kind: method, status: planned, review: derived}
+  Terminate: {kind: method, status: planned, review: derived}
+  Unlock: {kind: method, status: planned, review: derived}
+  Active: {kind: property, status: planned, review: derived}
+  Audit: {kind: property, status: planned, review: derived}
+  CanIdle: {kind: property, status: planned, review: derived}
+  CanLock: {kind: property, status: planned, review: derived}
+  Class: {kind: property, status: planned, review: derived}
+  Desktop: {kind: property, status: planned, review: derived}
+  Display: {kind: property, status: planned, review: derived}
+  Id: {kind: property, status: planned, review: derived}
+  IdleHint: {kind: property, status: planned, review: derived}
+  IdleSinceHint: {kind: property, status: planned, review: derived}
+  IdleSinceHintMonotonic: {kind: property, status: planned, review: derived}
+  Leader: {kind: property, status: planned, review: derived}
+  LeaderPIDFDId: {kind: property, status: planned, review: derived}
+  LockedHint: {kind: property, status: planned, review: derived}
+  Name: {kind: property, status: planned, review: derived}
+  Remote: {kind: property, status: planned, review: derived}
+  RemoteHost: {kind: property, status: planned, review: derived}
+  RemoteUser: {kind: property, status: planned, review: derived}
+  Scope: {kind: property, status: planned, review: derived}
+  Seat: {kind: property, status: planned, review: derived}
+  Service: {kind: property, status: planned, review: derived}
+  State: {kind: property, status: planned, review: derived}
+  TTY: {kind: property, status: planned, review: derived}
+  Timestamp: {kind: property, status: planned, review: derived}
+  TimestampMonotonic: {kind: property, status: planned, review: derived}
+  Type: {kind: property, status: planned, review: derived}
+  User: {kind: property, status: planned, review: derived}
+  VTNr: {kind: property, status: planned, review: derived}

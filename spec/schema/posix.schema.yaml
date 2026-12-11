@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+$schema: https://json-schema.org/draft/2020-12/schema
+title: andy POSIX.1-2017 binding
+description: |
+  One file per POSIX header. Every interface of POSIX.1-2017 must appear,
+  together with the system calls through which it reaches the kernel.
+allOf: [{$ref: "common.schema.yaml#/$defs/header"}]
+required: [header, functions]
+unevaluatedProperties: false
+properties:
+  $id: true
+  $schema: true
+  title: true
+  maintainers: true
+  description: true
+  header: {type: string}
+  functions:
+    type: object
+    propertyNames: {pattern: "^[A-Za-z_][A-Za-z0-9_]*$"}
+    additionalProperties:
+      type: object
+      required: [via, review]
+      additionalProperties: false
+      properties:
+        via:
+          description: |
+            direct          one-to-one libc system call stub
+            libc-composite  built from several system calls
+            vdso            served by the vDSO, the listed call is the fallback
+            userspace       never enters the kernel
+          enum: [direct, libc-composite, vdso, userspace]
+        syscalls: {type: array, items: {type: string}, minItems: 1}
+        note: {type: string}
+        review: {$ref: "common.schema.yaml#/$defs/review"}
+      allOf:
+        - if: {properties: {via: {enum: [direct, libc-composite, vdso]}}}
+          then: {required: [syscalls]}

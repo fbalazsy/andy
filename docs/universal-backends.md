@@ -18,7 +18,7 @@
 On Mali/PowerVR/Xclipse phones, `/dev/mali0` uses proprietary ioctls unsupported by glibc Mesa, while Android's Bionic userland ships a full hardware Vulkan driver.
 
 - **Zero-idle-RAM activation:** `venus-gate` listens on `/data/andy/run/venus.sock` with 0 child processes until the first authorized client connects, then lazily spawns `virgl_test_server --no-fork --multi-clients --venus --no-virgl` on an internal `0700` socket and reaps it on disconnect.
-- **Access control:** Enforces `SO_PEERCRED` UID allowlist (`{0, 1000, 10500}`) plus SELinux MAC (`andy_venus_host.te`).
+- **Access control:** Enforces `SO_PEERCRED` UID allowlist (`{0, 1000, 10500}`) plus SELinux MAC (`andy_venus.te`).
 - **`SCM_RIGHTS` frame splitting:** Re-splits coalesced `af_unix` header bytes ahead of trailing 1-byte `vtest` `SCM_RIGHTS` FDs (`dma-buf` / `memfd` / `sync_file`) so Mesa `libvulkan_virtio.so` never loses ancillary descriptors.
 
 ---
@@ -27,7 +27,7 @@ On Mali/PowerVR/Xclipse phones, `/dev/mali0` uses proprietary ioctls unsupported
 
 `andy-universal avf-config` generates an Android VirtualizationService `vm_config.json` (`virglrenderer` Venus, `virtio-fs`, `AF_VSOCK` port `7300`).
 
-Because raw `AF_VSOCK` drops `SCM_RIGHTS` file descriptors (breaking Wayland `wl_shm` pools and `OMCA` camera rings), `vsock-host` and `vsock-guest` multiplex `/run/andy/{mcp,linuxd,camera,wayland-0,aaudio}.sock` over per-connection `AF_VSOCK` streams and materialize every `SCM_RIGHTS` FD on the far side as a real `MAP_SHARED` `memfd`:
+Because raw `AF_VSOCK` drops `SCM_RIGHTS` file descriptors (breaking Wayland `wl_shm` pools and `OMCA` camera rings), `vsock-host` and `vsock-guest` multiplex `/run/andy/{org.andy.Framework,org.andy.Supervisor,camera.sock,wayland-0,aaudio.sock}` over per-connection `AF_VSOCK` streams and materialize every `SCM_RIGHTS` FD on the far side as a real `MAP_SHARED` `memfd`:
 
 - **4 KiB page-diffing:** Synchronizes only dirty pages before `wl_surface.commit` and at 2 ms cadence for active `OMCA` camera rings (payload pages first, page `0` seqlock header last with `Ordering::Release`).
 
@@ -39,4 +39,4 @@ Because raw `AF_VSOCK` drops `SCM_RIGHTS` file descriptors (breaking Wayland `wl
 ./backends/verify-universal-backends.sh
 ```
 
-Runs Rust unit tests, executes a 4096-element SPIR-V Vulkan compute shader through `venus-gate` + Mesa `libvulkan_virtio.so` on real GPU hardware, and boots an ARM64 `/dev/kvm` + `vhost-vsock-pci` VM verifying cross-VM `mcp.sock`, `camera.sock` `OMCA`, and `wayland-0` `SCM_RIGHTS` transfers.
+Runs Rust unit tests, executes a 4096-element SPIR-V Vulkan compute shader through `venus-gate` + Mesa `libvulkan_virtio.so` on real GPU hardware, and boots an ARM64 `/dev/kvm` + `vhost-vsock-pci` VM verifying cross-VM `org.andy.Framework`, `camera.sock` `OMCA`, and `wayland-0` `SCM_RIGHTS` transfers.

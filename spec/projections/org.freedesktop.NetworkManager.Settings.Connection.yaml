@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.NetworkManager.Settings.Connection.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.NetworkManager.Settings.Connection projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.NetworkManager.Settings.Connection (NetworkManager 1.52.0).
+interface: org.freedesktop.NetworkManager.Settings.Connection
+standard: NetworkManager 1.52.0
+members:
+  ClearSecrets:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Delete:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Forget]
+    review: derived
+  GetSecrets: {kind: method, status: planned, review: derived}
+  GetSettings:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Save: {kind: method, status: planned, review: derived}
+  Update: {kind: method, status: planned, review: derived}
+  Update2: {kind: method, status: planned, review: derived}
+  UpdateUnsaved: {kind: method, status: planned, review: derived}
+  Filename: {kind: property, status: planned, review: derived}
+  Flags: {kind: property, status: planned, review: derived}
+  Unsaved: {kind: property, status: planned, review: derived}
+  Removed: {kind: signal, status: planned, review: derived}
+  Updated: {kind: signal, status: planned, review: derived}

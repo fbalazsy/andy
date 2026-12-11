@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.NetworkManager.AccessPoint.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.NetworkManager.AccessPoint projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.NetworkManager.AccessPoint (NetworkManager 1.52.0).
+interface: org.freedesktop.NetworkManager.AccessPoint
+standard: NetworkManager 1.52.0
+members:
+  Bandwidth: {kind: property, status: planned, review: derived}
+  Flags:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Scan, org.andy.Network.Monitor]
+    review: derived
+  Frequency:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Scan, org.andy.Network.Monitor]
+    review: derived
+  HwAddress:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Scan, org.andy.Network.Monitor]
+    review: derived
+  LastSeen: {kind: property, status: planned, review: derived}
+  MaxBitrate:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Scan, org.andy.Network.Monitor]
+    review: derived
+  Mode:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Scan, org.andy.Network.Monitor]
+    review: derived
+  RsnFlags:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Scan, org.andy.Network.Monitor]
+    review: derived
+  Ssid:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Scan, org.andy.Network.Monitor]
+    review: derived
+  Strength:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Scan, org.andy.Network.Monitor]
+    review: derived
+  WpaFlags:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Scan, org.andy.Network.Monitor]
+    review: derived

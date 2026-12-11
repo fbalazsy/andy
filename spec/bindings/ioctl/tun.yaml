@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/tun.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: Universal TUN/TAP ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Linux TUN/TAP interface (/dev/net/tun) used by userspace VPN and mesh
+  clients (WireGuard, Tailscale) when permitted by host network policy.
+family: tun
+device: /dev/net/tun
+commands:
+  TUNSETIFF:
+    kind: ioctl
+    dir: write
+    type: "'T'"
+    nr: '202'
+    arg: int
+    andy: {mode: native, note: Attaches a userspace TUN/TAP interface (requires CAP_NET_ADMIN or host VpnService fd).}
+    review: curated
+  TUNGETIFF:
+    kind: ioctl
+    dir: read
+    type: "'T'"
+    nr: '210'
+    arg: unsigned int
+    andy: {mode: native, note: Queries attached TUN/TAP interface flags.}
+    review: curated
+  TUNGETFEATURES:
+    kind: ioctl
+    dir: read
+    type: "'T'"
+    nr: '207'
+    arg: unsigned int
+    andy: {mode: native, note: Queries supported TUN/TAP kernel features.}
+    review: curated

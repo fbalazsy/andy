@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/arch-private.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Architecture-private entry points system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Architecture-private entry points as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: arch-private
+syscalls:
+  ARM_breakpoint:
+    nr: {arm: 983041}
+    since_gki: '5.4'
+    entry: {arm: arm_private}
+    args: [unsigned long arg0, unsigned long arg1, unsigned long arg2]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  ARM_cacheflush:
+    nr: {arm: 983042}
+    since_gki: '5.4'
+    entry: {arm: arm_private}
+    args: [unsigned long arg0, unsigned long arg1, unsigned long arg2]
+    android: {arm: allow/allow}
+    bionic: [cacheflush]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  ARM_get_tls:
+    nr: {arm: 983046}
+    since_gki: '5.4'
+    entry: {arm: arm_private}
+    args: [unsigned long arg0, unsigned long arg1, unsigned long arg2]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  ARM_set_tls:
+    nr: {arm: 983045}
+    since_gki: '5.4'
+    entry: {arm: arm_private}
+    args: [unsigned long arg0, unsigned long arg1, unsigned long arg2]
+    android: {arm: allow/allow}
+    bionic: [__set_tls]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  ARM_usr26:
+    nr: {arm: 983043}
+    since_gki: '5.4'
+    entry: {arm: arm_private}
+    args: [unsigned long arg0, unsigned long arg1, unsigned long arg2]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  ARM_usr32:
+    nr: {arm: 983044}
+    since_gki: '5.4'
+    entry: {arm: arm_private}
+    args: [unsigned long arg0, unsigned long arg1, unsigned long arg2]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed

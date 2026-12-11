@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.ModemManager1.Modem.Voice.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.ModemManager1.Modem.Voice projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.ModemManager1.Modem.Voice (ModemManager 1.24.0).
+interface: org.freedesktop.ModemManager1.Modem.Voice
+standard: ModemManager 1.24.0
+members:
+  CallWaitingQuery:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  CallWaitingSetup:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  CreateCall:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.Dial]
+    review: derived
+  DeleteCall:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  HangupAll:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.HangUp]
+    review: derived
+  HangupAndAccept:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  HoldAndAccept:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  ListCalls:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Transfer:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Calls:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  EmergencyOnly:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  CallAdded:
+    kind: signal
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  CallDeleted:
+    kind: signal
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived

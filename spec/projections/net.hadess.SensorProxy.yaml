@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/net.hadess.SensorProxy.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: net.hadess.SensorProxy projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of net.hadess.SensorProxy (iio-sensor-proxy 3.7).
+interface: net.hadess.SensorProxy
+standard: iio-sensor-proxy 3.7
+members:
+  ClaimAccelerometer:
+    kind: method
+    status: implemented
+    via: [org.andy.Sensors.Claim]
+    review: derived
+  ClaimLight:
+    kind: method
+    status: implemented
+    via: [org.andy.Sensors.Claim]
+    review: derived
+  ClaimProximity:
+    kind: method
+    status: implemented
+    via: [org.andy.Sensors.Claim]
+    review: derived
+  ReleaseAccelerometer:
+    kind: method
+    status: implemented
+    via: [org.andy.Sensors.Release]
+    review: derived
+  ReleaseLight:
+    kind: method
+    status: implemented
+    via: [org.andy.Sensors.Release]
+    review: derived
+  ReleaseProximity:
+    kind: method
+    status: implemented
+    via: [org.andy.Sensors.Release]
+    review: derived
+  AccelerometerOrientation:
+    kind: property
+    status: implemented
+    via: [org.andy.Sensors.GetReadings, org.andy.Display.Monitor]
+    review: derived
+  AccelerometerTilt:
+    kind: property
+    status: implemented
+    via: [org.andy.Sensors.GetReadings, org.andy.Display.Monitor]
+    review: derived
+  HasAccelerometer:
+    kind: property
+    status: implemented
+    via: [org.andy.Sensors.GetReadings, org.andy.Display.Monitor]
+    review: derived
+  HasAmbientLight:
+    kind: property
+    status: implemented
+    via: [org.andy.Sensors.GetReadings, org.andy.Display.Monitor]
+    review: derived
+  HasProximity:
+    kind: property
+    status: implemented
+    via: [org.andy.Sensors.GetReadings, org.andy.Display.Monitor]
+    review: derived
+  LightLevel:
+    kind: property
+    status: implemented
+    via: [org.andy.Sensors.GetReadings, org.andy.Display.Monitor]
+    review: derived
+  LightLevelUnit:
+    kind: property
+    status: implemented
+    via: [org.andy.Sensors.GetReadings, org.andy.Display.Monitor]
+    review: derived
+  ProximityNear:
+    kind: property
+    status: implemented
+    via: [org.andy.Sensors.GetReadings, org.andy.Display.Monitor]
+    review: derived

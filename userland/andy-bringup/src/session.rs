@@ -61,7 +61,7 @@ impl SessionBringupConfig {
         let runtime_dir = PathBuf::from("/run/andy");
         let uid = unsafe { libc::geteuid() };
         let xdg_runtime_dir = PathBuf::from(format!("/run/user/{uid}"));
-        let mcp_socket = runtime_dir.join("mcp.sock");
+        let mcp_socket = runtime_dir.join("org.andy.Framework");
         let home = std::env::var("HOME").unwrap_or_else(|_| "/home/andy".into());
         let config_dir = match profile {
             BringupProfile::Generic => PathBuf::from(home).join(".config/andy"),

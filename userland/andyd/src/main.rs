@@ -7,8 +7,8 @@ async fn main() -> ExitCode {
     if let Ok(addr) = std::env::var("ANDYD_MESH_BIND") {
         cfg.mesh_bind_addr = addr;
     }
-    if let Ok(sock) = std::env::var("ANDY_MCP_SOCK") {
-        cfg.mcp_socket = sock.into();
+    if let Ok(sock) = std::env::var("ANDY_FRAMEWORK_SOCKET") {
+        cfg.framework_socket = sock.into();
     }
 
     let handle = match AndydHandle::start(cfg).await {

@@ -5,7 +5,7 @@
 //! 2. **Qualcomm Snapdragon (`QualcommKgslTurnip`)**: `/dev/kgsl-3d0` + Mesa Turnip (`freedreno`).
 //! 3. **Closed ARM Mali / PowerVR / Xclipse (`ClosedGpuVenusProxy`)**: `/dev/mali0` (or any closed
 //!    Android GPU without `/dev/dri/renderD128` or `/dev/kgsl-3d0`) forwarded from Android Bionic
-//!    `libvulkan.so` through `andy-universal venus-gate` (`/run/andy/venus.sock`) into unmodified
+//!    `libvulkan.so` through `andy-venus venus-gate` (`/run/andy/venus.sock`) into unmodified
 //!    upstream Mesa `libvulkan_virtio.so` (`VN_DEBUG=vtest`, `GALLIUM_DRIVER=zink`).
 //! 4. **CPU NEON Fallback (`CpuLlvmPipeFallback`)**: only when no GPU or Venus socket is present.
 
@@ -15,7 +15,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionBackend {
-    /// GKI `5.10`+ persistent shared `CLONE_NEWNS` container (`andy-linuxd`).
+    /// GKI `5.10`+ persistent shared `CLONE_NEWNS` container (`andy-supervisor`).
     ContainerCloneNewns,
     /// Android 16/17 AVF / pKVM Linux VM (`virtio-gpu` + `AF_VSOCK` bridge).
     AvfPkvmVm,

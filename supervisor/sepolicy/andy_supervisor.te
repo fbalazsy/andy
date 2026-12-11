@@ -1,0 +1,142 @@
+# andy-supervisor (system_ext/private/sepolicy).
+#
+# Contexts follow spec/naming.yaml: andy_supervisor is the supervisor context and
+# holds every capability granted to andy. The session context (andy_session) is
+# planned; until its domain transition exists, session programs run in this
+# domain with the session uid and no capabilities, so the rules below for
+# session programs (GPU, Wayland, FIFOs, JIT) are granted to andy_supervisor.
+# No su binary or transition; not reachable from untrusted_app.
+
+type andy_supervisor, domain, coredomain, mlstrustedsubject;
+type andy_supervisor_exec, system_file_type, exec_type, file_type;
+type andy_data_file, file_type, data_file_type, core_data_file_type;
+type andy_run_file, file_type, data_file_type, core_data_file_type, mlstrustedobject;
+type andy_supervisor_socket, file_type, data_file_type, core_data_file_type, mlstrustedobject;
+
+init_daemon_domain(andy_supervisor)
+net_domain(andy_supervisor)
+
+# Minimal capabilities required for CLONE_NEWNS, pivot_root, tmpfs /dev, child signaling, and UID/GID drop.
+# Note: dac_override is intentionally omitted (cgroup/proc/storage access uses explicit supplementary GIDs).
+allow andy_supervisor self:capability {
+    chown
+    fowner
+    kill
+    setgid
+    setuid
+    sys_admin
+    sys_chroot
+};
+
+# Native ARM64 JIT execution inside the isolated Arch Linux ARM container
+# (Mesa `llvmpipe` LLVM ORC JIT, Qt6/Quickshell `QV4` + WebKit `Yarr` `/memfd:JITCode:QtQml`,
+# Firefox SpiderMonkey, Node.js V8, LuaJIT, OpenJDK, and libffi closures).
+allow andy_supervisor self:process execmem;
+
+# Linux-PAM (`libpam.so.0` -> `audit_open()`) opens a `NETLINK_AUDIT` socket during `pam_authenticate()`.
+# Without `create`, Android SELinux returns `EACCES` which Linux-PAM treats as fatal `PAM_SYSTEM_ERR (4)`,
+# blocking lock screen unlock.
+allow andy_supervisor self:netlink_audit_socket { create getopt setopt getattr read write nlmsg_relay };
+
+# Mount namespace assembly: private tmpfs /dev, /tmp, /run, devpts, /proc, /sys, and F2FS rootfs pivot.
+allow andy_supervisor tmpfs:filesystem { mount unmount };
+allow andy_supervisor labeledfs:filesystem unmount;
+allow andy_supervisor tmpfs:dir { create_dir_perms mounton };
+allow andy_supervisor tmpfs:file { create_file_perms link execmod map mounton };
+allow andy_supervisor tmpfs:lnk_file create_file_perms;
+allow andy_supervisor tmpfs:sock_file create_file_perms;
+allow andy_supervisor tmpfs:fifo_file create_file_perms;
+allow andy_supervisor self:fifo_file ioctl;
+allow andy_supervisor devpts:filesystem { mount unmount };
+allow andy_supervisor devpts:chr_file rw_file_perms;
+allow andy_supervisor ptmx_device:chr_file rw_file_perms;
+# Modern glibc 2.41+ uses TCGETS2/TCSETS2* for isatty()/tcgetattr()/tcsetattr() and TIOCGPTN/TIOCSPTLCK on /dev/pts/ptmx.
+allowxperm andy_supervisor devpts:chr_file ioctl { unpriv_tty_ioctls TCGETS2 TCSETS2 TCSETSW2 TCSETSF2 TIOCGPTN TIOCSPTLCK FIONREAD };
+allowxperm andy_supervisor ptmx_device:chr_file ioctl { unpriv_tty_ioctls TCGETS2 TCSETS2 TCSETSW2 TCSETSF2 TIOCGPTN TIOCSPTLCK FIONREAD };
+allowxperm andy_supervisor self:fifo_file ioctl { TCGETS2 TIOCGWINSZ TIOCGPGRP FIONREAD };
+allowxperm andy_supervisor { andy_data_file andy_run_file media_rw_data_file tmpfs }:file ioctl { TCGETS2 TIOCGWINSZ TIOCGPGRP FIONREAD };
+allow andy_supervisor rootfs:dir mounton;
+allow andy_supervisor sysfs:dir r_dir_perms;
+allow andy_supervisor sysfs:lnk_file r_file_perms;
+allow andy_supervisor sysfs_devices_system_cpu:file r_file_perms;
+allow andy_supervisor sysfs_gpu:dir r_dir_perms;
+allow andy_supervisor sysfs_gpu:file r_file_perms;
+allow andy_supervisor sysfs_gpu:lnk_file r_file_perms;
+allow andy_supervisor sysfs_net:dir r_dir_perms;
+allow andy_supervisor sysfs_net:file r_file_perms;
+allow andy_supervisor sysfs_net:lnk_file r_file_perms;
+allow andy_supervisor proc_meminfo:file r_file_perms;
+allow andy_supervisor proc_overcommit_memory:file r_file_perms;
+allow andy_supervisor proc_stat:file r_file_perms;
+allow andy_supervisor proc_version:file r_file_perms;
+dontaudit andy_supervisor { proc sysfs }:file r_file_perms;
+dontaudit andy_supervisor device:chr_file getattr;
+# Kernel nsfs inodes (/proc/<pid>/ns/mnt for setns CLONE_NEWNS) have no genfscon entry in AOSP
+# sepolicy and inherit the unlabeled SID; read-only access only (never create/write).
+allow andy_supervisor unlabeled:file { getattr open read };
+# Bootstrap unpacks the root file system with toybox (/system/bin/tar -xzf).
+allow andy_supervisor toolbox_exec:file rx_file_perms;
+
+# Arch Linux ARM native F2FS rootfs, shader cache, and runtime socket directory.
+allow andy_supervisor andy_data_file:dir { create_dir_perms mounton };
+allow andy_supervisor andy_data_file:file { create_file_perms link execute execute_no_trans map mounton };
+allow andy_supervisor andy_data_file:lnk_file create_file_perms;
+allow andy_supervisor andy_run_file:dir { create_dir_perms mounton };
+allow andy_supervisor andy_run_file:file { create_file_perms link };
+allow andy_supervisor andy_run_file:sock_file create_file_perms;
+allow andy_supervisor andy_supervisor_socket:sock_file create_file_perms;
+type_transition andy_supervisor andy_run_file:sock_file andy_supervisor_socket "org.andy.Supervisor";
+
+# Shared user storage (/data/media/0 -> ~/Phone) via AID_MEDIA_RW (1023).
+allow andy_supervisor media_rw_data_file:dir { create_dir_perms mounton };
+allow andy_supervisor media_rw_data_file:file { create_file_perms link };
+
+# Hardware 3D GPU (Adreno 730 Turnip) and zero-copy dma-buf heap device access.
+allow andy_supervisor gpu_device:chr_file { getattr ioctl map open read write };
+allow andy_supervisor dmabuf_system_heap_device:chr_file { getattr ioctl open read };
+# andy-app-window imports gralloc dma-buf fds of the framework's VirtualDisplay
+# ImageReader buffers.
+allow andy_supervisor hal_graphics_allocator:fd use;
+allow andy_supervisor null_device:chr_file rw_file_perms;
+allow andy_supervisor zero_device:chr_file rw_file_perms;
+allow andy_supervisor random_device:chr_file r_file_perms;
+allow andy_supervisor tty_device:chr_file rw_file_perms;
+
+# cgroup management (andy/gui, andy/background, top-app handoff, cgroup.freeze).
+allow andy_supervisor cgroup:dir create_dir_perms;
+allow andy_supervisor cgroup:file rw_file_perms;
+allow andy_supervisor cgroup_v2:dir create_dir_perms;
+allow andy_supervisor cgroup_v2:file rw_file_perms;
+
+# Package uids of the accepted control socket peers (/data/system/packages.list).
+allow andy_supervisor system_data_file:dir search;
+allow andy_supervisor packages_list_file:file r_file_perms;
+
+# Session programs reach the framework (Varlink, AAudio PCM FIFOs) and AndySurface (Wayland).
+allow andy_supervisor andy_framework_socket:sock_file { getattr read write };
+allow andy_supervisor andy_framework_app:unix_stream_socket connectto;
+allow andy_supervisor andy_audio_fifo_file:fifo_file { getattr open read write };
+allow andy_supervisor andy_surface_socket:sock_file { getattr read write };
+
+# The framework and AndySurface call org.andy.Supervisor.
+allow { andy_framework_app andy_surface_app } andy_run_file:dir search;
+allow { andy_framework_app andy_surface_app } andy_supervisor_socket:sock_file { getattr write };
+allow { andy_framework_app andy_surface_app } andy_supervisor:unix_stream_socket connectto;
+
+# Hard security and app isolation invariants:
+# 1. Zero `su` binary or domain transition.
+neverallow andy_supervisor su:process transition;
+
+# 2. Not reachable from untrusted_app.
+neverallow untrusted_app andy_data_file:{ dir file sock_file } *;
+neverallow untrusted_app andy_run_file:{ dir file sock_file } *;
+neverallow untrusted_app andy_supervisor_socket:sock_file *;
+neverallow untrusted_app andy_supervisor:process *;
+neverallow untrusted_app_all andy_data_file:{ dir file sock_file } *;
+neverallow untrusted_app_all andy_run_file:{ dir file sock_file } *;
+neverallow untrusted_app_all andy_supervisor_socket:sock_file *;
+
+# 3. Block andy_supervisor from reading Android app private data or raw block devices.
+neverallow andy_supervisor app_data_file:file { read write open };
+neverallow andy_supervisor app_data_file:dir { read search open };
+neverallow andy_supervisor block_device:blk_file { read write open };

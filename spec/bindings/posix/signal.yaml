@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/signal.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <signal.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: signal.h
+functions:
+  kill:
+    via: direct
+    syscalls: [kill]
+    review: derived
+  killpg:
+    via: libc-composite
+    syscalls: [kill]
+    review: derived
+  posix_spawnattr_getsigdefault: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_spawnattr_getsigmask: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_spawnattr_setsigdefault: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  posix_spawnattr_setsigmask: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  psiginfo:
+    via: libc-composite
+    syscalls: [write]
+    review: derived
+  psignal:
+    via: libc-composite
+    syscalls: [write]
+    review: derived
+  pthread_kill:
+    via: libc-composite
+    syscalls: [tgkill]
+    review: derived
+  pthread_sigmask:
+    via: libc-composite
+    syscalls: [rt_sigprocmask]
+    review: derived
+  raise:
+    via: libc-composite
+    syscalls: [tgkill]
+    review: derived
+  sigaction:
+    via: libc-composite
+    syscalls: [rt_sigaction]
+    review: derived
+  sigaddset: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sigaltstack:
+    via: direct
+    syscalls: [sigaltstack]
+    review: derived
+  sigdelset: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sigemptyset: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sigfillset: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  sighold:
+    via: libc-composite
+    syscalls: [rt_sigprocmask]
+    review: derived
+  sigignore:
+    via: libc-composite
+    syscalls: [rt_sigaction]
+    review: derived
+  siginterrupt:
+    via: libc-composite
+    syscalls: [rt_sigaction]
+    review: derived
+  sigismember: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  signal:
+    via: libc-composite
+    syscalls: [rt_sigaction]
+    review: derived
+  sigpause:
+    via: libc-composite
+    syscalls: [rt_sigsuspend]
+    review: derived
+  sigpending:
+    via: libc-composite
+    syscalls: [rt_sigpending]
+    review: derived
+  sigprocmask:
+    via: libc-composite
+    syscalls: [rt_sigprocmask]
+    review: derived
+  sigqueue:
+    via: libc-composite
+    syscalls: [rt_sigqueueinfo]
+    review: derived
+  sigrelse:
+    via: libc-composite
+    syscalls: [rt_sigprocmask]
+    review: derived
+  sigset:
+    via: libc-composite
+    syscalls: [rt_sigaction, rt_sigprocmask]
+    review: derived
+  sigsuspend:
+    via: libc-composite
+    syscalls: [rt_sigsuspend]
+    review: derived
+  sigtimedwait:
+    via: libc-composite
+    syscalls: [rt_sigtimedwait]
+    review: derived
+  sigwait:
+    via: libc-composite
+    syscalls: [rt_sigtimedwait]
+    review: derived
+  sigwaitinfo:
+    via: libc-composite
+    syscalls: [rt_sigtimedwait]
+    review: derived
+  timer_create:
+    via: direct
+    syscalls: [timer_create]
+    review: derived

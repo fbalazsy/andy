@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+$schema: https://json-schema.org/draft/2020-12/schema
+title: andy projection of a standard Linux D-Bus interface
+description: |
+  How andyd serves one standard D-Bus interface. Every member of the pinned
+  upstream definition (spec/inventory/dbus-interfaces.tsv) must be listed.
+
+    implemented  served with the upstream semantics, backed by `via`;
+    planned      part of the contract, not served yet;
+    unsupported  the Android platform has no equivalent: methods fail with
+                 `error`, properties report the value upstream documents for
+                 "unknown" and never change.
+allOf: [{$ref: "common.schema.yaml#/$defs/header"}]
+required: [interface, standard, members]
+unevaluatedProperties: false
+properties:
+  $id: true
+  $schema: true
+  title: true
+  maintainers: true
+  description: true
+  interface: {type: string}
+  standard: {type: string}
+  object_paths: {type: array, items: {type: string}}
+  members:
+    type: object
+    propertyNames: {pattern: "^[A-Za-z][A-Za-z0-9_]*$"}
+    additionalProperties:
+      type: object
+      required: [kind, status, review]
+      additionalProperties: false
+      properties:
+        kind: {enum: [method, property, signal]}
+        status: {enum: [implemented, planned, unsupported]}
+        via:
+          type: array
+          items: {$ref: "common.schema.yaml#/$defs/operation-ref"}
+        error: {type: string}
+        note: {type: string}
+        review: {$ref: "common.schema.yaml#/$defs/review"}

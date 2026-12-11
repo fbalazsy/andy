@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Time.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Clock and alarms
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Wall clock and alarm clock owned by Android.
+interface: org.andy.Time
+version: 1
+android: [android.app.AlarmManager, android.app.time.TimeManager, android.provider.AlarmClock]
+linux:
+  - {kind: dbus, name: org.freedesktop.timedate1, standard: systemd 258}
+methods:
+  SetTime:
+    description: Sets the wall clock (mediates settimeofday/clock_settime).
+    parameters: {usec: int}
+    android:
+      api: [android.app.time.TimeManager#setManualTime]
+      permission: [android.permission.SET_TIME]
+    authorization: confirm
+    status: planned
+  SetAlarm:
+    description: Creates an alarm in the Android clock app.
+    parameters: {hour: int, minute: int, label: '?string'}
+    android:
+      api: [android.provider.AlarmClock#ACTION_SET_ALARM]
+      permission: [android.permission.SET_ALARM]
+    authorization: none
+    status: implemented
+    replaces: phone.alarm.set

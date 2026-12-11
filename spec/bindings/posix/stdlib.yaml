@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/stdlib.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <stdlib.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: stdlib.h
+functions:
+  _Exit:
+    via: libc-composite
+    syscalls: [exit_group]
+    review: derived
+  _exit:
+    via: libc-composite
+    syscalls: [exit_group]
+    review: derived
+  a64l: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  abort:
+    via: libc-composite
+    syscalls: [rt_sigprocmask, tgkill]
+    review: derived
+  abs: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  atexit: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  atof: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  atoi: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  atol: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  atoll: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  bsearch: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  calloc:
+    via: libc-composite
+    syscalls: [mmap, brk]
+    review: derived
+  div: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  drand48: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  erand48: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  exit:
+    via: libc-composite
+    syscalls: [exit_group]
+    review: derived
+  free:
+    via: libc-composite
+    syscalls: [munmap, madvise]
+    review: derived
+  getenv: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  getsubopt: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  grantpt:
+    via: libc-composite
+    syscalls: [ioctl]
+    review: derived
+  initstate: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  jrand48: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  l64a: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  labs: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  lcong48: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  ldiv: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  llabs: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  lldiv: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  lrand48: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  malloc:
+    via: libc-composite
+    syscalls: [mmap, brk]
+    review: derived
+  mblen: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  mbstowcs: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  mbtowc: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  mkdtemp:
+    via: libc-composite
+    syscalls: [mkdirat]
+    review: derived
+  mkstemp:
+    via: libc-composite
+    syscalls: [openat]
+    review: derived
+  mrand48: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  nrand48: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  posix_memalign:
+    via: libc-composite
+    syscalls: [mmap]
+    review: derived
+  posix_openpt:
+    via: libc-composite
+    syscalls: [openat]
+    review: derived
+  ptsname:
+    via: libc-composite
+    syscalls: [ioctl]
+    review: derived
+  putenv: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  qsort: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  rand: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  rand_r: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  random: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  realloc:
+    via: libc-composite
+    syscalls: [mmap, mremap, brk]
+    review: derived
+  realpath:
+    via: libc-composite
+    syscalls: [readlinkat, newfstatat]
+    review: derived
+  seed48: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  setenv: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  setkey: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  setstate: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  srand: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  srand48: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  srandom: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strtod: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strtof: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strtol: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strtold: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strtoll: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strtoul: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  strtoull: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  system:
+    via: libc-composite
+    syscalls: [clone, execve, wait4]
+    review: derived
+  unlockpt:
+    via: libc-composite
+    syscalls: [ioctl]
+    review: derived
+  unsetenv: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  wcstombs: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  wctomb: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}

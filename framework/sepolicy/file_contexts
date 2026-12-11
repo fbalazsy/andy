@@ -1,0 +1,4 @@
+# SELinux file_contexts for AndyFramework Varlink AF_UNIX socket and AAudio PCM bridge FIFOs
+/data/andy/run/org\.andy\.Framework  u:object_r:andy_framework_socket:s0
+/data/andy/run/aaudio-sink\.pipe     u:object_r:andy_audio_fifo_file:s0
+/data/andy/run/aaudio-source\.pipe   u:object_r:andy_audio_fifo_file:s0

@@ -1,0 +1,235 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.ModemManager1.Modem.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.ModemManager1.Modem projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.ModemManager1.Modem (ModemManager 1.24.0).
+interface: org.freedesktop.ModemManager1.Modem
+standard: ModemManager 1.24.0
+members:
+  Command: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android framework
+      equivalent; the modem is owned by the Android radio stack., review: derived}
+  CreateBearer: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android framework
+      equivalent; the modem is owned by the Android radio stack., review: derived}
+  DeleteBearer: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android framework
+      equivalent; the modem is owned by the Android radio stack., review: derived}
+  Enable:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.SetAirplaneMode]
+    review: derived
+  FactoryReset: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android framework
+      equivalent; the modem is owned by the Android radio stack., review: derived}
+  GetCellInfo: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android framework
+      equivalent; the modem is owned by the Android radio stack., review: derived}
+  ListBearers:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Reset:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SetCurrentBands: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android
+      framework equivalent; the modem is owned by the Android radio stack., review: derived}
+  SetCurrentCapabilities: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android
+      framework equivalent; the modem is owned by the Android radio stack., review: derived}
+  SetCurrentModes: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android
+      framework equivalent; the modem is owned by the Android radio stack., review: derived}
+  SetPowerState:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SetPrimarySimSlot: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android
+      framework equivalent; the modem is owned by the Android radio stack., review: derived}
+  AccessTechnologies:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Bearers:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  CarrierConfiguration:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  CarrierConfigurationRevision:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  CurrentBands:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  CurrentCapabilities:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  CurrentModes:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Device:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  DeviceIdentifier:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Drivers:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  EquipmentIdentifier:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  HardwareRevision:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Manufacturer:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  MaxActiveBearers:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  MaxActiveMultiplexedBearers:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  MaxBearers:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Model:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  OwnNumbers:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Physdev:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Plugin:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Ports:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  PowerState:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  PrimaryPort:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  PrimarySimSlot:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Revision:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SignalQuality:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Sim:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SimSlots:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  State:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  StateFailedReason:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SupportedBands:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SupportedCapabilities:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SupportedIpFamilies:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SupportedModes:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  UnlockRequired:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  UnlockRetries:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  StateChanged:
+    kind: signal
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived

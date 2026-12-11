@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/ipc-posix.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: POSIX message queues system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX message queues as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: ipc-posix
+syscalls:
+  mq_getsetattr:
+    nr: {arm64: 185, arm: 279}
+    since_gki: '5.4'
+    entry: {arm64: sys_mq_getsetattr, arm: compat_sys_mq_getsetattr}
+    args: [mqd_t mqdes, const struct mq_attr __user *mqstat, struct mq_attr __user *omqstat]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mq_notify:
+    nr: {arm64: 184, arm: 278}
+    since_gki: '5.4'
+    entry: {arm64: sys_mq_notify, arm: compat_sys_mq_notify}
+    args: [mqd_t mqdes, const struct sigevent __user *notification]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mq_open:
+    nr: {arm64: 180, arm: 274}
+    since_gki: '5.4'
+    entry: {arm64: sys_mq_open, arm: compat_sys_mq_open}
+    args: [const char __user *name, int oflag, umode_t mode, struct mq_attr __user *attr]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mq_timedreceive:
+    nr: {arm64: 183, arm: 277}
+    since_gki: '5.4'
+    entry: {arm64: sys_mq_timedreceive, arm: sys_mq_timedreceive_time32}
+    args: [mqd_t mqdes, char __user *msg_ptr, size_t msg_len, unsigned int __user *msg_prio, const struct __kernel_timespec
+        __user *abs_timeout]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    y2038: mq_timedreceive_time64
+    review: derived
+    evidence: designed
+  mq_timedreceive_time64:
+    nr: {arm: 419}
+    since_gki: '5.4'
+    entry: {arm: sys_mq_timedreceive}
+    args: [mqd_t mqdes, char __user *msg_ptr, size_t msg_len, unsigned int __user *msg_prio, const struct __kernel_timespec
+        __user *abs_timeout]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mq_timedsend:
+    nr: {arm64: 182, arm: 276}
+    since_gki: '5.4'
+    entry: {arm64: sys_mq_timedsend, arm: sys_mq_timedsend_time32}
+    args: [mqd_t mqdes, const char __user *msg_ptr, size_t msg_len, unsigned int msg_prio, const struct __kernel_timespec
+        __user *abs_timeout]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    y2038: mq_timedsend_time64
+    review: derived
+    evidence: designed
+  mq_timedsend_time64:
+    nr: {arm: 418}
+    since_gki: '5.4'
+    entry: {arm: sys_mq_timedsend}
+    args: [mqd_t mqdes, const char __user *msg_ptr, size_t msg_len, unsigned int msg_prio, const struct __kernel_timespec
+        __user *abs_timeout]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mq_unlink:
+    nr: {arm64: 181, arm: 275}
+    since_gki: '5.4'
+    entry: {arm64: sys_mq_unlink, arm: sys_mq_unlink}
+    args: [const char __user *name]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed

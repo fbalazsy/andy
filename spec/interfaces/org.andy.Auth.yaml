@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Auth.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: User presence and biometrics
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  User confirmation backed by Android BiometricPrompt and a StrongBox/TEE key.
+  The session PAM module and polkit agent use it; `authorization: confirm`
+  methods of other interfaces are gated through it.
+interface: org.andy.Auth
+version: 1
+android: [android.hardware.biometrics.BiometricPrompt, android.hardware.biometrics.BiometricManager, android.security.keystore.KeyGenParameterSpec]
+linux:
+  - {kind: pam, name: pam_andy, standard: Linux-PAM 1.7}
+  - {kind: dbus, name: net.reactivated.Fprint, standard: fprintd 1.94}
+types:
+  Biometrics:
+    fields: {available: bool, enrolled: int, strong: bool}
+  KeySecurityLevel:
+    enum: [software, tee, strongbox]
+methods:
+  Confirm:
+    description: Asks the user to confirm with a strong biometric; returns a signature over the challenge.
+    parameters: {title: string, subtitle: '?string', challenge: string}
+    returns: {signature: string, publicKey: string}
+    errors: [Cancelled, Unavailable]
+    android:
+      api: [android.hardware.biometrics.BiometricPrompt#authenticate, java.security.Signature]
+    authorization: confirm
+    status: implemented
+    replaces: phone.biometric.approve
+  GetBiometrics:
+    description: Returns biometric availability.
+    returns: {biometrics: Biometrics}
+    android:
+      api: [android.hardware.biometrics.BiometricManager#canAuthenticate]
+    authorization: none
+    status: implemented
+    replaces: phone.fingerprint.status
+  GetAttestation:
+    description: Returns the KeyMint security level and DER certificate chain for the hardware signing key.
+    returns: {securityLevel: KeySecurityLevel, certificateChainPem: '[]string'}
+    android:
+      api: [android.security.keystore.KeyGenParameterSpec]
+    authorization: none
+    status: planned
+errors:
+  Cancelled: {description: The user dismissed the prompt.}
+  Unavailable: {description: No strong biometric is enrolled.}

@@ -1,0 +1,252 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/sys-admin.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Machine administration system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Machine administration as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: sys-admin
+syscalls:
+  acct:
+    nr: {arm64: 89, arm: 51}
+    since_gki: '5.4'
+    entry: {arm64: sys_acct, arm: sys_acct}
+    args: [const char __user *name]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [acct]
+    andy: {mode: denied, errno: EPERM, reason: host-owned, note: Process accounting is global kernel state.}
+    review: derived
+    evidence: designed
+  adjtimex:
+    nr: {arm64: 171, arm: 124}
+    since_gki: '5.4'
+    entry: {arm64: sys_adjtimex, arm: sys_adjtimex_time32}
+    args: [struct __kernel_timex __user *txc_p]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [adjtimex]
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: host-owned
+      api: [org.andy.Time.SetTime]
+      note: Wall clock is owned by Android TimeDetector; timedated (org.freedesktop.timedate1.SetTime) is projected onto
+        org.andy.Time.
+    review: derived
+    evidence: designed
+  clock_adjtime:
+    nr: {arm64: 266, arm: 372}
+    since_gki: '5.4'
+    entry: {arm64: sys_clock_adjtime, arm: sys_clock_adjtime32}
+    args: [clockid_t which_clock, struct __kernel_timex __user *tx]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [clock_adjtime]
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: host-owned
+      api: [org.andy.Time.SetTime]
+      note: Wall clock is owned by Android TimeDetector; timedated (org.freedesktop.timedate1.SetTime) is projected onto
+        org.andy.Time.
+    y2038: clock_adjtime64
+    review: derived
+    evidence: designed
+  clock_adjtime64:
+    nr: {arm: 405}
+    since_gki: '5.4'
+    entry: {arm: sys_clock_adjtime}
+    args: [clockid_t which_clock, struct __kernel_timex __user *tx]
+    android: {arm: allow/allow}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: host-owned
+      api: [org.andy.Time.SetTime]
+      note: Wall clock is owned by Android TimeDetector; timedated (org.freedesktop.timedate1.SetTime) is projected onto
+        org.andy.Time.
+    review: derived
+    evidence: designed
+  clock_settime:
+    nr: {arm64: 112, arm: 262}
+    since_gki: '5.4'
+    entry: {arm64: sys_clock_settime, arm: sys_clock_settime32}
+    args: [clockid_t which_clock, const struct __kernel_timespec __user *tp]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [clock_settime]
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: host-owned
+      api: [org.andy.Time.SetTime]
+      note: CLOCK_REALTIME belongs to Android TimeDetector; other clocks are not settable.
+    y2038: clock_settime64
+    review: derived
+    evidence: designed
+  clock_settime64:
+    nr: {arm: 404}
+    since_gki: '5.4'
+    entry: {arm: sys_clock_settime}
+    args: [clockid_t which_clock, const struct __kernel_timespec __user *tp]
+    android: {arm: allow/allow}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: host-owned
+      api: [org.andy.Time.SetTime]
+      note: CLOCK_REALTIME belongs to Android TimeDetector; other clocks are not settable.
+    review: derived
+    evidence: designed
+  delete_module:
+    nr: {arm64: 106, arm: 129}
+    since_gki: '5.4'
+    entry: {arm64: sys_delete_module, arm: sys_delete_module}
+    args: [const char __user *name_user, unsigned int flags]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [delete_module]
+    andy: {mode: denied, errno: EPERM, reason: kernel-integrity, note: Kernel modules and kexec belong to the Android vendor/GKI
+        boot chain; neither the supervisor nor the session holds CAP_SYS_MODULE/CAP_SYS_BOOT.}
+    review: derived
+    evidence: designed
+  finit_module:
+    nr: {arm64: 273, arm: 379}
+    since_gki: '5.4'
+    entry: {arm64: sys_finit_module, arm: sys_finit_module}
+    args: [int fd, const char __user *uargs, int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: denied, errno: EPERM, reason: kernel-integrity, note: Kernel modules and kexec belong to the Android vendor/GKI
+        boot chain; neither the supervisor nor the session holds CAP_SYS_MODULE/CAP_SYS_BOOT.}
+    review: derived
+    evidence: designed
+  init_module:
+    nr: {arm64: 105, arm: 128}
+    since_gki: '5.4'
+    entry: {arm64: sys_init_module, arm: sys_init_module}
+    args: [void __user *umod, unsigned long len, const char __user *uargs]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [init_module]
+    andy: {mode: denied, errno: EPERM, reason: kernel-integrity, note: Kernel modules and kexec belong to the Android vendor/GKI
+        boot chain; neither the supervisor nor the session holds CAP_SYS_MODULE/CAP_SYS_BOOT.}
+    review: derived
+    evidence: designed
+  kexec_file_load:
+    nr: {arm64: 294, arm: 401}
+    since_gki: '5.4'
+    entry: {arm64: sys_kexec_file_load, arm: sys_kexec_file_load}
+    args: [int kernel_fd, int initrd_fd, unsigned long cmdline_len, const char __user *cmdline_ptr, unsigned long flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: denied, errno: EPERM, reason: kernel-integrity, note: Kernel modules and kexec belong to the Android vendor/GKI
+        boot chain; neither the supervisor nor the session holds CAP_SYS_MODULE/CAP_SYS_BOOT.}
+    review: derived
+    evidence: designed
+  kexec_load:
+    nr: {arm64: 104, arm: 347}
+    since_gki: '5.4'
+    entry: {arm64: sys_kexec_load, arm: compat_sys_kexec_load}
+    args: [unsigned long entry, unsigned long nr_segments, struct kexec_segment __user *segments, unsigned long flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: denied, errno: EPERM, reason: kernel-integrity, note: Kernel modules and kexec belong to the Android vendor/GKI
+        boot chain; neither the supervisor nor the session holds CAP_SYS_MODULE/CAP_SYS_BOOT.}
+    review: derived
+    evidence: designed
+  personality:
+    nr: {arm64: 92, arm: 136}
+    since_gki: '5.4'
+    entry: {arm64: sys_personality, arm: sys_personality}
+    args: [unsigned int personality]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [personality]
+    andy: {mode: native, note: PER_LINUX/PER_LINUX32 and ADDR_NO_RANDOMIZE are honoured; other personas are rejected by
+        the kernel.}
+    review: derived
+    evidence: designed
+  reboot:
+    nr: {arm64: 142, arm: 88}
+    since_gki: '5.4'
+    entry: {arm64: sys_reboot, arm: sys_reboot}
+    args: [int magic1, int magic2, unsigned int cmd, void __user *arg]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [__reboot]
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: host-owned
+      api: [org.andy.Power.Reboot, org.andy.Power.PowerOff]
+      note: Power state is owned by Android PowerManager; logind (org.freedesktop.login1.Manager.Reboot/PowerOff) is projected
+        onto org.andy.Power.
+    review: derived
+    evidence: designed
+  setdomainname:
+    nr: {arm64: 162, arm: 121}
+    since_gki: '5.4'
+    entry: {arm64: sys_setdomainname, arm: sys_setdomainname}
+    args: [char __user *name, int len]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [setdomainname]
+    andy: {mode: denied, errno: EPERM, reason: host-owned, note: The supervisor does not create a UTS namespace; the hostname
+        is the Android one (read-only for Linux).}
+    review: derived
+    evidence: designed
+  sethostname:
+    nr: {arm64: 161, arm: 74}
+    since_gki: '5.4'
+    entry: {arm64: sys_sethostname, arm: sys_sethostname}
+    args: [char __user *name, int len]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [sethostname]
+    andy: {mode: denied, errno: EPERM, reason: host-owned, note: The supervisor does not create a UTS namespace; the hostname
+        is the Android one (read-only for Linux).}
+    review: derived
+    evidence: designed
+  settimeofday:
+    nr: {arm64: 170, arm: 79}
+    since_gki: '5.4'
+    entry: {arm64: sys_settimeofday, arm: compat_sys_settimeofday}
+    args: [struct __kernel_old_timeval __user *tv, struct timezone __user *tz]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [settimeofday]
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: host-owned
+      api: [org.andy.Time.SetTime]
+      note: Wall clock is owned by Android TimeDetector; timedated (org.freedesktop.timedate1.SetTime) is projected onto
+        org.andy.Time.
+    review: derived
+    evidence: designed
+  syslog:
+    nr: {arm64: 116, arm: 103}
+    since_gki: '5.4'
+    entry: {arm64: sys_syslog, arm: sys_syslog}
+    args: [int type, char __user *buf, int len]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [klogctl]
+    andy:
+      mode: denied
+      errno: EPERM
+      reason: android-integrity
+      gated_by: ['selinux:syslog_read']
+      note: Android restricts kernel log access (kptr/dmesg_restrict + SELinux).
+    review: derived
+    evidence: designed
+  vhangup:
+    nr: {arm64: 58, arm: 111}
+    since_gki: '5.4'
+    entry: {arm64: sys_vhangup, arm: sys_vhangup}
+    args: []
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: denied
+      errno: EPERM
+      reason: capability
+      gated_by: ['cap:CAP_SYS_TTY_CONFIG']
+    review: derived
+    evidence: designed

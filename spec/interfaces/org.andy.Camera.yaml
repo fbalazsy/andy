@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Camera.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Cameras and torch
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Camera2 devices and the flash torch. Frames reach Linux through the libcamera
+  andy pipeline handler (dma-buf, no copies); this interface carries control.
+interface: org.andy.Camera
+version: 1
+android: [android.hardware.camera2.CameraManager, android.hardware.camera2.CameraCharacteristics]
+linux:
+  - {kind: libcamera, name: PipelineHandlerAndy, standard: libcamera 0.5}
+  - {kind: xdg, name: org.freedesktop.portal.Camera, standard: xdg-desktop-portal 1.20}
+types:
+  Facing:
+    enum: [front, back, external]
+  CameraInfo:
+    fields: {id: string, facing: Facing, role: string, sensorOrientation: int, maxWidth: int, maxHeight: int}
+  Torch:
+    fields: {available: bool, enabled: bool, level: int, maxLevel: int}
+  Event:
+    fields: {torch: Torch}
+  CameraControls:
+    fields:
+      zoomRatio: '?float'
+      exposureCompensation: '?int'
+      iso: '?int'
+      exposureTimeNs: '?int'
+      flashMode: '?(off, single, torch, auto)'
+      stabilization: '?bool'
+methods:
+  List:
+    description: Returns every camera.
+    returns: {cameras: '[]CameraInfo'}
+    android:
+      api: [android.hardware.camera2.CameraManager#getCameraIdList]
+      permission: [android.permission.CAMERA]
+    authorization: none
+    status: implemented
+    replaces: phone.camera.list
+  Capture:
+    description: Captures one still image to a file in the session.
+    parameters: {camera: '?string'}
+    returns: {path: string}
+    android:
+      api: [android.hardware.camera2.CameraDevice#createCaptureSession]
+      permission: [android.permission.CAMERA]
+    authorization: none
+    status: implemented
+    replaces: phone.camera.capture
+  GetTorch:
+    description: Returns torch state.
+    returns: {torch: Torch}
+    android:
+      api: [android.hardware.camera2.CameraManager#getTorchStrengthLevel]
+    authorization: none
+    status: implemented
+    replaces: phone.torch.get
+  SetTorch:
+    description: Turns the torch on or off, optionally at a strength level.
+    parameters: {enabled: bool, level: '?int'}
+    android:
+      api: [android.hardware.camera2.CameraManager#setTorchMode, android.hardware.camera2.CameraManager#turnOnTorchWithStrengthLevel]
+    authorization: none
+    status: implemented
+    replaces: phone.torch.set
+  Monitor:
+    description: Streams state changes. The first reply carries the current state, every further reply one change.
+    returns: {event: Event}
+    streaming: true
+    android:
+      api: [android.hardware.camera2.CameraManager#registerTorchCallback]
+    authorization: none
+    status: implemented
+  OpenStream:
+    description: Negotiates a zero-copy camera preview/capture stream for libcamera clients.
+    parameters: {camera: string, width: int, height: int, fps: int, format: string}
+    returns: {streamId: int, ringPath: string}
+    android:
+      api: [android.hardware.camera2.CameraManager#openCamera, android.media.ImageReader#newInstance]
+      permission: [android.permission.CAMERA]
+    authorization: none
+    status: planned
+  SetControls:
+    description: Updates live 3A, zoom, flash and stabilization controls on an active camera session.
+    parameters: {camera: string, controls: CameraControls}
+    android:
+      api: [android.hardware.camera2.CameraCaptureSession#setRepeatingRequest]
+    authorization: none
+    status: planned
+  TriggerAf:
+    description: Triggers autofocus/autoexposure metering at normalized coordinates (0.0..1.0).
+    parameters: {camera: string, x: float, y: float}
+    android:
+      api: [android.hardware.camera2.CameraCaptureSession#capture]
+    authorization: none
+    status: planned
+  StartRecording:
+    description: Starts hardware-encoded video recording to a file path.
+    parameters: {camera: string, path: string, width: int, height: int, fps: int}
+    returns: {recordingId: int}
+    android:
+      api: [android.media.MediaRecorder#start]
+      permission: [android.permission.CAMERA, android.permission.RECORD_AUDIO]
+    authorization: none
+    status: planned
+  StopRecording:
+    description: Stops an active video recording and finalizes the output file.
+    parameters: {recordingId: int}
+    returns: {path: string, durationMs: int}
+    android:
+      api: [android.media.MediaRecorder#stop]
+    authorization: none
+    status: planned

@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/net.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Sockets system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Sockets as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: net
+syscalls:
+  accept:
+    nr: {arm64: 202, arm: 285}
+    since_gki: '5.4'
+    entry: {arm64: sys_accept, arm: sys_accept}
+    args: [int, struct sockaddr __user *, int __user *]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  accept4:
+    nr: {arm64: 242, arm: 366}
+    since_gki: '5.4'
+    entry: {arm64: sys_accept4, arm: sys_accept4}
+    args: [int, struct sockaddr __user *, int __user *, int]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__accept4]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  bind:
+    nr: {arm64: 200, arm: 282}
+    since_gki: '5.4'
+    entry: {arm64: sys_bind, arm: sys_bind}
+    args: [int, struct sockaddr __user *, int]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [bind]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  connect:
+    nr: {arm64: 203, arm: 283}
+    since_gki: '5.4'
+    entry: {arm64: sys_connect, arm: sys_connect}
+    args: [int, struct sockaddr __user *, int]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__connect]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getpeername:
+    nr: {arm64: 205, arm: 287}
+    since_gki: '5.4'
+    entry: {arm64: sys_getpeername, arm: sys_getpeername}
+    args: [int, struct sockaddr __user *, int __user *]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getpeername]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getsockname:
+    nr: {arm64: 204, arm: 286}
+    since_gki: '5.4'
+    entry: {arm64: sys_getsockname, arm: sys_getsockname}
+    args: [int, struct sockaddr __user *, int __user *]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getsockname]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getsockopt:
+    nr: {arm64: 209, arm: 295}
+    since_gki: '5.4'
+    entry: {arm64: sys_getsockopt, arm: sys_getsockopt}
+    args: [int fd, int level, int optname, char __user *optval, int __user *optlen]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getsockopt]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  listen:
+    nr: {arm64: 201, arm: 284}
+    since_gki: '5.4'
+    entry: {arm64: sys_listen, arm: sys_listen}
+    args: [int, int]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [listen]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  recv:
+    nr: {arm: 291}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_recv}
+    args: [int fd, void __user *buf, compat_size_t len, unsigned flags]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  recvfrom:
+    nr: {arm64: 207, arm: 292}
+    since_gki: '5.4'
+    entry: {arm64: sys_recvfrom, arm: compat_sys_recvfrom}
+    args: [int, void __user *, size_t, unsigned, struct sockaddr __user *, int __user *]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [recvfrom]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  recvmmsg:
+    nr: {arm64: 243, arm: 365}
+    since_gki: '5.4'
+    entry: {arm64: sys_recvmmsg, arm: compat_sys_recvmmsg_time32}
+    args: [int fd, struct mmsghdr __user *msg, unsigned int vlen, unsigned flags, struct __kernel_timespec __user *timeout]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__recvmmsg]
+    andy: {mode: native}
+    y2038: recvmmsg_time64
+    review: derived
+    evidence: designed
+  recvmsg:
+    nr: {arm64: 212, arm: 297}
+    since_gki: '5.4'
+    entry: {arm64: sys_recvmsg, arm: compat_sys_recvmsg}
+    args: [int fd, struct user_msghdr __user *msg, unsigned flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__recvmsg]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  send:
+    nr: {arm: 289}
+    since_gki: '5.4'
+    entry: {arm: sys_send}
+    args: [int, void __user *, size_t, unsigned]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sendmmsg:
+    nr: {arm64: 269, arm: 374}
+    since_gki: '5.4'
+    entry: {arm64: sys_sendmmsg, arm: compat_sys_sendmmsg}
+    args: [int fd, struct mmsghdr __user *msg, unsigned int vlen, unsigned flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__sendmmsg]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sendmsg:
+    nr: {arm64: 211, arm: 296}
+    since_gki: '5.4'
+    entry: {arm64: sys_sendmsg, arm: compat_sys_sendmsg}
+    args: [int fd, struct user_msghdr __user *msg, unsigned flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__sendmsg]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sendto:
+    nr: {arm64: 206, arm: 290}
+    since_gki: '5.4'
+    entry: {arm64: sys_sendto, arm: sys_sendto}
+    args: [int, void __user *, size_t, unsigned, struct sockaddr __user *, int]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__sendto]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  setsockopt:
+    nr: {arm64: 208, arm: 294}
+    since_gki: '5.4'
+    entry: {arm64: sys_setsockopt, arm: sys_setsockopt}
+    args: [int fd, int level, int optname, char __user *optval, int optlen]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [setsockopt]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  shutdown:
+    nr: {arm64: 210, arm: 293}
+    since_gki: '5.4'
+    entry: {arm64: sys_shutdown, arm: sys_shutdown}
+    args: [int, int]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [shutdown]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  socket:
+    nr: {arm64: 198, arm: 281}
+    since_gki: '5.4'
+    entry: {arm64: sys_socket, arm: sys_socket}
+    args: [int, int, int]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__socket]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  socketpair:
+    nr: {arm64: 199, arm: 288}
+    since_gki: '5.4'
+    entry: {arm64: sys_socketpair, arm: sys_socketpair}
+    args: [int, int, int, int __user *]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__socketpair]
+    andy: {mode: native}
+    review: derived
+    evidence: designed

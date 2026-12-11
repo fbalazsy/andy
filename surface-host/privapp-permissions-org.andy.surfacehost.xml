@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<permissions>
-    <privapp-permissions package="org.andy.surfacehost">
-        <permission name="android.permission.INTERNAL_SYSTEM_WINDOW" />
-        <permission name="android.permission.STATUS_BAR" />
-    </privapp-permissions>
-</permissions>

@@ -1,0 +1,1456 @@
+package org.andy.framework.service
+
+import android.app.ActivityManager
+import android.app.ActivityOptions
+import android.companion.CompanionDeviceManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.hardware.HardwareBuffer
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
+import android.hardware.input.InputManager
+import android.media.ImageReader
+import android.net.LocalSocket
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.system.Os
+import android.text.InputType
+import android.util.Log
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.MotionEvent
+import org.json.JSONObject
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.MappedByteBuffer
+import java.nio.channels.FileChannel
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Android apps in session windows.
+ *
+ * Each app runs on its own [VirtualDisplay] without Android system bars or IME. Frames reach
+ * the session client (`andy-app-window`) through double-buffered [SharedMemory] (a memfd passed
+ * with `SCM_RIGHTS` and mapped into a `wl_shm_pool`) or as dma-buf, paced by frame credits that
+ * the client returns on `wl_surface.frame` (`KIND_ACK_FRAME`). While the window is hidden no
+ * credits arrive and no frames are read back.
+ */
+object AndyVirtualWindowManager {
+    private const val TAG = "AndyVirtualWin"
+    private const val FRAME_MAGIC_LE = 0x46444E41     // 'A','N','D','F' (fallback raw stream)
+    private const val FRAME_SHM_MAGIC_LE = 0x53444E41 // 'A','N','D','S' (20B header-only SharedMemory slot)
+    private const val FRAME_DMABUF_MAGIC_LE = 0x44444E41 // 'A','N','D','D' (20B header + 1 SCM_RIGHTS dma_buf fd)
+    private const val FRAME_IME_MAGIC_LE = 0x4B444E41 // 'A','N','D','K' (20B server->client IME state)
+    private const val DRM_FORMAT_ABGR8888 = 0x34324241 // 'A','B','2','4' (RGBA8888 little-endian)
+    private const val DRM_FORMAT_XBGR8888 = 0x34324258 // 'X','B','2','4' (RGBX8888 little-endian)
+    private const val INPUT_MAGIC_LE = 0x49444E41     // 'A','N','D','I'
+
+    // Default fallback capacity; dynamically sized per session to max(Display0, requested) RGBA8888
+    // including 256-byte Adreno GPU rowStride alignment (e.g. 1152*4 = 4608B stride at 1080x2412).
+    private const val MIN_SHM_SLOT_BYTES = 1152 * 2412 * 4 // 11,114,496 bytes (~10.6 MiB per slot)
+    private const val MAX_VD_WIDTH = 3200
+    private const val MAX_VD_HEIGHT = 3200
+
+    // Hidden DisplayManager VirtualDisplay flags (stable across Android 12-17)
+    private const val VIRTUAL_DISPLAY_FLAG_SECURE = 1 shl 2
+    private const val VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH = 1 shl 6
+    private const val VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
+    private const val VIRTUAL_DISPLAY_FLAG_TRUSTED = 1 shl 10
+
+    // WindowManager.DISPLAY_IME_POLICY_LOCAL = 0 (allow headless AndyImeBridgeService to bind on VirtualDisplay)
+    private const val DISPLAY_IME_POLICY_LOCAL = 0
+
+    // InputManager.INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH = 2 (deterministic KeyEvent ordering)
+    private const val INJECT_MODE_ASYNC = 0
+    private const val INJECT_MODE_WAIT_FOR_FINISH = 2
+
+    // Input packet kinds (Linux -> Android)
+    private const val KIND_TOUCH = 1
+    private const val KIND_KEY = 2
+    private const val KIND_RESIZE = 3
+    private const val KIND_BACK = 4
+    private const val KIND_CLOSE = 5
+    private const val KIND_TEXT = 6
+    private const val KIND_DELETE = 7
+    private const val KIND_ACK_FRAME = 8
+    private const val KIND_FORWARD = 9
+    private const val KIND_ENTER = 10
+    private const val KIND_CONTEXT_ACTION = 11
+
+    // Context action IDs (KIND_CONTEXT_ACTION)
+    private const val CTX_COPY = 1
+    private const val CTX_PASTE = 2
+    private const val CTX_CUT = 3
+    private const val CTX_SELECT_ALL = 4
+
+    // Touch actions
+    private const val TOUCH_DOWN = 0
+    private const val TOUCH_MOVE = 1
+    private const val TOUCH_UP = 2
+    private const val TOUCH_CANCEL = 3
+
+    private val activePackages = ConcurrentHashMap<String, Int>()
+    private val activeImeNotifiers = ConcurrentHashMap<String, (Boolean, Int) -> Unit>()
+    private val activeTaskCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
+
+    fun onTaskEvent(pkg: String?, removed: Boolean) {
+        if (!pkg.isNullOrEmpty()) {
+            activeTaskCallbacks[pkg]?.invoke(removed)
+        } else if (removed) {
+            for (cb in activeTaskCallbacks.values) {
+                cb.invoke(true)
+            }
+        }
+    }
+    private val imeSerialCounter = AtomicInteger(1)
+    private val virtualDeviceLock = Any()
+    @Volatile
+    private var sharedVirtualDevice: Any? = null
+
+    private fun ensureVirtualDevice(context: Context): Any? {
+        sharedVirtualDevice?.let { return it }
+        synchronized(virtualDeviceLock) {
+            sharedVirtualDevice?.let { return it }
+            return runCatching {
+                val cdm = context.getSystemService(CompanionDeviceManager::class.java)
+                val assocList = cdm?.myAssociations.orEmpty()
+                val assoc = assocList.firstOrNull {
+                    it.deviceProfile == "android.app.role.COMPANION_DEVICE_APP_STREAMING"
+                } ?: assocList.firstOrNull()
+                if (assoc == null) {
+                    Log.w(TAG, "No CDM association found for VirtualDevice; using injectInputEvent fallback")
+                    return null
+                }
+                val vdm = context.getSystemService("virtualdevice")
+                if (vdm == null) {
+                    Log.w(TAG, "VirtualDeviceManager service unavailable; using injectInputEvent fallback")
+                    return null
+                }
+                val paramsBuilderCls = Class.forName("android.companion.virtual.VirtualDeviceParams\$Builder")
+                val paramsBuilder = paramsBuilderCls.getConstructor().newInstance()
+                runCatching {
+                    paramsBuilderCls.getMethod("setName", String::class.java)
+                        .invoke(paramsBuilder, "andy-embedded")
+                }
+                runCatching {
+                    paramsBuilderCls.getMethod("setInputMethodComponent", ComponentName::class.java)
+                        .invoke(
+                            paramsBuilder,
+                            ComponentName("org.andy.framework", "org.andy.framework.service.AndyImeBridgeService"),
+                        )
+                }
+                val params = paramsBuilderCls.getMethod("build").invoke(paramsBuilder)
+                val paramsCls = Class.forName("android.companion.virtual.VirtualDeviceParams")
+                val vdev = vdm.javaClass.getMethod(
+                    "createVirtualDevice",
+                    Int::class.javaPrimitiveType,
+                    paramsCls,
+                ).invoke(vdm, assoc.id, params)
+                sharedVirtualDevice = vdev
+                Log.i(TAG, "Created shared VirtualDevice (assocId=${assoc.id}) for kernel uinput VirtualTouchscreen")
+                vdev
+            }.onFailure {
+                Log.w(TAG, "createVirtualDevice failed (${it.cause?.message ?: it.message}); falling back to injectInputEvent")
+            }.getOrNull()
+        }
+    }
+
+    private fun createVirtualTouchscreen(vdev: Any, displayId: Int, width: Int, height: Int, safePkg: String): Any? {
+        return runCatching {
+            val builderCls = Class.forName("android.hardware.input.VirtualTouchscreenConfig\$Builder")
+            val builder = builderCls.getConstructor(
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            ).newInstance(width.coerceAtLeast(1), height.coerceAtLeast(1))
+            builderCls.getMethod("setVendorId", Int::class.javaPrimitiveType).invoke(builder, 0x28bb)
+            builderCls.getMethod("setProductId", Int::class.javaPrimitiveType).invoke(builder, 0x414e)
+            builderCls.getMethod("setInputDeviceName", String::class.java)
+                .invoke(builder, "andy-ts-$displayId-${safePkg.take(24)}")
+            builderCls.getMethod("setAssociatedDisplayId", Int::class.javaPrimitiveType)
+                .invoke(builder, displayId)
+            val cfg = builderCls.getMethod("build").invoke(builder)
+            val cfgCls = Class.forName("android.hardware.input.VirtualTouchscreenConfig")
+            val vt = vdev.javaClass.getMethod("createVirtualTouchscreen", cfgCls).invoke(vdev, cfg)
+            Log.i(TAG, "Created uinput VirtualTouchscreen for displayId=$displayId (${width}x${height})")
+            vt
+        }.onFailure {
+            Log.w(TAG, "createVirtualTouchscreen(displayId=$displayId) failed: ${it.cause?.message ?: it.message}")
+        }.getOrNull()
+    }
+
+    private fun closeVirtualTouchscreen(vt: Any?) {
+        if (vt == null) return
+        runCatching { vt.javaClass.getMethod("close").invoke(vt) }
+    }
+
+    private fun sendVirtualTouch(
+        vt: Any,
+        action: Int,
+        pointerId: Int,
+        x: Float,
+        y: Float,
+        curW: Int,
+        curH: Int,
+        tsW: Int,
+        tsH: Int,
+        pointers: LinkedHashMap<Int, Pair<Float, Float>>,
+    ): Boolean {
+        return runCatching {
+            val scaleX = if (curW > 0 && tsW > 0) tsW.toFloat() / curW.toFloat() else 1f
+            val scaleY = if (curH > 0 && tsH > 0) tsH.toFloat() / curH.toFloat() else 1f
+            val sx = (x * scaleX).coerceIn(0f, (tsW - 1).coerceAtLeast(1).toFloat())
+            val sy = (y * scaleY).coerceIn(0f, (tsH - 1).coerceAtLeast(1).toFloat())
+            val evBuilderCls = Class.forName("android.hardware.input.VirtualTouchEvent\$Builder")
+            val evCls = Class.forName("android.hardware.input.VirtualTouchEvent")
+            val sendMethod = vt.javaClass.getMethod("sendTouchEvent", evCls)
+            val setPtr = evBuilderCls.getMethod("setPointerId", Int::class.javaPrimitiveType)
+            val setTool = evBuilderCls.getMethod("setToolType", Int::class.javaPrimitiveType)
+            val setAct = evBuilderCls.getMethod("setAction", Int::class.javaPrimitiveType)
+            val setX = evBuilderCls.getMethod("setX", Float::class.javaPrimitiveType)
+            val setY = evBuilderCls.getMethod("setY", Float::class.javaPrimitiveType)
+            val setPressure = evBuilderCls.getMethod("setPressure", Float::class.javaPrimitiveType)
+            val setMajor = evBuilderCls.getMethod("setMajorAxisSize", Float::class.javaPrimitiveType)
+            val build = evBuilderCls.getMethod("build")
+
+            fun emitOne(pid: Int, vAction: Int, toolType: Int, px: Float, py: Float, pressure: Float) {
+                val b = evBuilderCls.getConstructor().newInstance()
+                setPtr.invoke(b, pid.coerceIn(0, 15))
+                setTool.invoke(b, toolType)
+                setAct.invoke(b, vAction)
+                setX.invoke(b, px)
+                setY.invoke(b, py)
+                setPressure.invoke(b, pressure)
+                setMajor.invoke(b, 52f)
+                val ev = build.invoke(b)
+                sendMethod.invoke(vt, ev)
+            }
+
+            when (action) {
+                TOUCH_DOWN -> {
+                    pointers[pointerId] = Pair(sx, sy)
+                    emitOne(pointerId, MotionEvent.ACTION_DOWN, MotionEvent.TOOL_TYPE_FINGER, sx, sy, 148f)
+                }
+                TOUCH_MOVE -> {
+                    if (!pointers.containsKey(pointerId)) return true
+                    pointers[pointerId] = Pair(sx, sy)
+                    emitOne(pointerId, MotionEvent.ACTION_MOVE, MotionEvent.TOOL_TYPE_FINGER, sx, sy, 148f)
+                }
+                TOUCH_UP -> {
+                    val prev = pointers.remove(pointerId) ?: return true
+                    val ux = if (x != 0f || y != 0f) sx else prev.first
+                    val uy = if (x != 0f || y != 0f) sy else prev.second
+                    emitOne(pointerId, MotionEvent.ACTION_UP, MotionEvent.TOOL_TYPE_FINGER, ux, uy, 0f)
+                }
+                else -> {
+                    // VirtualTouchEvent requires TOOL_TYPE_PALM (5) for ACTION_CANCEL
+                    val snapshot = LinkedHashMap(pointers)
+                    pointers.clear()
+                    for ((pid, pos) in snapshot) {
+                        emitOne(pid, MotionEvent.ACTION_CANCEL, 5 /* TOOL_TYPE_PALM */, pos.first, pos.second, 0f)
+                    }
+                }
+            }
+            true
+        }.onFailure {
+            Log.w(TAG, "sendVirtualTouch failed: ${it.cause?.message ?: it.message}")
+        }.getOrDefault(false)
+    }
+
+    fun notifyImeState(pkg: String, visible: Boolean, inputType: Int) {
+        activeImeNotifiers[pkg]?.invoke(visible, inputType)
+    }
+
+    private fun mapInputTypeToWayland(inputType: Int): Pair<Int, Int> {
+        val cls = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        // zwp_text_input_v3_content_purpose:
+        // 0=normal, 2=digits, 3=number, 4=phone, 5=url, 6=email, 8=password, 9=pin
+        val purpose = when (cls) {
+            InputType.TYPE_CLASS_PHONE -> 4
+            InputType.TYPE_CLASS_NUMBER -> {
+                if (variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) 9 else 3
+            }
+            InputType.TYPE_CLASS_TEXT -> when (variation) {
+                InputType.TYPE_TEXT_VARIATION_URI -> 5
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> 6
+                InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> 8
+                else -> 0
+            }
+            else -> 0
+        }
+        val sensitive = (purpose == 8 || purpose == 9)
+        val hint = if (sensitive) 0x20 /* ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA */ else 0
+        return Pair(purpose, hint)
+    }
+
+    private val injectInputMethod by lazy {
+        runCatching {
+            InputManager::class.java.getMethod(
+                "injectInputEvent",
+                InputEvent::class.java,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+    }
+
+    private val motionSetDisplayIdMethod by lazy {
+        runCatching {
+            MotionEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+        }.getOrNull()
+    }
+
+    private val keySetDisplayIdMethod by lazy {
+        runCatching {
+            KeyEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+        }.getOrNull()
+    }
+
+    fun listActiveWindows(): Map<String, Int> = HashMap(activePackages)
+
+    fun typeTextOnPackageDisplay(context: Context, pkg: String, text: String): Boolean {
+        val displayId = activePackages[pkg] ?: return false
+        val im = context.getSystemService(InputManager::class.java) ?: return false
+        injectUtf8Text(im, displayId, text)
+        return true
+    }
+
+    fun streamSession(
+        context: Context,
+        launchOnDisplay: (Intent, Bundle?) -> Boolean,
+        params: JSONObject,
+        sock: LocalSocket,
+        rawIn: InputStream,
+        rawOut: OutputStream,
+    ) {
+        val pkg = params.optString("package", "").trim()
+        if (pkg.isEmpty()) {
+            writeJsonLine(rawOut, JSONObject().put("ok", false).put("error", "Missing package"))
+            return
+        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+        if (launchIntent == null) {
+            writeJsonLine(rawOut, JSONObject().put("ok", false).put("error", "No launchable Activity for $pkg"))
+            return
+        }
+        val appLabel = runCatching {
+            val ai = context.packageManager.getApplicationInfo(pkg, 0)
+            context.packageManager.getApplicationLabel(ai)?.toString()
+        }.getOrNull()?.ifBlank { pkg } ?: pkg
+
+        val dm = context.getSystemService(DisplayManager::class.java)
+        val im = context.getSystemService(InputManager::class.java)
+        if (dm == null) {
+            writeJsonLine(rawOut, JSONObject().put("ok", false).put("error", "DisplayManager unavailable"))
+            return
+        }
+
+        // Match Display 0's native physical resolution & densityDpi by default (1080p @ 420 dpi on reference hardware)
+        // so embedded Android apps render at 1:1 native OLED sharpness and identical Resources.getSystem()
+        // density (preventing React Native / Compose / Flutter font-metric vs layout-dp truncation).
+        val defaultMetrics = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.getRealMetrics(defaultMetrics)
+        val nativeW = if (defaultMetrics.widthPixels in 320..MAX_VD_WIDTH) defaultMetrics.widthPixels else 1080
+        val nativeH = if (defaultMetrics.heightPixels in 320..MAX_VD_HEIGHT) defaultMetrics.heightPixels else 2412
+        val nativeDpi = if (defaultMetrics.densityDpi in 120..640) defaultMetrics.densityDpi else 420
+
+        var curW = params.optInt("width", nativeW).coerceIn(320, MAX_VD_WIDTH)
+        var curH = params.optInt("height", nativeH).coerceIn(320, MAX_VD_HEIGHT)
+        val (initRawOrient, initOrientHint) = AndyOrientationBridge.resolveInitialOrientation(context, launchIntent)
+        if (AndyOrientationBridge.isLandscapeHint(initOrientHint) && curW < curH) {
+            val tmp = curW
+            curW = curH
+            curH = tmp
+        }
+        val reqDpi = params.optInt("dpi", 0)
+        val dpi = if (reqDpi <= 0) nativeDpi else reqDpi.coerceIn(120, 640)
+
+        val shmSlotBytes = maxOf(
+            MIN_SHM_SLOT_BYTES,
+            maxOf(nativeW, curW) * maxOf(nativeH, curH) * 4,
+        )
+        val shmTotalBytes = shmSlotBytes * 2
+
+        val handlerThread = HandlerThread("andy-vd-$pkg").apply { start() }
+        val handler = Handler(handlerThread.looper)
+
+        var reader: ImageReader? = null
+        var vd: VirtualDisplay? = null
+        var vdevRef: Any? = null
+        var vTouchRef: Any? = null
+        var vTouchW = curW
+        var vTouchH = curH
+        val vTouchLock = Any()
+        var shmFile: File? = null
+        var shmRaf: RandomAccessFile? = null
+        var shmMap: MappedByteBuffer? = null
+        var clientShmPath: String? = null
+
+        val alive = AtomicBoolean(true)
+        val frameCredits = AtomicInteger(2)
+        val pendingDirty = AtomicBoolean(false)
+        var nextSlot = 0
+        val outLock = Any()
+        val bufOut = BufferedOutputStream(rawOut, 64 * 1024)
+        var rowBuf = ByteArray(0)
+        var frameBuf: ByteArray? = null
+        val hdrBuf = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+
+        // Zero-copy GPU-to-GPU DMA-BUF path: enabled when client advertises zwp_linux_dmabuf_v1
+        // and libandy_vd_dmabuf.so is loaded. Automatically degrades to single-memcpy wl_shm if
+        // the host SELinux policy strips SCM_RIGHTS gralloc fds (client reports KIND_ACK_FRAME b=-1).
+        val useDmabuf = AtomicBoolean(params.optBoolean("dmabuf", false) && AndyDmabufBridge.isAvailable())
+        val retainedLock = Any()
+        val retainedDmabufImages = ArrayDeque<android.media.Image>(3)
+        fun releaseRetainedDmabuf(keepCount: Int) {
+            synchronized(retainedLock) {
+                while (retainedDmabufImages.size > keepCount) {
+                    runCatching { retainedDmabufImages.removeFirst().close() }
+                }
+            }
+        }
+
+        // Allocate double-buffered regular shared backing file in `/data/andy/run` (`/run/andy` in Linux)
+        // so `fstat(fd).st_size == SHM_TOTAL_BYTES` for Wayland `wl_shm_create_pool` (unlike `/dev/ashmem`
+        // whose `st_size == 0` is rejected by `libwayland-server`) and with zero MLS `SCM_RIGHTS` FD barrier.
+        var useShm = false
+        val safePkg = pkg.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        if (!useDmabuf.get()) {
+            runCatching {
+                val f = File("/data/andy/run/vd-$safePkg.shm")
+                if (f.exists()) f.delete()
+                val raf = RandomAccessFile(f, "rw")
+                raf.setLength(shmTotalBytes.toLong())
+                Os.chmod(f.absolutePath, 438 /* 0666: libwayland-server shm_create_pool mmaps PROT_READ | PROT_WRITE */)
+                val mapped = raf.channel.map(FileChannel.MapMode.READ_WRITE, 0L, shmTotalBytes.toLong())
+                shmFile = f
+                shmRaf = raf
+                shmMap = mapped
+                clientShmPath = "/run/andy/vd-$safePkg.shm"
+                useShm = true
+            }.onFailure {
+                Log.w(TAG, "Shared file pool unavailable (${it.message}), using framed socket fallback")
+                runCatching { shmRaf?.close() }
+                runCatching { shmFile?.delete() }
+                shmRaf = null
+                shmFile = null
+                shmMap = null
+                clientShmPath = null
+            }
+        }
+
+        fun drainLatestImage(ir: ImageReader) {
+            if (!alive.get()) return
+            if (frameCredits.get() <= 0) {
+                // Client Wayland surface is awaiting compositor VSYNC or minimized/off-screen (Home!):
+                // mark dirty and do ZERO pixel readback / ZERO socket I/O until KIND_ACK_FRAME arrives!
+                pendingDirty.set(true)
+                return
+            }
+            val img = runCatching { ir.acquireLatestImage() }.getOrNull() ?: return
+            var keepImage = false
+            try {
+                if (useDmabuf.get()) {
+                    // Wait for the Android producer GPU acquire fence before exposing the DMA-BUF
+                    // to the nested Wayland compositor (eliminates half-rendered tile artifacts).
+                    runCatching {
+                        val fence = img.fence
+                        try {
+                            if (fence.isValid) fence.await(java.time.Duration.ofMillis(16))
+                        } finally {
+                            fence.close()
+                        }
+                    }
+                    val hb = runCatching { img.hardwareBuffer }.getOrNull()
+                    if (hb != null) {
+                        try {
+                            val info = AndyDmabufBridge.extract(hb)
+                            if (info != null) {
+                                try {
+                                    val drmFmt = if (info.ahbFormat == HardwareBuffer.RGBX_8888) {
+                                        DRM_FORMAT_XBGR8888
+                                    } else {
+                                        DRM_FORMAT_ABGR8888
+                                    }
+                                    frameCredits.decrementAndGet()
+                                    var sent = false
+                                    synchronized(outLock) {
+                                        if (alive.get()) {
+                                            bufOut.flush()
+                                            hdrBuf.clear()
+                                            hdrBuf.putInt(FRAME_DMABUF_MAGIC_LE)
+                                            hdrBuf.putInt(info.width)
+                                            hdrBuf.putInt(info.height)
+                                            hdrBuf.putInt(info.stridePixels * 4)
+                                            hdrBuf.putInt(drmFmt)
+                                            sock.setFileDescriptorsForSend(arrayOf(info.pfd.fileDescriptor))
+                                            rawOut.write(hdrBuf.array(), 0, 20)
+                                            rawOut.flush()
+                                            sock.setFileDescriptorsForSend(null)
+                                            sent = true
+                                        }
+                                    }
+                                    if (sent) {
+                                        // Pin the in-flight/displayed Image in the BufferQueue until
+                                        // Hyprland acknowledges the next frame (KIND_ACK_FRAME) so
+                                        // Android RenderThread cannot overwrite it mid-scanout.
+                                        keepImage = true
+                                        synchronized(retainedLock) {
+                                            retainedDmabufImages.addLast(img)
+                                            while (retainedDmabufImages.size > 2) {
+                                                runCatching { retainedDmabufImages.removeFirst().close() }
+                                            }
+                                        }
+                                    }
+                                    return
+                                } finally {
+                                    runCatching { info.pfd.close() }
+                                }
+                            }
+                        } finally {
+                            runCatching { hb.close() }
+                        }
+                    }
+                }
+                val w = img.width
+                val h = img.height
+                val plane = img.planes[0]
+                val src = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val tightRow = w * 4
+                val tightBytes = tightRow * h
+                if (pixelStride != 4 || tightBytes <= 0) return
+
+                val mapped = shmMap
+                val stridedBytes = rowStride * h
+                val lastRowEnd = (h - 1) * rowStride + tightRow
+                if (useShm && mapped != null && tightBytes <= shmSlotBytes) {
+                    frameCredits.decrementAndGet()
+                    val slot = nextSlot and 1
+                    nextSlot = (nextSlot + 1) and 1
+                    val baseOff = slot * shmSlotBytes
+                    val outStride: Int
+                    synchronized(outLock) {
+                        if (!alive.get()) return
+                        if (rowStride == tightRow) {
+                            src.position(0)
+                            src.limit(tightBytes)
+                            mapped.position(baseOff)
+                            mapped.put(src)
+                            outStride = tightRow
+                        } else if (stridedBytes <= shmSlotBytes && src.capacity() >= lastRowEnd) {
+                            // Fast single-memcpy strided path: wl_shm_pool_create_buffer natively
+                            // supports arbitrary rowStride, eliminating 2,188 Java per-row copies/frame.
+                            val copyBytes = minOf(stridedBytes, src.capacity())
+                            src.position(0)
+                            src.limit(copyBytes)
+                            mapped.position(baseOff)
+                            mapped.put(src)
+                            outStride = rowStride
+                        } else {
+                            if (rowBuf.size < tightRow) rowBuf = ByteArray(tightRow)
+                            for (y in 0 until h) {
+                                src.position(y * rowStride)
+                                src.get(rowBuf, 0, tightRow)
+                                mapped.position(baseOff + y * tightRow)
+                                mapped.put(rowBuf, 0, tightRow)
+                            }
+                            outStride = tightRow
+                        }
+                        hdrBuf.clear()
+                        hdrBuf.putInt(FRAME_SHM_MAGIC_LE)
+                        hdrBuf.putInt(w)
+                        hdrBuf.putInt(h)
+                        hdrBuf.putInt(outStride)
+                        hdrBuf.putInt(slot)
+                        bufOut.write(hdrBuf.array(), 0, 20)
+                        bufOut.flush()
+                    }
+                } else {
+                    frameCredits.decrementAndGet()
+                    var fb = frameBuf
+                    if (fb == null || fb.size < tightBytes) {
+                        fb = ByteArray(tightBytes)
+                        frameBuf = fb
+                    }
+                    if (rowStride == tightRow) {
+                        src.position(0)
+                        src.get(fb, 0, tightBytes)
+                    } else {
+                        var dstOff = 0
+                        for (y in 0 until h) {
+                            src.position(y * rowStride)
+                            src.get(fb, dstOff, tightRow)
+                            dstOff += tightRow
+                        }
+                    }
+                    synchronized(outLock) {
+                        if (!alive.get()) return
+                        hdrBuf.clear()
+                        hdrBuf.putInt(FRAME_MAGIC_LE)
+                        hdrBuf.putInt(w)
+                        hdrBuf.putInt(h)
+                        hdrBuf.putInt(tightRow)
+                        hdrBuf.putInt(tightBytes)
+                        bufOut.write(hdrBuf.array(), 0, 20)
+                        bufOut.write(fb, 0, tightBytes)
+                        bufOut.flush()
+                    }
+                }
+            } catch (_: java.io.IOException) {
+                alive.set(false)
+            } catch (e: Exception) {
+                // Transient IllegalStateException during VirtualDisplay ImageReader resize swap is harmless.
+                Log.d(TAG, "drainLatestImage transient error during swap: ${e.message}")
+            } finally {
+                if (!keepImage) {
+                    runCatching { img.close() }
+                }
+            }
+        }
+
+        fun createReader(w: Int, h: Int): ImageReader {
+            val ir = if (useDmabuf.get()) {
+                ImageReader.newInstance(
+                    w,
+                    h,
+                    PixelFormat.RGBA_8888,
+                    5,
+                    HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
+                        HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
+                        HardwareBuffer.USAGE_CPU_READ_RARELY,
+                )
+            } else {
+                ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
+            }
+            return ir.apply {
+                setOnImageAvailableListener({ r -> drainLatestImage(r) }, handler)
+            }
+        }
+
+        try {
+            reader = createReader(curW, curH)
+            val baseFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+            val candidateFlags = intArrayOf(
+                baseFlags or VIRTUAL_DISPLAY_FLAG_TRUSTED or VIRTUAL_DISPLAY_FLAG_SECURE or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL,
+                baseFlags or VIRTUAL_DISPLAY_FLAG_TRUSTED or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL,
+                baseFlags or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL,
+                baseFlags,
+            )
+            var created: VirtualDisplay? = null
+            var lastErr: Throwable? = null
+            val vdev = ensureVirtualDevice(context)
+            if (vdev != null) {
+                for (flags in candidateFlags) {
+                    created = runCatching {
+                        val cfg = VirtualDisplayConfig.Builder("andy-win-$pkg", curW, curH, dpi)
+                            .setSurface(reader!!.surface)
+                            .setFlags(flags)
+                            .build()
+                        val createVdMethod = vdev.javaClass.getMethod(
+                            "createVirtualDisplay",
+                            VirtualDisplayConfig::class.java,
+                            java.util.concurrent.Executor::class.java,
+                            VirtualDisplay.Callback::class.java,
+                        )
+                        createVdMethod.invoke(vdev, cfg, null, null) as VirtualDisplay
+                    }.onFailure { lastErr = it.cause ?: it }.getOrNull()
+                    if (created != null) {
+                        vdevRef = vdev
+                        Log.i(TAG, "Created VirtualDevice display id=${created.display.displayId} for $pkg (${curW}x${curH}@${dpi}dpi flags=0x${flags.toString(16)} shm=$useShm)")
+                        break
+                    }
+                }
+            }
+            if (created == null) {
+                for (flags in candidateFlags) {
+                    created = runCatching {
+                        dm.createVirtualDisplay(
+                            "andy-win-$pkg",
+                            curW,
+                            curH,
+                            dpi,
+                            reader!!.surface,
+                            flags,
+                            null,
+                            handler,
+                        )
+                    }.onFailure { lastErr = it }.getOrNull()
+                    if (created != null) {
+                        Log.i(TAG, "Created VirtualDisplay id=${created.display.displayId} for $pkg (${curW}x${curH}@${dpi}dpi flags=0x${flags.toString(16)} shm=$useShm)")
+                        break
+                    }
+                }
+            }
+            if (created == null) {
+                writeJsonLine(rawOut, JSONObject().put("ok", false).put("error", "createVirtualDisplay failed: ${lastErr?.message}"))
+                return
+            }
+            vd = created
+            val displayId = created.display.displayId
+            if (vdevRef != null) {
+                synchronized(vTouchLock) {
+                    vTouchW = curW
+                    vTouchH = curH
+                    vTouchRef = createVirtualTouchscreen(vdevRef!!, displayId, vTouchW, vTouchH, safePkg)
+                }
+            }
+            activePackages[pkg] = displayId
+            enableLocalImeOnDisplay(displayId)
+            AndyOrientationBridge.activeInstance?.notifySessionStarted(pkg, initRawOrient)
+
+            val imeHdrBuf = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+            activeImeNotifiers[pkg] = { visible, inputType ->
+                if (alive.get()) {
+                    val (purpose, hint) = mapInputTypeToWayland(inputType)
+                    val serial = imeSerialCounter.incrementAndGet()
+                    handler.post {
+                        if (!alive.get()) return@post
+                        synchronized(outLock) {
+                            if (!alive.get()) return@synchronized
+                            runCatching {
+                                imeHdrBuf.clear()
+                                imeHdrBuf.putInt(FRAME_IME_MAGIC_LE)
+                                imeHdrBuf.putInt(if (visible) 1 else 0)
+                                imeHdrBuf.putInt(purpose)
+                                imeHdrBuf.putInt(hint)
+                                imeHdrBuf.putInt(serial)
+                                bufOut.write(imeHdrBuf.array(), 0, 20)
+                                bufOut.flush()
+                            }.onFailure {
+                                alive.set(false)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Send handshake ACK (advertising `/run/andy/vd-<pkg>.shm` zero-copy `wl_shm_pool` backing file)
+            val _unusedSock = sock
+            synchronized(outLock) {
+                val ackObj = JSONObject()
+                    .put("ok", true)
+                    .put("displayId", displayId)
+                    .put("width", curW)
+                    .put("height", curH)
+                    .put("dpi", dpi)
+                    .put("label", appLabel)
+                val sp = clientShmPath
+                if (useShm && sp != null) {
+                    ackObj.put("shmPath", sp)
+                    ackObj.put("shmTotalBytes", shmTotalBytes)
+                    ackObj.put("shmSlotBytes", shmSlotBytes)
+                }
+                writeJsonLine(bufOut, ackObj)
+            }
+
+            // Remove any stale RecentTasks for `pkg` from previous VirtualDisplay sessions so
+            // multi-instance apps (e.g. Chrome's 5-window hard cap) never accumulate ghost windows
+            // across open/close cycles.
+            removePackageRecentTasks(context, pkg)
+
+            // Launch the Android Activity directly onto the VirtualDisplay via top-app proxy.
+            // Never set FLAG_ACTIVITY_MULTIPLE_TASK: multi-instance apps like Chrome have a hard
+            // 5-window cap and would spawn a new persistent window on every VirtualDisplay session.
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val opts = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
+            val launched = launchOnDisplay(launchIntent, opts)
+            Log.i(TAG, "Launched $pkg onto VirtualDisplay id=$displayId ok=$launched")
+
+            // Guard multi-Activity splash -> main transitions: ensure tasks belonging to `pkg`
+            // never escape onto Display 0 (keeping Linux desktop 100% focused on Display 0).
+            for (delayMs in longArrayOf(80L, 250L, 600L, 1200L, 2500L)) {
+                handler.postDelayed({
+                    keepPackageTasksOnDisplay(context, pkg, displayId)
+                    AndyOrientationBridge.activeInstance?.refreshTaskOrientation(pkg, displayId)
+                }, delayMs)
+            }
+
+            // Event-driven liveness & display-pinning: triggered strictly by TaskStackListener
+            // (onTaskMovedToFront / onTaskRemoved) and KIND_BACK — ZERO periodic polling!
+            val emptyTaskStrikes = AtomicInteger(0)
+            val livenessChecker = object : Runnable {
+                override fun run() {
+                    if (!alive.get()) return
+                    keepPackageTasksOnDisplay(context, pkg, displayId)
+                    AndyOrientationBridge.activeInstance?.refreshTaskOrientation(pkg, displayId)
+                    if (hasLiveTaskForSession(context, pkg, displayId)) {
+                        emptyTaskStrikes.set(0)
+                    } else if (emptyTaskStrikes.incrementAndGet() >= 2) {
+                        Log.i(TAG, "All tasks finished for $pkg on VirtualDisplay id=$displayId; closing Wayland window")
+                        alive.set(false)
+                        runCatching { Os.shutdown(sock.fileDescriptor, android.system.OsConstants.SHUT_RDWR) }
+                        runCatching { sock.close() }
+                    } else {
+                        handler.postDelayed(this, 350L)
+                    }
+                }
+            }
+            activeTaskCallbacks[pkg] = { removed ->
+                if (alive.get()) {
+                    handler.removeCallbacks(livenessChecker)
+                    handler.postDelayed(livenessChecker, if (removed) 150L else 50L)
+                }
+            }
+
+            val din = DataInputStream(rawIn)
+            val pkt = ByteArray(24)
+            val pktBuf = ByteBuffer.wrap(pkt).order(ByteOrder.LITTLE_ENDIAN)
+            val pointers = LinkedHashMap<Int, Pair<Float, Float>>()
+            val touchDeviceId = resolveTouchDeviceId()
+            var downTimeMs = 0L
+
+            while (alive.get()) {
+                try {
+                    din.readFully(pkt)
+                } catch (_: Exception) {
+                    break
+                }
+                pktBuf.rewind()
+                val magic = pktBuf.int
+                if (magic != INPUT_MAGIC_LE) break
+                val kind = pktBuf.int
+                val a = pktBuf.int
+                val b = pktBuf.int
+                val x = pktBuf.float
+                val y = pktBuf.float
+
+                when (kind) {
+                    KIND_ACK_FRAME -> {
+                        if (b == -1 && useDmabuf.compareAndSet(true, false)) {
+                            Log.i(TAG, "Client reported DMA-BUF fd unavailable for $pkg; falling back cleanly to wl_shm")
+                            releaseRetainedDmabuf(0)
+                        } else {
+                            releaseRetainedDmabuf(1)
+                        }
+                        val c = frameCredits.incrementAndGet()
+                        if (c > 2) frameCredits.set(2)
+                        if (pendingDirty.getAndSet(false)) {
+                            val ir = reader
+                            if (ir != null) {
+                                handler.post { drainLatestImage(ir) }
+                            }
+                        }
+                    }
+                    KIND_TOUCH -> {
+                        val handledByUinput = synchronized(vTouchLock) {
+                            val vt = vTouchRef
+                            vt != null && sendVirtualTouch(vt, a, b, x, y, curW, curH, vTouchW, vTouchH, pointers)
+                        }
+                        if (!handledByUinput && im != null) {
+                            downTimeMs = injectTouch(im, displayId, touchDeviceId, a, b, x, y, pointers, downTimeMs)
+                        }
+                    }
+                    KIND_KEY -> {
+                        if (im != null) {
+                            val keyCode = mapLinuxKeyToAndroid(b)
+                            if (keyCode == KeyEvent.KEYCODE_BACK && a == 0) {
+                                focusTaskOnDisplay(context, pkg, displayId)
+                                injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_BACK)
+                                handler.removeCallbacks(livenessChecker)
+                                handler.postDelayed(livenessChecker, 450L)
+                            } else if (keyCode == KeyEvent.KEYCODE_FORWARD && a == 0) {
+                                focusTaskOnDisplay(context, pkg, displayId)
+                                injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_FORWARD)
+                            } else if (keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_FORWARD) {
+                                if (a == 0) {
+                                    if (!AndyImeBridgeService.sendKeyDownUp(pkg, keyCode)) {
+                                        focusTaskOnDisplay(context, pkg, displayId)
+                                        injectKeyDownUp(im, displayId, keyCode)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    KIND_BACK -> {
+                        if (im != null) {
+                            focusTaskOnDisplay(context, pkg, displayId)
+                            injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_BACK)
+                            handler.removeCallbacks(livenessChecker)
+                            handler.postDelayed(livenessChecker, 450L)
+                        }
+                    }
+                    KIND_FORWARD -> {
+                        if (im != null) {
+                            focusTaskOnDisplay(context, pkg, displayId)
+                            injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_FORWARD)
+                        }
+                    }
+                    KIND_ENTER -> {
+                        if (!AndyImeBridgeService.performEnter(pkg) && im != null) {
+                            focusTaskOnDisplay(context, pkg, displayId)
+                            injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_ENTER)
+                        }
+                    }
+                    KIND_CONTEXT_ACTION -> {
+                        val androidActionId = when (a) {
+                            CTX_COPY -> android.R.id.copy
+                            CTX_PASTE -> android.R.id.paste
+                            CTX_CUT -> android.R.id.cut
+                            CTX_SELECT_ALL -> android.R.id.selectAll
+                            else -> 0
+                        }
+                        val handled = androidActionId != 0 && AndyImeBridgeService.performContextAction(pkg, androidActionId)
+                        if (!handled && im != null) {
+                            val kc = when (a) {
+                                CTX_COPY -> KeyEvent.KEYCODE_C
+                                CTX_PASTE -> KeyEvent.KEYCODE_V
+                                CTX_CUT -> KeyEvent.KEYCODE_X
+                                CTX_SELECT_ALL -> KeyEvent.KEYCODE_A
+                                else -> KeyEvent.KEYCODE_UNKNOWN
+                            }
+                            if (kc != KeyEvent.KEYCODE_UNKNOWN) {
+                                focusTaskOnDisplay(context, pkg, displayId)
+                                injectKeyDownUp(im, displayId, kc, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
+                            }
+                        }
+                    }
+                    KIND_RESIZE -> {
+                        val nw = a.coerceIn(320, MAX_VD_WIDTH)
+                        val nh = b.coerceIn(320, MAX_VD_HEIGHT)
+                        if (nw != curW || nh != curH) {
+                            curW = nw
+                            curH = nh
+                            val targetW = curW
+                            val targetH = curH
+                            handler.post {
+                                if (!alive.get()) return@post
+                                frameCredits.set(2)
+                                pendingDirty.set(false)
+                                val oldImages = synchronized(retainedLock) {
+                                    val copy = ArrayList(retainedDmabufImages)
+                                    retainedDmabufImages.clear()
+                                    copy
+                                }
+                                val oldReader = reader
+                                val newReader = createReader(targetW, targetH)
+                                reader = newReader
+                                runCatching {
+                                    vd?.resize(targetW, targetH, dpi)
+                                    vd?.surface = newReader.surface
+                                }
+                                // Keep the existing uinput VirtualTouchscreen intact across resizes:
+                                // closing & recreating it toggles CONFIG_TOUCHSCREEN, which causes
+                                // Activities like WhatsApp RegisterPhone (configChanges=0xfb0) to
+                                // destroy/recreate and dismiss Squeekboard immediately on open.
+                                // TouchInputMapper maps [0..vTouchW)x[0..vTouchH) linearly to the
+                                // resized display, and sendVirtualTouch() scales (x,y) accordingly.
+                                // Defer old ImageReader close so SurfaceFlinger finishes switching buffers cleanly.
+                                if (oldReader != null || oldImages.isNotEmpty()) {
+                                    handler.postDelayed({
+                                        oldImages.forEach { runCatching { it.close() } }
+                                        runCatching { oldReader?.close() }
+                                    }, 200L)
+                                }
+                                Log.i(TAG, "Resized VirtualDisplay id=$displayId ($pkg) -> ${targetW}x${targetH}@${dpi}dpi")
+                            }
+                        }
+                    }
+                    KIND_CLOSE -> {
+                        Log.i(TAG, "Client requested close for $pkg (VirtualDisplay id=$displayId)")
+                        break
+                    }
+                    KIND_TEXT -> {
+                        val byteLen = a.coerceIn(0, 4096)
+                        if (byteLen > 0) {
+                            val utf8 = ByteArray(byteLen)
+                            try {
+                                din.readFully(utf8)
+                            } catch (_: Exception) {
+                                break
+                            }
+                            val text = String(utf8, Charsets.UTF_8)
+                            if (!AndyImeBridgeService.commitUtf8(pkg, text) && im != null) {
+                                focusTaskOnDisplay(context, pkg, displayId)
+                                injectUtf8Text(im, displayId, text)
+                            }
+                        }
+                    }
+                    KIND_DELETE -> {
+                        val count = a.coerceIn(1, 64)
+                        if (!AndyImeBridgeService.deleteBackward(pkg, count) && im != null) {
+                            focusTaskOnDisplay(context, pkg, displayId)
+                            repeat(count) {
+                                injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_DEL)
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            alive.set(false)
+            activePackages.remove(pkg)
+            activeImeNotifiers.remove(pkg)
+            activeTaskCallbacks.remove(pkg)
+            AndyOrientationBridge.activeInstance?.notifySessionClosed(pkg)
+            // Stop package and remove its RecentTasks BEFORE releasing VirtualDisplay so
+            // WindowManager never reparents tasks to Display 0 or leaks multi-instance windows.
+            removePackageRecentTasks(context, pkg)
+            runCatching {
+                val am = context.getSystemService(ActivityManager::class.java)
+                ActivityManager::class.java
+                    .getMethod("forceStopPackage", String::class.java)
+                    .invoke(am, pkg)
+            }
+            synchronized(vTouchLock) {
+                closeVirtualTouchscreen(vTouchRef)
+                vTouchRef = null
+            }
+            releaseRetainedDmabuf(0)
+            runCatching { vd?.release() }
+            runCatching { reader?.close() }
+            runCatching { handlerThread.quitSafely() }
+            runCatching { shmRaf?.close() }
+            runCatching { shmFile?.delete() }
+            shmMap = null
+            Log.i(TAG, "Closed VirtualDisplay session for $pkg")
+        }
+    }
+
+    /**
+     * Removes any stale Android RecentTasks belonging to [pkg] so multi-instance apps
+     * (such as Chrome's 5-window cap) never leak ghost windows across VirtualDisplay sessions.
+     */
+    private fun removePackageRecentTasks(context: Context, pkg: String) {
+        runCatching {
+            val atmCls = Class.forName("android.app.ActivityTaskManager")
+            val iAtm = atmCls.getMethod("getService").invoke(null) ?: return
+            val removeTask = iAtm.javaClass.getMethod("removeTask", Int::class.javaPrimitiveType)
+            val slice = iAtm.javaClass.getMethod(
+                "getRecentTasks",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            ).invoke(iAtm, 64, ActivityManager.RECENT_WITH_EXCLUDED, 0)
+            val list = slice?.javaClass?.getMethod("getList")?.invoke(slice) as? List<*> ?: return
+            var removed = 0
+            for (item in list) {
+                val r = item as? ActivityManager.RecentTaskInfo ?: continue
+                val basePkg = r.baseIntent?.component?.packageName
+                    ?: r.baseIntent?.`package`
+                    ?: r.origActivity?.packageName
+                    ?: r.baseActivity?.packageName
+                if (basePkg == pkg) {
+                    val tid = if (r.persistentId > 0) r.persistentId else r.id
+                    if (tid > 0 && runCatching { removeTask.invoke(iAtm, tid) as? Boolean }.getOrDefault(false) == true) {
+                        removed++
+                    }
+                }
+            }
+            if (removed > 0) {
+                Log.i(TAG, "Removed $removed stale RecentTask(s) for $pkg")
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "removePackageRecentTasks($pkg) failed: ${e.cause?.message ?: e.message}")
+        }
+    }
+
+    /**
+     * Ensures that if an embedded package spawns a new root Task (e.g. SplashActivity -> MainActivity
+     * with `FLAG_ACTIVITY_NEW_TASK`) that Android's TaskLaunchParamsModifier placed on Display 0,
+     * it is immediately moved onto the package's VirtualDisplay and `AndySurface` keeps Display 0.
+     */
+    internal fun keepPackageTasksOnDisplay(context: Context, pkg: String, targetDisplayId: Int) {
+        if (!activePackages.containsKey(pkg)) return
+        runCatching {
+            val am = context.getSystemService(ActivityManager::class.java) ?: return
+            @Suppress("DEPRECATION")
+            val tasks = am.getRunningTasks(32) ?: return
+            val atmCls = Class.forName("android.app.ActivityTaskManager")
+            val iAtm = atmCls.getMethod("getService").invoke(null) ?: return
+            var escaped = false
+            for (t in tasks) {
+                if (t.numActivities <= 0 || t.topActivity == null) continue
+                val topPkg = t.topActivity?.packageName ?: t.baseActivity?.packageName ?: continue
+                if (topPkg != pkg) continue
+                val curDisp = runCatching {
+                    t.javaClass.getField("displayId").getInt(t)
+                }.getOrDefault(targetDisplayId)
+                if (curDisp == 0 && targetDisplayId != 0) {
+                    runCatching {
+                        iAtm.javaClass.getMethod(
+                            "moveRootTaskToDisplay",
+                            Int::class.javaPrimitiveType,
+                            Int::class.javaPrimitiveType,
+                        ).invoke(iAtm, t.taskId, targetDisplayId)
+                        Log.i(TAG, "Moved escaped task ${t.taskId} ($pkg) from Display 0 -> VirtualDisplay $targetDisplayId")
+                        escaped = true
+                    }
+                }
+            }
+            if (escaped) {
+                val home = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_HOME)
+                    .setPackage("org.andy.surface")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(home) }
+            }
+        }
+    }
+
+    /**
+     * Returns true while at least one live Activity (`numActivities > 0 && topActivity != null`)
+     * remains on [targetDisplayId] (including permission dialogs / child activities) or belongs to [pkg].
+     */
+    private fun hasLiveTaskForSession(context: Context, pkg: String, targetDisplayId: Int): Boolean {
+        return runCatching {
+            val am = context.getSystemService(ActivityManager::class.java) ?: return true
+            @Suppress("DEPRECATION")
+            val tasks = am.getRunningTasks(64) ?: return true
+            // Fail-safe: SurfaceHostActivity is always a live task when REAL_GET_TASKS is granted;
+            // an empty list means cross-package task visibility is unavailable, so never false-close.
+            if (tasks.isEmpty()) return true
+            for (t in tasks) {
+                if (t.numActivities <= 0 || t.topActivity == null) continue
+                val curDisp = runCatching {
+                    t.javaClass.getField("displayId").getInt(t)
+                }.getOrDefault(-1)
+                if (curDisp == targetDisplayId && targetDisplayId > 0) {
+                    return true
+                }
+                val topPkg = t.topActivity?.packageName
+                val basePkg = t.baseActivity?.packageName
+                if (topPkg == pkg || basePkg == pkg) {
+                    return true
+                }
+            }
+            false
+        }.onFailure {
+            Log.w(TAG, "hasLiveTaskForSession($pkg) failed: ${it.message}")
+        }.getOrDefault(true)
+    }
+
+    private fun resolveTouchDeviceId(): Int {
+        return runCatching {
+            InputDevice.getDeviceIds().firstOrNull { id ->
+                val dev = InputDevice.getDevice(id)
+                dev != null && !dev.isVirtual &&
+                    (dev.sources and InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN
+            } ?: InputDevice.getDeviceIds().firstOrNull { id ->
+                val dev = InputDevice.getDevice(id)
+                dev != null && (dev.sources and InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN
+            } ?: 0
+        }.getOrDefault(0)
+    }
+
+    private fun injectTouch(
+        im: InputManager,
+        displayId: Int,
+        touchDeviceId: Int,
+        action: Int,
+        pointerId: Int,
+        x: Float,
+        y: Float,
+        pointers: LinkedHashMap<Int, Pair<Float, Float>>,
+        prevDownTime: Long,
+    ): Long {
+        val now = SystemClock.uptimeMillis()
+        var downTime = prevDownTime
+        val maskedAction: Int
+        val actionIndex: Int
+
+        when (action) {
+            TOUCH_DOWN -> {
+                if (pointers.isEmpty()) downTime = now
+                pointers[pointerId] = Pair(x, y)
+                val idx = pointers.keys.indexOf(pointerId).coerceAtLeast(0)
+                maskedAction = if (pointers.size == 1) {
+                    MotionEvent.ACTION_DOWN
+                } else {
+                    MotionEvent.ACTION_POINTER_DOWN or (idx shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+                }
+                actionIndex = idx
+            }
+            TOUCH_MOVE -> {
+                if (!pointers.containsKey(pointerId)) return downTime
+                pointers[pointerId] = Pair(x, y)
+                maskedAction = MotionEvent.ACTION_MOVE
+                actionIndex = 0
+            }
+            TOUCH_UP -> {
+                val idx = pointers.keys.indexOf(pointerId)
+                if (idx < 0) return downTime
+                if (x != 0f || y != 0f) {
+                    pointers[pointerId] = Pair(x, y)
+                }
+                maskedAction = if (pointers.size == 1) {
+                    MotionEvent.ACTION_UP
+                } else {
+                    MotionEvent.ACTION_POINTER_UP or (idx shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+                }
+                actionIndex = idx
+            }
+            else -> {
+                if (pointers.isEmpty()) return downTime
+                maskedAction = MotionEvent.ACTION_CANCEL
+                actionIndex = 0
+            }
+        }
+
+        val count = pointers.size
+        if (count == 0) return downTime
+        val props = Array(count) { i ->
+            MotionEvent.PointerProperties().apply {
+                id = pointers.keys.elementAt(i)
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+        }
+        val coords = Array(count) { i ->
+            val p = pointers.values.elementAt(i)
+            val isLift = (action == TOUCH_UP || action == TOUCH_CANCEL)
+            MotionEvent.PointerCoords().apply {
+                this.x = p.first
+                this.y = p.second
+                // Populate realistic capacitive finger contact geometry rather than synthetic
+                // (pressure=1.0, size=1.0, touchMajor/Minor=0.0) so strict touch-integrity checks
+                // in apps (e.g. WhatsApp registration, banking apps) accept forwarded touches.
+                pressure = if (isLift) 0f else 0.58f
+                size = 0.04f
+                touchMajor = 52f
+                touchMinor = 46f
+                toolMajor = 52f
+                toolMinor = 46f
+            }
+        }
+        val eventTime = if (action == TOUCH_UP && now <= downTime) downTime + 1L else now
+        val ev = MotionEvent.obtain(
+            downTime,
+            eventTime,
+            maskedAction,
+            count,
+            props,
+            coords,
+            0,
+            0,
+            1f,
+            1f,
+            touchDeviceId,
+            0,
+            InputDevice.SOURCE_TOUCHSCREEN,
+            0,
+        )
+        runCatching {
+            motionSetDisplayIdMethod?.invoke(ev, displayId)
+            injectInputMethod?.invoke(im, ev, INJECT_MODE_ASYNC)
+        }
+        ev.recycle()
+
+        if (action == TOUCH_UP) {
+            pointers.remove(pointerId)
+        } else if (action == TOUCH_CANCEL) {
+            pointers.clear()
+        }
+        return downTime
+    }
+
+    private fun enableLocalImeOnDisplay(displayId: Int) {
+        runCatching {
+            val wmg = Class.forName("android.view.WindowManagerGlobal")
+            val wm = wmg.getMethod("getWindowManagerService").invoke(null) ?: return
+            wm.javaClass.getMethod(
+                "setDisplayImePolicy",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            ).invoke(wm, displayId, DISPLAY_IME_POLICY_LOCAL)
+            Log.i(TAG, "Set DISPLAY_IME_POLICY_LOCAL on VirtualDisplay id=$displayId")
+        }.onFailure {
+            Log.w(TAG, "setDisplayImePolicy($displayId, LOCAL) skipped: ${it.message}")
+        }
+    }
+
+    /**
+     * Ensures the active task on [displayId] has InputDispatcher focus right before injecting a
+     * KeyEvent (Back / Forward / Enter / fallback keys), because touches on Display 0's
+     * `SurfaceHostActivity` continuously reset `FocusedDisplayId = 0`.
+     */
+    private fun focusTaskOnDisplay(context: Context, pkg: String, displayId: Int) {
+        if (displayId <= 0) return
+        runCatching {
+            val am = context.getSystemService(ActivityManager::class.java) ?: return
+            @Suppress("DEPRECATION")
+            val tasks = am.getRunningTasks(64) ?: return
+            var targetTaskId = -1
+            for (t in tasks) {
+                if (t.numActivities <= 0 || t.topActivity == null) continue
+                val curDisp = runCatching { t.javaClass.getField("displayId").getInt(t) }.getOrDefault(-1)
+                if (curDisp == displayId) {
+                    targetTaskId = t.taskId
+                    break
+                }
+            }
+            if (targetTaskId < 0) {
+                for (t in tasks) {
+                    if (t.numActivities <= 0 || t.topActivity == null) continue
+                    val topPkg = t.topActivity?.packageName ?: t.baseActivity?.packageName
+                    if (topPkg == pkg) {
+                        targetTaskId = t.taskId
+                        break
+                    }
+                }
+            }
+            if (targetTaskId < 0) return
+            val atmCls = Class.forName("android.app.ActivityTaskManager")
+            val iAtm = atmCls.getMethod("getService").invoke(null) ?: return
+            val focused = runCatching {
+                iAtm.javaClass.getMethod("setFocusedRootTask", Int::class.javaPrimitiveType)
+                    .invoke(iAtm, targetTaskId)
+                true
+            }.getOrDefault(false)
+            if (!focused) {
+                runCatching {
+                    iAtm.javaClass.getMethod("setFocusedTask", Int::class.javaPrimitiveType)
+                        .invoke(iAtm, targetTaskId)
+                }
+            }
+        }
+    }
+
+    private fun injectUtf8Text(im: InputManager, displayId: Int, text: String) {
+        if (text.isEmpty()) return
+        val kcm = runCatching { KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD) }.getOrNull()
+        val now = SystemClock.uptimeMillis()
+        for (ch in text) {
+            if (ch == '\n' || ch == '\r') {
+                injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_ENTER)
+                continue
+            }
+            val events = kcm?.getEvents(charArrayOf(ch))
+            if (events != null && events.isNotEmpty()) {
+                for (ev in events) {
+                    runCatching {
+                        keySetDisplayIdMethod?.invoke(ev, displayId)
+                        injectInputMethod?.invoke(im, ev, INJECT_MODE_WAIT_FOR_FINISH)
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val multi = KeyEvent(now, ch.toString(), KeyCharacterMap.VIRTUAL_KEYBOARD, 0)
+                runCatching {
+                    keySetDisplayIdMethod?.invoke(multi, displayId)
+                    injectInputMethod?.invoke(im, multi, INJECT_MODE_WAIT_FOR_FINISH)
+                }
+            }
+        }
+    }
+
+    private fun injectKeyDownUp(im: InputManager, displayId: Int, keyCode: Int, metaState: Int = 0) {
+        if (keyCode == KeyEvent.KEYCODE_UNKNOWN) return
+        val downTime = SystemClock.uptimeMillis()
+        val down = KeyEvent(
+            downTime,
+            downTime,
+            KeyEvent.ACTION_DOWN,
+            keyCode,
+            0,
+            metaState,
+            KeyCharacterMap.VIRTUAL_KEYBOARD,
+            0,
+            KeyEvent.FLAG_FROM_SYSTEM,
+            InputDevice.SOURCE_KEYBOARD,
+        )
+        val up = KeyEvent(
+            downTime,
+            downTime + 12L,
+            KeyEvent.ACTION_UP,
+            keyCode,
+            0,
+            metaState,
+            KeyCharacterMap.VIRTUAL_KEYBOARD,
+            0,
+            KeyEvent.FLAG_FROM_SYSTEM,
+            InputDevice.SOURCE_KEYBOARD,
+        )
+        runCatching {
+            keySetDisplayIdMethod?.invoke(down, displayId)
+            injectInputMethod?.invoke(im, down, INJECT_MODE_WAIT_FOR_FINISH)
+            keySetDisplayIdMethod?.invoke(up, displayId)
+            injectInputMethod?.invoke(im, up, INJECT_MODE_WAIT_FOR_FINISH)
+        }
+    }
+
+    private fun mapLinuxKeyToAndroid(evdevCode: Int): Int = when (evdevCode) {
+        1 -> KeyEvent.KEYCODE_BACK
+        14 -> KeyEvent.KEYCODE_DEL
+        15 -> KeyEvent.KEYCODE_TAB
+        28 -> KeyEvent.KEYCODE_ENTER
+        57 -> KeyEvent.KEYCODE_SPACE
+        102 -> KeyEvent.KEYCODE_MOVE_HOME
+        103 -> KeyEvent.KEYCODE_DPAD_UP
+        105 -> KeyEvent.KEYCODE_DPAD_LEFT
+        106 -> KeyEvent.KEYCODE_DPAD_RIGHT
+        107 -> KeyEvent.KEYCODE_MOVE_END
+        108 -> KeyEvent.KEYCODE_DPAD_DOWN
+        111 -> KeyEvent.KEYCODE_FORWARD_DEL
+        158 -> KeyEvent.KEYCODE_BACK
+        159 -> KeyEvent.KEYCODE_FORWARD
+        11 -> KeyEvent.KEYCODE_0
+        2 -> KeyEvent.KEYCODE_1
+        3 -> KeyEvent.KEYCODE_2
+        4 -> KeyEvent.KEYCODE_3
+        5 -> KeyEvent.KEYCODE_4
+        6 -> KeyEvent.KEYCODE_5
+        7 -> KeyEvent.KEYCODE_6
+        8 -> KeyEvent.KEYCODE_7
+        9 -> KeyEvent.KEYCODE_8
+        10 -> KeyEvent.KEYCODE_9
+        30 -> KeyEvent.KEYCODE_A
+        48 -> KeyEvent.KEYCODE_B
+        46 -> KeyEvent.KEYCODE_C
+        32 -> KeyEvent.KEYCODE_D
+        18 -> KeyEvent.KEYCODE_E
+        33 -> KeyEvent.KEYCODE_F
+        34 -> KeyEvent.KEYCODE_G
+        35 -> KeyEvent.KEYCODE_H
+        23 -> KeyEvent.KEYCODE_I
+        36 -> KeyEvent.KEYCODE_J
+        37 -> KeyEvent.KEYCODE_K
+        38 -> KeyEvent.KEYCODE_L
+        50 -> KeyEvent.KEYCODE_M
+        49 -> KeyEvent.KEYCODE_N
+        24 -> KeyEvent.KEYCODE_O
+        25 -> KeyEvent.KEYCODE_P
+        16 -> KeyEvent.KEYCODE_Q
+        19 -> KeyEvent.KEYCODE_R
+        31 -> KeyEvent.KEYCODE_S
+        20 -> KeyEvent.KEYCODE_T
+        22 -> KeyEvent.KEYCODE_U
+        47 -> KeyEvent.KEYCODE_V
+        17 -> KeyEvent.KEYCODE_W
+        45 -> KeyEvent.KEYCODE_X
+        21 -> KeyEvent.KEYCODE_Y
+        44 -> KeyEvent.KEYCODE_Z
+        12 -> KeyEvent.KEYCODE_MINUS
+        13 -> KeyEvent.KEYCODE_EQUALS
+        51 -> KeyEvent.KEYCODE_COMMA
+        52 -> KeyEvent.KEYCODE_PERIOD
+        53 -> KeyEvent.KEYCODE_SLASH
+        39 -> KeyEvent.KEYCODE_SEMICOLON
+        40 -> KeyEvent.KEYCODE_APOSTROPHE
+        else -> KeyEvent.KEYCODE_UNKNOWN
+    }
+
+    private fun writeJsonLine(out: OutputStream, obj: JSONObject) {
+        out.write((obj.toString() + "\n").toByteArray(Charsets.UTF_8))
+        out.flush()
+    }
+}

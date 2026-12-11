@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Notifications.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Notifications
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Bidirectional notifications. Android notifications appear to Linux through
+  the Desktop Notifications protocol; Linux notifications are posted to the
+  Android shade.
+interface: org.andy.Notifications
+version: 1
+android: [android.service.notification.NotificationListenerService, android.app.NotificationManager]
+linux:
+  - {kind: dbus, name: org.freedesktop.Notifications, standard: Desktop Notifications 1.3}
+types:
+  Action:
+    fields: {key: string, label: string}
+  Notification:
+    fields: {key: string, app: string, appName: string, title: string, body: string, postedUsec: int, urgency: '(low, normal,
+        critical)', actions: '[]Action', ongoing: bool}
+  Event:
+    fields: {active: '[]Notification', removed: '[]string'}
+methods:
+  List:
+    description: Returns the active notifications.
+    returns: {notifications: '[]Notification'}
+    android:
+      api: [android.service.notification.NotificationListenerService#getActiveNotifications]
+    authorization: none
+    status: implemented
+    replaces: phone.notifications.list
+  Dismiss:
+    description: Dismisses one notification.
+    parameters: {key: string}
+    errors: [NotFound]
+    android:
+      api: [android.service.notification.NotificationListenerService#cancelNotification]
+    authorization: none
+    status: implemented
+    replaces: phone.notifications.dismiss
+  Activate:
+    description: Opens a notification (sends its content intent).
+    parameters: {key: string}
+    errors: [NotFound]
+    android:
+      api: [android.app.PendingIntent#send]
+    authorization: none
+    status: implemented
+    replaces: phone.notifications.open
+  InvokeAction:
+    description: Invokes one action of a notification.
+    parameters: {key: string, action: string}
+    errors: [NotFound]
+    android:
+      api: [android.app.Notification.Action]
+    authorization: none
+    status: implemented
+    replaces: phone.notifications.action
+  Post:
+    description: Posts a notification from a session program to the Android shade.
+    parameters: {appName: string, title: string, body: string}
+    returns: {key: string}
+    android:
+      api: [android.app.NotificationManager#notify]
+      permission: [android.permission.POST_NOTIFICATIONS]
+    authorization: none
+    status: implemented
+    replaces: phone.notifications.post
+  Monitor:
+    description: Streams state changes. The first reply carries the current state, every further reply one change.
+    returns: {event: Event}
+    streaming: true
+    android:
+      api: [android.service.notification.NotificationListenerService#onNotificationPosted]
+    authorization: none
+    status: implemented
+errors:
+  NotFound: {description: No notification with this key.}

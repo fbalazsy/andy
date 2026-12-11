@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Network.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Wi-Fi, connectivity and tethering
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Network connectivity as managed by Android ConnectivityService and WifiService.
+  andyd projects it onto NetworkManager; DNS changes are forwarded to the
+  supervisor, which owns resolv.conf inside the session namespace.
+interface: org.andy.Network
+version: 1
+android: [android.net.wifi.WifiManager, android.net.ConnectivityManager, android.net.TetheringManager, android.net.LinkProperties]
+linux:
+  - {kind: dbus, name: org.freedesktop.NetworkManager, standard: NetworkManager 1.52}
+types:
+  Security:
+    enum: [open, wep, wpa_psk, sae, eap, owe]
+  AccessPoint:
+    fields: {ssid: string, bssid: string, frequencyMhz: int, strength: int, security: Security, saved: bool}
+  WifiState:
+    fields: {enabled: bool, connected: bool, ssid: '?string', bssid: '?string', ipv4: '?string', accessPoints: '[]AccessPoint',
+      saved: '[]string'}
+  TetherMode:
+    enum: [wifi, usb, bluetooth]
+  Tethering:
+    fields: {enabled: '[]TetherMode', supported: '[]TetherMode'}
+  Event:
+    fields: {wifi: '?WifiState', dnsServers: '?[]string'}
+  HotspotConfig:
+    fields: {ssid: string, passphrase: '?string', band: '(band_2ghz, band_5ghz, band_6ghz)'}
+methods:
+  SetWifiEnabled:
+    description: Turns the Wi-Fi radio on or off.
+    parameters: {enabled: bool}
+    android:
+      api: [android.net.wifi.WifiManager#setWifiEnabled]
+      permission: [android.permission.NETWORK_SETTINGS]
+    authorization: none
+    status: implemented
+    replaces: phone.wifi.set
+  Scan:
+    description: Starts a scan and returns the current scan results.
+    returns: {accessPoints: '[]AccessPoint'}
+    android:
+      api: [android.net.wifi.WifiManager#startScan, android.net.wifi.WifiManager#getScanResults]
+      permission: [android.permission.ACCESS_FINE_LOCATION]
+    authorization: none
+    status: implemented
+    replaces: phone.wifi.scan
+  Connect:
+    description: Connects to a network, saving it when credentials are given.
+    parameters: {ssid: string, psk: '?string', security: '?Security'}
+    errors: [AuthenticationFailed, NotFound]
+    android:
+      api: [android.net.wifi.WifiManager#connect, android.net.wifi.WifiConfiguration]
+      permission: [android.permission.NETWORK_SETTINGS]
+    authorization: none
+    status: implemented
+    replaces: phone.wifi.connect
+  Disconnect:
+    description: Disconnects from the current network.
+    android:
+      api: [android.net.wifi.WifiManager#disconnect]
+    authorization: none
+    status: implemented
+    replaces: phone.wifi.disconnect
+  Forget:
+    description: Removes a saved network.
+    parameters: {ssid: string}
+    errors: [NotFound]
+    android:
+      api: [android.net.wifi.WifiManager#forget]
+      permission: [android.permission.NETWORK_SETTINGS]
+    authorization: none
+    status: implemented
+    replaces: phone.wifi.forget
+  GetTethering:
+    description: Returns active and supported tethering modes.
+    returns: {tethering: Tethering}
+    android:
+      api: [android.net.TetheringManager#getTetherableWifiRegexs]
+      permission: [android.permission.TETHER_PRIVILEGED]
+    authorization: none
+    status: implemented
+    replaces: phone.tether.status
+  SetTethering:
+    description: Starts or stops tethering on one link.
+    parameters: {mode: TetherMode, enabled: bool}
+    android:
+      api: [android.net.TetheringManager#startTethering, android.net.TetheringManager#stopTethering]
+      permission: [android.permission.TETHER_PRIVILEGED]
+    authorization: none
+    status: implemented
+    replaces: phone.tether.set
+  Monitor:
+    description: Streams state changes. The first reply carries the current state, every further reply one change.
+    returns: {event: Event}
+    streaming: true
+    android:
+      api: [android.net.ConnectivityManager#registerDefaultNetworkCallback, android.net.wifi.WifiManager#SCAN_RESULTS_AVAILABLE_ACTION]
+    authorization: none
+    status: implemented
+  GetHotspotConfig:
+    description: Returns the Wi-Fi SoftAP hotspot SSID, security and band configuration.
+    returns: {config: HotspotConfig}
+    android:
+      api: [android.net.wifi.WifiManager#getSoftApConfiguration]
+      permission: [android.permission.NETWORK_SETTINGS]
+    authorization: none
+    status: planned
+  SetHotspotConfig:
+    description: Updates the Wi-Fi SoftAP hotspot SSID, passphrase and band.
+    parameters: {config: HotspotConfig}
+    android:
+      api: [android.net.wifi.WifiManager#setSoftApConfiguration]
+      permission: [android.permission.NETWORK_SETTINGS]
+    authorization: confirm
+    status: planned
+errors:
+  AuthenticationFailed: {description: The access point rejected the credentials.}
+  NotFound: {description: No such network.}

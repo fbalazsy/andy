@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/fs-xattr.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Extended attributes system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Extended attributes as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: fs-xattr
+syscalls:
+  fgetxattr:
+    nr: {arm64: 10, arm: 231}
+    since_gki: '5.4'
+    entry: {arm64: sys_fgetxattr, arm: sys_fgetxattr}
+    args: [int fd, const char __user *name, void __user *value, size_t size]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__fgetxattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  flistxattr:
+    nr: {arm64: 13, arm: 234}
+    since_gki: '5.4'
+    entry: {arm64: sys_flistxattr, arm: sys_flistxattr}
+    args: [int fd, char __user *list, size_t size]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__flistxattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fremovexattr:
+    nr: {arm64: 16, arm: 237}
+    since_gki: '5.4'
+    entry: {arm64: sys_fremovexattr, arm: sys_fremovexattr}
+    args: [int fd, const char __user *name]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [fremovexattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fsetxattr:
+    nr: {arm64: 7, arm: 228}
+    since_gki: '5.4'
+    entry: {arm64: sys_fsetxattr, arm: sys_fsetxattr}
+    args: [int fd, const char __user *name, const void __user *value, size_t size, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__fsetxattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getxattr:
+    nr: {arm64: 8, arm: 229}
+    since_gki: '5.4'
+    entry: {arm64: sys_getxattr, arm: sys_getxattr}
+    args: [const char __user *path, const char __user *name, void __user *value, size_t size]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getxattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getxattrat:
+    nr: {arm64: 464, arm: 464}
+    since_gki: '6.18'
+    entry: {arm64: sys_getxattrat, arm: sys_getxattrat}
+    args: [int dfd, const char __user *path, unsigned int at_flags, const char __user *name, struct xattr_args __user *args,
+      size_t size]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  lgetxattr:
+    nr: {arm64: 9, arm: 230}
+    since_gki: '5.4'
+    entry: {arm64: sys_lgetxattr, arm: sys_lgetxattr}
+    args: [const char __user *path, const char __user *name, void __user *value, size_t size]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [lgetxattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  listxattr:
+    nr: {arm64: 11, arm: 232}
+    since_gki: '5.4'
+    entry: {arm64: sys_listxattr, arm: sys_listxattr}
+    args: [const char __user *path, char __user *list, size_t size]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [listxattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  listxattrat:
+    nr: {arm64: 465, arm: 465}
+    since_gki: '6.18'
+    entry: {arm64: sys_listxattrat, arm: sys_listxattrat}
+    args: [int dfd, const char __user *path, unsigned int at_flags, char __user *list, size_t size]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  llistxattr:
+    nr: {arm64: 12, arm: 233}
+    since_gki: '5.4'
+    entry: {arm64: sys_llistxattr, arm: sys_llistxattr}
+    args: [const char __user *path, char __user *list, size_t size]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [llistxattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  lremovexattr:
+    nr: {arm64: 15, arm: 236}
+    since_gki: '5.4'
+    entry: {arm64: sys_lremovexattr, arm: sys_lremovexattr}
+    args: [const char __user *path, const char __user *name]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [lremovexattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  lsetxattr:
+    nr: {arm64: 6, arm: 227}
+    since_gki: '5.4'
+    entry: {arm64: sys_lsetxattr, arm: sys_lsetxattr}
+    args: [const char __user *path, const char __user *name, const void __user *value, size_t size, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [lsetxattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  removexattr:
+    nr: {arm64: 14, arm: 235}
+    since_gki: '5.4'
+    entry: {arm64: sys_removexattr, arm: sys_removexattr}
+    args: [const char __user *path, const char __user *name]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [removexattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  removexattrat:
+    nr: {arm64: 466, arm: 466}
+    since_gki: '6.18'
+    entry: {arm64: sys_removexattrat, arm: sys_removexattrat}
+    args: [int dfd, const char __user *path, unsigned int at_flags, const char __user *name]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  setxattr:
+    nr: {arm64: 5, arm: 226}
+    since_gki: '5.4'
+    entry: {arm64: sys_setxattr, arm: sys_setxattr}
+    args: [const char __user *path, const char __user *name, const void __user *value, size_t size, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [setxattr]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  setxattrat:
+    nr: {arm64: 463, arm: 463}
+    since_gki: '6.18'
+    entry: {arm64: sys_setxattrat, arm: sys_setxattrat}
+    args: [int dfd, const char __user *path, unsigned int at_flags, const char __user *name, const struct xattr_args __user
+        *args, size_t size]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed

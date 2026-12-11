@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Bluetooth.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Bluetooth adapter
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Bluetooth state from the Android Bluetooth stack, projected onto BlueZ.
+  Pairing and profiles stay in Android; Linux sees adapter and device state.
+interface: org.andy.Bluetooth
+version: 1
+android: [android.bluetooth.BluetoothManager, android.bluetooth.BluetoothAdapter, android.bluetooth.BluetoothDevice]
+linux:
+  - {kind: dbus, name: org.bluez, standard: BlueZ 5.83}
+types:
+  Device:
+    fields: {address: string, name: string, paired: bool, connected: bool, batteryPercent: '?int'}
+  State:
+    fields: {powered: bool, name: string, address: string, discovering: bool, devices: '[]Device'}
+  Event:
+    fields: {state: State}
+  BtProfile:
+    enum: [a2dp, hfp, hid, pan, le_audio]
+methods:
+  SetPowered:
+    description: Turns the adapter on or off.
+    parameters: {powered: bool}
+    android:
+      api: [android.bluetooth.BluetoothAdapter#enable, android.bluetooth.BluetoothAdapter#disable]
+      permission: [android.permission.BLUETOOTH_PRIVILEGED]
+    authorization: none
+    status: implemented
+    replaces: phone.bt.set
+  Monitor:
+    description: Streams state changes. The first reply carries the current state, every further reply one change.
+    returns: {event: Event}
+    streaming: true
+    android:
+      api: [android.bluetooth.BluetoothAdapter#ACTION_STATE_CHANGED]
+    authorization: none
+    status: implemented
+  SetDiscovery:
+    description: Starts or stops Bluetooth device discovery.
+    parameters: {active: bool}
+    android:
+      api: [android.bluetooth.BluetoothAdapter#startDiscovery, android.bluetooth.BluetoothAdapter#cancelDiscovery]
+      permission: [android.permission.BLUETOOTH_SCAN]
+    authorization: none
+    status: planned
+  SetDiscoverable:
+    description: Controls adapter discoverability with an optional timeout in seconds.
+    parameters: {discoverable: bool, timeoutSec: '?int'}
+    android:
+      api: [android.bluetooth.BluetoothAdapter#setScanMode]
+      permission: [android.permission.BLUETOOTH_PRIVILEGED]
+    authorization: none
+    status: planned
+  Pair:
+    description: Initiates bonding with a remote Bluetooth device.
+    parameters: {address: string}
+    android:
+      api: [android.bluetooth.BluetoothDevice#createBond]
+      permission: [android.permission.BLUETOOTH_CONNECT]
+    authorization: none
+    status: planned
+  CancelPairing:
+    description: Cancels an in-progress bonding attempt.
+    parameters: {address: string}
+    android:
+      api: [android.bluetooth.BluetoothDevice#cancelBondProcess]
+      permission: [android.permission.BLUETOOTH_PRIVILEGED]
+    authorization: none
+    status: planned
+  RemoveDevice:
+    description: Removes bonding information for a remote device.
+    parameters: {address: string}
+    android:
+      api: [android.bluetooth.BluetoothDevice#removeBond]
+      permission: [android.permission.BLUETOOTH_PRIVILEGED]
+    authorization: none
+    status: planned
+  Connect:
+    description: Connects to a bonded device (optionally restricted to one profile).
+    parameters: {address: string, profile: '?BtProfile'}
+    android:
+      api: [android.bluetooth.BluetoothAdapter#connectAllEnabledProfiles]
+      permission: [android.permission.BLUETOOTH_PRIVILEGED]
+    authorization: none
+    status: planned
+  Disconnect:
+    description: Disconnects a connected device (optionally restricted to one profile).
+    parameters: {address: string, profile: '?BtProfile'}
+    android:
+      api: [android.bluetooth.BluetoothAdapter#disconnectAllEnabledProfiles]
+      permission: [android.permission.BLUETOOTH_PRIVILEGED]
+    authorization: none
+    status: planned
+  SetAlias:
+    description: Sets the user-visible adapter alias name.
+    parameters: {alias: string}
+    android:
+      api: [android.bluetooth.BluetoothAdapter#setName]
+      permission: [android.permission.BLUETOOTH_CONNECT]
+    authorization: none
+    status: planned

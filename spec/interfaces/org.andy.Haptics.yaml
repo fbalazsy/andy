@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Haptics.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Haptics and vibration
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Tactile feedback and vibration actuator control via Android VibratorManager
+  and VibrationEffect, preserving device actuator calibration and Do Not
+  Disturb policy.
+interface: org.andy.Haptics
+version: 1
+android:
+  - android.os.VibratorManager
+  - android.os.VibrationEffect
+linux:
+  - {kind: dbus, name: org.sigxcpu.Feedback, standard: feedbackd 0.4}
+types:
+  Effect:
+    description: Standard predefined tactile effect.
+    enum: [click, double_click, tick, heavy_click, thud, pop]
+  Capabilities:
+    description: Actuator capabilities reported by the platform.
+    fields:
+      hasVibrator: bool
+      hasAmplitudeControl: bool
+      supportedEffects: '[]Effect'
+methods:
+  GetCapabilities:
+    description: Returns actuator presence, amplitude control and supported effects.
+    returns: {capabilities: Capabilities}
+    android:
+      api: [android.os.VibratorManager#getDefaultVibrator, android.os.Vibrator#hasVibrator, android.os.Vibrator#hasAmplitudeControl]
+    authorization: none
+    status: planned
+  Vibrate:
+    description: Plays a one-shot vibration of the given duration and optional amplitude (1..255).
+    parameters: {durationMs: int, amplitude: '?int'}
+    android:
+      api: [android.os.VibrationEffect#createOneShot, android.os.Vibrator#vibrate]
+      permission: [android.permission.VIBRATE]
+    authorization: none
+    status: planned
+  PlayEffect:
+    description: Plays a predefined tactile effect.
+    parameters: {effect: Effect}
+    android:
+      api: [android.os.VibrationEffect#createPredefined, android.os.Vibrator#vibrate]
+      permission: [android.permission.VIBRATE]
+    authorization: none
+    status: planned
+  PlayWaveform:
+    description: Plays a timed vibration waveform with optional per-segment amplitudes.
+    parameters: {timingsMs: '[]int', amplitudes: '?[]int', repeatIndex: '?int'}
+    android:
+      api: [android.os.VibrationEffect#createWaveform, android.os.Vibrator#vibrate]
+      permission: [android.permission.VIBRATE]
+    authorization: none
+    status: planned
+  Cancel:
+    description: Stops any active vibration.
+    android:
+      api: [android.os.Vibrator#cancel]
+      permission: [android.permission.VIBRATE]
+    authorization: none
+    status: planned

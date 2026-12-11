@@ -107,7 +107,7 @@ def run_smoke(serial: Optional[str], mcp_url: Optional[str], require_release_key
             andy_pkgs = adb_shell("pm list packages org.andy", serial) or ""
             rows.append(CheckRow(
                 "andy_packages", "evidence",
-                "PASS" if "org.andy.bridge" in andy_pkgs else "WARN",
+                "PASS" if "org.andy.framework" in andy_pkgs else "WARN",
                 mask(andy_pkgs.replace("\n", ", ")) or "not installed (stock OS)",
             ))
 

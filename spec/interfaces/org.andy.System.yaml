@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.System.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Device identity, platform state and audit log
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Read-only facts about the device and the platform security state, and the
+  audit log of privileged calls served by the framework component.
+interface: org.andy.System
+version: 1
+android: [android.os.Build, android.provider.Settings.Global]
+types:
+  Hardware:
+    fields: {manufacturer: string, model: string, device: string, soc: string, abis: '[]string', sdk: int, displays: '[]string',
+      cameras: int, features: '[]string'}
+  Security:
+    fields: {buildType: string, buildTags: string, verifiedBoot: string, adbEnabled: bool, accessibilityServices: '[]string',
+      suPresent: bool}
+  AuditEntry:
+    fields: {seq: int, timestampUsec: int, caller: string, method: string, result: string, hash: string}
+methods:
+  GetHardware:
+    description: Returns device identity and hardware features.
+    returns: {hardware: Hardware}
+    android:
+      api: [android.os.Build#MODEL, android.content.pm.PackageManager#getSystemAvailableFeatures]
+    authorization: none
+    status: implemented
+    replaces: phone.hardware.info
+  GetSecurity:
+    description: Returns the platform security state that andy enforces as invariants.
+    returns: {security: Security}
+    android:
+      api: [android.os.Build#TYPE, android.provider.Settings.Global#ADB_ENABLED]
+    authorization: none
+    status: implemented
+    replaces: phone.status
+  GetSnapshot:
+    description: Returns the state of every interface in one reply (bar and widget start-up).
+    returns: {snapshot: object}
+    authorization: none
+    status: implemented
+    replaces: phone.system.snapshot
+  TailAudit:
+    description: Returns the newest audit entries.
+    parameters: {limit: '?int'}
+    returns: {entries: '[]AuditEntry'}
+    authorization: none
+    status: implemented
+    replaces: phone.audit.tail

@@ -1,5 +1,5 @@
 //! Unified D-Bus object server exporting `org.andy.{Daemon,Theme,PocketPc,Mesh}` alongside
-//! `org.andy.Activity` on ONE shared `zbus::Connection`.
+//! `org.andy.Audit` on ONE shared `zbus::Connection`.
 
 use andy_display::multi_output::MultiOutputManager;
 use andy_kernel::hardware::HardwareCapabilities;

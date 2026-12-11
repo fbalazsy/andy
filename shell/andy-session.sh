@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# `andy` Fusion OS session entrypoint (launched inside bare-metal Linux by `andy-linuxd`
-# via CLONE_NEWNS + pivot_root, zero systemd PID 1, zero Python).
+# andy session entry point, started by andy-supervisor inside the session mount
+# namespace (CLONE_NEWNS + pivot_root; no systemd as PID 1).
 #
-# 100% WM/DE, distro & ricing agnostic! Pick ANY Linux desktop or window manager in
-# `~/.config/andy/session.conf` (or `/etc/andy/session.conf`):
+# The desktop is chosen in `~/.config/andy/session.conf` (or `/etc/andy/session.conf`):
 #   ANDY_SESSION=auto | hyprland | sway | plasma-mobile | kde | phosh | niri | weston | i3 | openbox | xfce4 | custom
 #   ANDY_CUSTOM_CMD="..."      # when ANDY_SESSION=custom
 #   ANDY_PROFILE=generic       # or optional adapter profile (e.g. `/etc/andy/profiles/<name>/profile.sh`)
@@ -35,10 +34,8 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_SESSION_TYPE="wayland"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
-export ANDY_MCP_SOCK="${ANDY_MCP_SOCK:-$ANDY_RUNTIME_DIR/mcp.sock}"
-export ANDY_LINUXD_SOCKET="${ANDY_LINUXD_SOCKET:-$ANDY_RUNTIME_DIR/linuxd.sock}"
 
-# Single Linux IME authority (Android host IME is suppressed on AndySurfaceHost).
+# Linux owns text input; the Android IME is suppressed in AndySurface.
 export INPUT_METHOD="${INPUT_METHOD:-none}"
 export QT_IM_MODULE="${QT_IM_MODULE:-wayland}"
 export GTK_IM_MODULE="${GTK_IM_MODULE:-wayland}"
@@ -158,7 +155,7 @@ UWSM_EOF
 fi
 
 # Source optional profile layer (`/etc/andy/profiles/<profile>/profile.sh` or `<profile>.sh`)
-# so DE/distro-specific integrations stay 100% decoupled from the generic `andy` runtime.
+# so desktop-specific integrations stay separate from the generic `andy` runtime.
 if [[ "$ANDY_PROFILE" != "generic" && "$ANDY_PROFILE" != "none" ]]; then
     for prof_hook in \
         "/etc/andy/profiles/${ANDY_PROFILE}/profile.sh" \
@@ -213,22 +210,16 @@ if [[ -x "$ANDY_BIN" ]]; then
     run_bg "$ANDY_BIN" activate --socket "$XDG_RUNTIME_DIR/pipewire-0" -- pipewire
 fi
 
-# 3. ONE unified `andyd` daemon (exports BOTH `org.andy.*` AND standard Freedesktop
-#    UPower/NetworkManager/BlueZ/Display + Android `.desktop` + notification forwarding + DNS sync)
+# 3. andyd: consumes the org.andy Varlink interfaces (/run/andy/org.andy.Framework) and
+#    projects them onto the freedesktop D-Bus interfaces (spec/projections).
 if [[ -x "$ANDY_BIN" ]]; then
     run_bg "$ANDY_BIN" daemon \
         --bus "$DBUS_SESSION_BUS_ADDRESS" \
-        --mcp-socket "$ANDY_MCP_SOCK" \
-        --applications-dir "$XDG_DATA_HOME/applications" \
-        --linuxd-socket "$ANDY_LINUXD_SOCKET"
+        --applications-dir "$XDG_DATA_HOME/applications"
 fi
 
 # 3b. Optional `virgl_test_server` fallback (only when explicitly requested via ANDY_ENABLE_VIRGL_GL=1;
 #     Qualcomm KGSL hosts run Hyprland, Quickshell, and apps directly on Adreno Turnip Vulkan at 120 Hz).
-ANDY_UNIV_BIN="$(command -v andy-universal || true)"
-if [[ -z "$ANDY_UNIV_BIN" && -x /system_ext/bin/andy-universal ]]; then
-    ANDY_UNIV_BIN=/system_ext/bin/andy-universal
-fi
 if [[ "${ANDY_ENABLE_VIRGL_GL:-0}" == "1" && -c /dev/kgsl-3d0 && -x /usr/bin/virgl_test_server && -r /usr/share/vulkan/icd.d/freedreno_icd.json ]]; then
     export ANDY_VIRGL_GL_SOCK="${ANDY_VIRGL_GL_SOCK:-$XDG_RUNTIME_DIR/virgl-gl.sock}"
     if [[ "$DRY_RUN" -eq 0 ]]; then

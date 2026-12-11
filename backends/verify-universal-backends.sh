@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end empirical verification of BOTH universal `andy` multi-device backends on an ARM64 Linux host:
 #   1. Rust unit & protocol suite (`cargo test --manifest-path backends/Cargo.toml`)
-#   2. Closed-GPU / ARM Mali Hardware Vulkan Proxy (`andy-universal venus-gate` + Mesa
+#   2. Closed-GPU / ARM Mali Hardware Vulkan Proxy (`andy-venus venus-gate` + Mesa
 #      `libvulkan_virtio.so` `VN_DEBUG=vtest` + `virglrenderer --venus` executing a real
 #      SPIR-V compute shader on hardware GPU + verifying 0-idle-RAM lazy spawn & idle reaper)
 #   3. Android AVF / pKVM Virtual Machine + `AF_VSOCK` + `SCM_RIGHTS` FD-virtualizing bridge
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CACHE_ROOT="${ANDY_UNIVERSAL_CACHE:-$HOME/.cache/agents/omandy/universal-e2e}"
+CACHE_ROOT="${ANDY_UNIVERSAL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/andy/universal-e2e}"
 SHORT_TMP="/tmp/andy-univ-$$"
 mkdir -p "$CACHE_ROOT" "$SHORT_TMP"
 
@@ -26,10 +26,10 @@ trap cleanup EXIT
 echo "=== [1/3] Rust Unit & Protocol Tests (GPU Selector, SO_PEERCRED Venus Gate, Vsock Bridge) ==="
 cargo test --manifest-path "$REPO_ROOT/backends/Cargo.toml"
 cargo build --manifest-path "$REPO_ROOT/backends/Cargo.toml" --release --target aarch64-unknown-linux-musl
-BIN="$REPO_ROOT/backends/target/aarch64-unknown-linux-musl/release/andy-universal"
+BIN="$REPO_ROOT/backends/target/aarch64-unknown-linux-musl/release/andy-venus"
 
 echo "=== [2/3] Closed-GPU / Mali Hardware Vulkan Proxy E2E (Mesa libvulkan_virtio.so -> venus-gate -> Hardware GPU) ==="
-VENUS_PKG_DIR="$HOME/.cache/agents/omandy/venus-pkg"
+VENUS_PKG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/andy/venus-pkg"
 mkdir -p "$VENUS_PKG_DIR/root"
 if [[ ! -f "$VENUS_PKG_DIR/root/usr/lib/libvulkan_virtio.so" ]]; then
     URL="$(pacman -Sp vulkan-virtio)"
@@ -129,8 +129,7 @@ for rel_ko in \
     fi
 done
 
-# Wrap `/init` -> `andy-universal kvm-guest-e2e-init` via hardlink + argv[1] dispatch wrapper?
-# Even simpler: tiny 2-line static wrapper not needed if `andy-universal` auto-runs `kvm-guest-e2e-init` when PID == 1!
+# `/init` is andy-venus itself: it runs `kvm-guest-e2e-init` when started as PID 1.
 (cd "$INITRD_DIR" && find . -mindepth 1 | cpio -o -H newc --quiet | gzip -1 > "$INITRD_IMG")
 
 HOST_RUN="$SHORT_TMP/host-run"

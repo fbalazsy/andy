@@ -1,0 +1,239 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/signal.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Signals system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Signals as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: signal
+syscalls:
+  kill:
+    nr: {arm64: 129, arm: 37}
+    since_gki: '5.4'
+    entry: {arm64: sys_kill, arm: sys_kill}
+    args: [pid_t pid, int sig]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [kill]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pause:
+    nr: {arm: 29}
+    since_gki: '5.4'
+    entry: {arm: sys_pause}
+    args: []
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: rt_sigsuspend
+    review: derived
+    evidence: designed
+  pidfd_send_signal:
+    nr: {arm64: 424, arm: 424}
+    since_gki: '5.4'
+    entry: {arm64: sys_pidfd_send_signal, arm: sys_pidfd_send_signal}
+    args: [int pidfd, int sig, siginfo_t __user *info, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [pidfd_send_signal]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  restart_syscall:
+    nr: {arm64: 128, arm: 0}
+    since_gki: '5.4'
+    entry: {arm64: sys_restart_syscall, arm: sys_restart_syscall}
+    args: []
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rt_sigaction:
+    nr: {arm64: 134, arm: 174}
+    since_gki: '5.4'
+    entry: {arm64: sys_rt_sigaction, arm: compat_sys_rt_sigaction}
+    args: [int, const struct sigaction __user *, struct sigaction __user *, size_t]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__rt_sigaction]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rt_sigpending:
+    nr: {arm64: 136, arm: 176}
+    since_gki: '5.4'
+    entry: {arm64: sys_rt_sigpending, arm: compat_sys_rt_sigpending}
+    args: [sigset_t __user *set, size_t sigsetsize]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__rt_sigpending]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rt_sigprocmask:
+    nr: {arm64: 135, arm: 175}
+    since_gki: '5.4'
+    entry: {arm64: sys_rt_sigprocmask, arm: compat_sys_rt_sigprocmask}
+    args: [int how, sigset_t __user *set, sigset_t __user *oset, size_t sigsetsize]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__rt_sigprocmask]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rt_sigqueueinfo:
+    nr: {arm64: 138, arm: 178}
+    since_gki: '5.4'
+    entry: {arm64: sys_rt_sigqueueinfo, arm: compat_sys_rt_sigqueueinfo}
+    args: [pid_t pid, int sig, siginfo_t __user *uinfo]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__rt_sigqueueinfo]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rt_sigreturn:
+    nr: {arm64: 139, arm: 173}
+    since_gki: '5.4'
+    entry: {arm64: sys_rt_sigreturn, arm: compat_sys_rt_sigreturn}
+    args: []
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rt_sigsuspend:
+    nr: {arm64: 133, arm: 179}
+    since_gki: '5.4'
+    entry: {arm64: sys_rt_sigsuspend, arm: compat_sys_rt_sigsuspend}
+    args: [sigset_t __user *unewset, size_t sigsetsize]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__rt_sigsuspend]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rt_sigtimedwait:
+    nr: {arm64: 137, arm: 177}
+    since_gki: '5.4'
+    entry: {arm64: sys_rt_sigtimedwait, arm: compat_sys_rt_sigtimedwait_time32}
+    args: [const sigset_t __user *uthese, siginfo_t __user *uinfo, const struct __kernel_timespec __user *uts, size_t sigsetsize]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__rt_sigtimedwait]
+    andy: {mode: native}
+    y2038: rt_sigtimedwait_time64
+    review: derived
+    evidence: designed
+  rt_sigtimedwait_time64:
+    nr: {arm: 421}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_rt_sigtimedwait_time64}
+    args: [compat_sigset_t __user *uthese, struct compat_siginfo __user *uinfo, struct __kernel_timespec __user *uts, compat_size_t
+        sigsetsize]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sigaction:
+    nr: {arm: 67}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_sigaction}
+    args: [int sig, const struct compat_old_sigaction __user *act, struct compat_old_sigaction __user *oact]
+    android: {arm: allow/allow}
+    bionic: [__sigaction]
+    andy: {mode: native}
+    superseded_by: rt_sigaction
+    review: derived
+    evidence: designed
+  sigaltstack:
+    nr: {arm64: 132, arm: 186}
+    since_gki: '5.4'
+    entry: {arm64: sys_sigaltstack, arm: compat_sys_sigaltstack}
+    args: [const struct sigaltstack __user *uss, struct sigaltstack __user *uoss]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sigaltstack]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  signalfd:
+    nr: {arm: 349}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_signalfd}
+    args: [int ufd, const compat_sigset_t __user *sigmask, compat_size_t sigsetsize]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: signalfd4
+    review: derived
+    evidence: designed
+  signalfd4:
+    nr: {arm64: 74, arm: 355}
+    since_gki: '5.4'
+    entry: {arm64: sys_signalfd4, arm: compat_sys_signalfd4}
+    args: [int ufd, sigset_t __user *user_mask, size_t sizemask, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__signalfd4]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sigpending:
+    nr: {arm: 73}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_sigpending}
+    args: [compat_old_sigset_t __user *set]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: rt_sigpending
+    review: derived
+    evidence: designed
+  sigprocmask:
+    nr: {arm: 126}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_sigprocmask}
+    args: [int how, compat_old_sigset_t __user *nset, compat_old_sigset_t __user *oset]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: rt_sigprocmask
+    review: derived
+    evidence: designed
+  sigreturn:
+    nr: {arm: 119}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_sigreturn}
+    args: []
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    superseded_by: rt_sigreturn
+    review: derived
+    evidence: designed
+  sigsuspend:
+    nr: {arm: 72}
+    since_gki: '5.4'
+    entry: {arm: sys_sigsuspend}
+    args: [int unused1, int unused2, old_sigset_t mask]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: rt_sigsuspend
+    review: derived
+    evidence: designed
+  tgkill:
+    nr: {arm64: 131, arm: 268}
+    since_gki: '5.4'
+    entry: {arm64: sys_tgkill, arm: sys_tgkill}
+    args: [pid_t tgid, pid_t pid, int sig]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [tgkill]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  tkill:
+    nr: {arm64: 130, arm: 238}
+    since_gki: '5.4'
+    entry: {arm64: sys_tkill, arm: sys_tkill}
+    args: [pid_t pid, int sig]
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native}
+    superseded_by: tgkill
+    review: derived
+    evidence: designed

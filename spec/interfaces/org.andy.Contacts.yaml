@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Contacts.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Contacts
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Read access to the Android contacts provider.
+interface: org.andy.Contacts
+version: 1
+android: [android.provider.ContactsContract]
+types:
+  Contact:
+    fields: {id: int, name: string, phones: '[]string', emails: '[]string'}
+methods:
+  Search:
+    description: Finds contacts by name, number or e-mail.
+    parameters: {query: string, limit: '?int'}
+    returns: {contacts: '[]Contact'}
+    android:
+      api: [android.provider.ContactsContract.CommonDataKinds.Phone#CONTENT_FILTER_URI]
+      permission: [android.permission.READ_CONTACTS]
+    authorization: none
+    status: implemented
+    replaces: phone.contacts.search

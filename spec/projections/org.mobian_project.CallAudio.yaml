@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.mobian_project.CallAudio.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.mobian_project.CallAudio projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.mobian_project.CallAudio (callaudiod 0.1.10).
+interface: org.mobian_project.CallAudio
+standard: callaudiod 0.1.10
+members:
+  EnableSpeaker:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.SetCallAudio]
+    review: derived
+  MuteMic:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.SetCallAudio]
+    review: derived
+  SelectMode:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.SetCallAudio]
+    review: derived
+  AudioMode:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.SetCallAudio]
+    review: derived
+  MicState:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.SetCallAudio]
+    review: derived
+  SpeakerState:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.SetCallAudio]
+    review: derived

@@ -1,0 +1,31 @@
+# andy-venus (/system_ext/bin/andy-venus): Venus render server gate and the
+# AVF/pKVM vsock host (system_ext/private/sepolicy). Serves
+# /data/andy/run/venus.sock to session programs, which also check SO_PEERCRED;
+# not reachable from untrusted_app.
+
+type andy_venus, domain, coredomain, mlstrustedsubject;
+type andy_venus_exec, exec_type, file_type, system_file_type;
+type andy_venus_socket, file_type, data_file_type, mlstrustedobject;
+
+init_daemon_domain(andy_venus)
+
+# Android Vulkan driver (/dev/mali0, /dev/kgsl-3d0) and the dma-buf system heap.
+allow andy_venus gpu_device:chr_file rw_file_perms;
+allow andy_venus dmabuf_system_heap_device:chr_file r_file_perms;
+allow andy_venus ion_device:chr_file r_file_perms;
+
+# /data/andy/run/venus.sock and the private 0700 virgl_test_server socket directory.
+allow andy_venus andy_data_file:dir create_dir_perms;
+allow andy_venus andy_run_file:dir create_dir_perms;
+type_transition andy_venus andy_run_file:sock_file andy_venus_socket "venus.sock";
+allow andy_venus andy_venus_socket:sock_file create_file_perms;
+
+# Session programs (supervisor domain, spec/naming.yaml) connect to venus.sock.
+allow andy_supervisor andy_venus_socket:sock_file { getattr write };
+allow andy_supervisor andy_venus:unix_stream_socket connectto;
+
+# AF_VSOCK listener for AVF/pKVM guests (VMADDR_CID_HOST = 2).
+allow andy_venus self:vsock_socket create_stream_socket_perms;
+
+neverallow untrusted_app_all andy_venus_socket:sock_file *;
+neverallow andy_venus su:process transition;

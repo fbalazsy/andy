@@ -1,0 +1,64 @@
+// andy-supervisor (/system_ext/bin/andy-supervisor), its init script
+// (/system_ext/etc/init/andy-supervisor.rc) and the session configuration
+// files installed into the root file system (/system_ext/etc/andy/*).
+//
+// src/interface.rs embeds spec/generated/varlink/org.andy.Supervisor.varlink
+// with include_str!.
+
+rust_library {
+    name: "libandy_supervisor",
+    crate_name: "andy_supervisor",
+    srcs: ["src/lib.rs"],
+    edition: "2021",
+    system_ext_specific: true,
+    compile_multilib: "64",
+    rustlibs: [
+        "liblibc",
+        "libserde",
+        "libserde_json",
+    ],
+}
+
+rust_binary {
+    name: "andy-supervisor",
+    crate_name: "andy_supervisor_bin",
+    stem: "andy-supervisor",
+    srcs: ["src/main.rs"],
+    edition: "2021",
+    system_ext_specific: true,
+    compile_multilib: "64",
+    init_rc: ["init/andy-supervisor.rc"],
+    rustlibs: [
+        "liblibc",
+        "libandy_supervisor",
+    ],
+    required: [
+        "andy_pipewire_aaudio_conf",
+        "andy_makepkg_conf",
+        "andy_bootstrap_arch",
+    ],
+}
+
+prebuilt_etc {
+    name: "andy_pipewire_aaudio_conf",
+    system_ext_specific: true,
+    sub_dir: "andy",
+    src: "config/pipewire-aaudio.conf",
+    filename_from_src: true,
+}
+
+prebuilt_etc {
+    name: "andy_makepkg_conf",
+    system_ext_specific: true,
+    sub_dir: "andy",
+    src: "config/makepkg-andy.conf",
+    filename_from_src: true,
+}
+
+prebuilt_etc {
+    name: "andy_bootstrap_arch",
+    system_ext_specific: true,
+    sub_dir: "andy",
+    src: "scripts/bootstrap-arch.sh",
+    filename_from_src: true,
+}

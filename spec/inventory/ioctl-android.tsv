@@ -1,0 +1,97 @@
+# source: https://raw.githubusercontent.com/torvalds/linux/v6.18
+# digests: binder=562ee8b8148c014d binderfs=7c467a4a4c8d9b7a dma_heap=e037225265b26062 dma_buf=f9e4cff5ae3a9e5d sync_file=1efa644060a2f3f5 uinput=9123b078f13047c3 fuse=5f6abd74663a746b
+# family	name	dir	type	nr	arg
+binder	BINDER_WRITE_READ	readwrite	'b'	1	struct binder_write_read
+binder	BINDER_SET_IDLE_TIMEOUT	write	'b'	3	__s64
+binder	BINDER_SET_MAX_THREADS	write	'b'	5	__u32
+binder	BINDER_SET_IDLE_PRIORITY	write	'b'	6	__s32
+binder	BINDER_SET_CONTEXT_MGR	write	'b'	7	__s32
+binder	BINDER_THREAD_EXIT	write	'b'	8	__s32
+binder	BINDER_VERSION	readwrite	'b'	9	struct binder_version
+binder	BINDER_GET_NODE_DEBUG_INFO	readwrite	'b'	11	struct binder_node_debug_info
+binder	BINDER_GET_NODE_INFO_FOR_REF	readwrite	'b'	12	struct binder_node_info_for_ref
+binder	BINDER_SET_CONTEXT_MGR_EXT	write	'b'	13	struct flat_binder_object
+binder	BINDER_FREEZE	write	'b'	14	struct binder_freeze_info
+binder	BINDER_GET_FROZEN_INFO	readwrite	'b'	15	struct binder_frozen_status_info
+binder	BINDER_ENABLE_ONEWAY_SPAM_DETECTION	write	'b'	16	__u32
+binder	BINDER_GET_EXTENDED_ERROR	readwrite	'b'	17	struct binder_extended_error
+binder	BR_ERROR	read	'r'	0	__s32
+binder	BR_OK	none	'r'	1	-
+binder	BR_TRANSACTION_SEC_CTX	read	'r'	2	struct binder_transaction_data_secctx
+binder	BR_TRANSACTION	read	'r'	2	struct binder_transaction_data
+binder	BR_REPLY	read	'r'	3	struct binder_transaction_data
+binder	BR_ACQUIRE_RESULT	read	'r'	4	__s32
+binder	BR_DEAD_REPLY	none	'r'	5	-
+binder	BR_TRANSACTION_COMPLETE	none	'r'	6	-
+binder	BR_INCREFS	read	'r'	7	struct binder_ptr_cookie
+binder	BR_ACQUIRE	read	'r'	8	struct binder_ptr_cookie
+binder	BR_RELEASE	read	'r'	9	struct binder_ptr_cookie
+binder	BR_DECREFS	read	'r'	10	struct binder_ptr_cookie
+binder	BR_ATTEMPT_ACQUIRE	read	'r'	11	struct binder_pri_ptr_cookie
+binder	BR_NOOP	none	'r'	12	-
+binder	BR_SPAWN_LOOPER	none	'r'	13	-
+binder	BR_FINISHED	none	'r'	14	-
+binder	BR_DEAD_BINDER	read	'r'	15	binder_uintptr_t
+binder	BR_CLEAR_DEATH_NOTIFICATION_DONE	read	'r'	16	binder_uintptr_t
+binder	BR_FAILED_REPLY	none	'r'	17	-
+binder	BR_FROZEN_REPLY	none	'r'	18	-
+binder	BR_ONEWAY_SPAM_SUSPECT	none	'r'	19	-
+binder	BR_TRANSACTION_PENDING_FROZEN	none	'r'	20	-
+binder	BR_FROZEN_BINDER	read	'r'	21	struct binder_frozen_state_info
+binder	BR_CLEAR_FREEZE_NOTIFICATION_DONE	read	'r'	22	binder_uintptr_t
+binder	BC_TRANSACTION	write	'c'	0	struct binder_transaction_data
+binder	BC_REPLY	write	'c'	1	struct binder_transaction_data
+binder	BC_ACQUIRE_RESULT	write	'c'	2	__s32
+binder	BC_FREE_BUFFER	write	'c'	3	binder_uintptr_t
+binder	BC_INCREFS	write	'c'	4	__u32
+binder	BC_ACQUIRE	write	'c'	5	__u32
+binder	BC_RELEASE	write	'c'	6	__u32
+binder	BC_DECREFS	write	'c'	7	__u32
+binder	BC_INCREFS_DONE	write	'c'	8	struct binder_ptr_cookie
+binder	BC_ACQUIRE_DONE	write	'c'	9	struct binder_ptr_cookie
+binder	BC_ATTEMPT_ACQUIRE	write	'c'	10	struct binder_pri_desc
+binder	BC_REGISTER_LOOPER	none	'c'	11	-
+binder	BC_ENTER_LOOPER	none	'c'	12	-
+binder	BC_EXIT_LOOPER	none	'c'	13	-
+binder	BC_REQUEST_DEATH_NOTIFICATION	write	'c'	14	struct binder_handle_cookie
+binder	BC_CLEAR_DEATH_NOTIFICATION	write	'c'	15	struct binder_handle_cookie
+binder	BC_DEAD_BINDER_DONE	write	'c'	16	binder_uintptr_t
+binder	BC_TRANSACTION_SG	write	'c'	17	struct binder_transaction_data_sg
+binder	BC_REPLY_SG	write	'c'	18	struct binder_transaction_data_sg
+binder	BC_CLEAR_FREEZE_NOTIFICATION	write	'c'	20	struct binder_handle_cookie
+binder	BC_FREEZE_NOTIFICATION_DONE	write	'c'	21	binder_uintptr_t
+binderfs	BINDER_CTL_ADD	readwrite	'b'	1	struct binderfs_device
+dma_heap	DMA_HEAP_IOCTL_ALLOC	readwrite	DMA_HEAP_IOC_MAGIC	0x0	struct dma_heap_allocation_data
+dma_buf	DMA_BUF_IOCTL_SYNC	write	DMA_BUF_BASE	0	struct dma_buf_sync
+dma_buf	DMA_BUF_SET_NAME	write	DMA_BUF_BASE	1	const char *
+dma_buf	DMA_BUF_SET_NAME_A	write	DMA_BUF_BASE	1	__u32
+dma_buf	DMA_BUF_SET_NAME_B	write	DMA_BUF_BASE	1	__u64
+dma_buf	DMA_BUF_IOCTL_EXPORT_SYNC_FILE	readwrite	DMA_BUF_BASE	2	struct dma_buf_export_sync_file
+dma_buf	DMA_BUF_IOCTL_IMPORT_SYNC_FILE	write	DMA_BUF_BASE	3	struct dma_buf_import_sync_file
+sync_file	SYNC_IOC_MERGE	readwrite	SYNC_IOC_MAGIC	3	struct sync_merge_data
+sync_file	SYNC_IOC_FILE_INFO	readwrite	SYNC_IOC_MAGIC	4	struct sync_file_info
+sync_file	SYNC_IOC_SET_DEADLINE	write	SYNC_IOC_MAGIC	5	struct sync_set_deadline
+uinput	UI_DEV_CREATE	none	UINPUT_IOCTL_BASE	1	-
+uinput	UI_DEV_DESTROY	none	UINPUT_IOCTL_BASE	2	-
+uinput	UI_DEV_SETUP	write	UINPUT_IOCTL_BASE	3	struct uinput_setup
+uinput	UI_ABS_SETUP	write	UINPUT_IOCTL_BASE	4	struct uinput_abs_setup
+uinput	UI_SET_EVBIT	write	UINPUT_IOCTL_BASE	100	int
+uinput	UI_SET_KEYBIT	write	UINPUT_IOCTL_BASE	101	int
+uinput	UI_SET_RELBIT	write	UINPUT_IOCTL_BASE	102	int
+uinput	UI_SET_ABSBIT	write	UINPUT_IOCTL_BASE	103	int
+uinput	UI_SET_MSCBIT	write	UINPUT_IOCTL_BASE	104	int
+uinput	UI_SET_LEDBIT	write	UINPUT_IOCTL_BASE	105	int
+uinput	UI_SET_SNDBIT	write	UINPUT_IOCTL_BASE	106	int
+uinput	UI_SET_FFBIT	write	UINPUT_IOCTL_BASE	107	int
+uinput	UI_SET_PHYS	write	UINPUT_IOCTL_BASE	108	char*
+uinput	UI_SET_SWBIT	write	UINPUT_IOCTL_BASE	109	int
+uinput	UI_SET_PROPBIT	write	UINPUT_IOCTL_BASE	110	int
+uinput	UI_BEGIN_FF_UPLOAD	readwrite	UINPUT_IOCTL_BASE	200	struct uinput_ff_upload
+uinput	UI_END_FF_UPLOAD	write	UINPUT_IOCTL_BASE	201	struct uinput_ff_upload
+uinput	UI_BEGIN_FF_ERASE	readwrite	UINPUT_IOCTL_BASE	202	struct uinput_ff_erase
+uinput	UI_END_FF_ERASE	write	UINPUT_IOCTL_BASE	203	struct uinput_ff_erase
+uinput	UI_GET_VERSION	read	UINPUT_IOCTL_BASE	45	unsigned int
+fuse	FUSE_DEV_IOC_CLONE	read	FUSE_DEV_IOC_MAGIC	0	uint32_t
+fuse	FUSE_DEV_IOC_BACKING_OPEN	write	FUSE_DEV_IOC_MAGIC	1	struct fuse_backing_map
+fuse	FUSE_DEV_IOC_BACKING_CLOSE	write	FUSE_DEV_IOC_MAGIC	2	uint32_t
+fuse	FUSE_DEV_IOC_SYNC_INIT	none	FUSE_DEV_IOC_MAGIC	3	-

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Storage.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Shared storage
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Android shared storage (/storage/emulated/0). The contract is a file system:
+  the supervisor bind mounts shared storage into the session. The file
+  methods remain until that mount is available.
+interface: org.andy.Storage
+version: 1
+android: [android.os.Environment, android.os.storage.StorageManager]
+linux:
+  - {kind: dbus, name: org.freedesktop.UDisks2, standard: udisks 2.10}
+types:
+  Entry:
+    fields: {name: string, directory: bool, size: int, modifiedUsec: int}
+methods:
+  Mount:
+    description: Makes shared storage available in the session at ~/Android.
+    android:
+      api: [android.os.storage.StorageManager#getStorageVolumes]
+      permission: [android.permission.MANAGE_EXTERNAL_STORAGE]
+    authorization: none
+    status: planned
+  List:
+    description: Lists a directory of shared storage.
+    parameters: {path: string}
+    returns: {entries: '[]Entry'}
+    android:
+      api: [android.os.Environment#getExternalStorageDirectory]
+    authorization: none
+    status: deprecated
+    replaced_by: org.andy.Storage.Mount
+    replaces: phone.files.list
+  Read:
+    description: Reads a file of shared storage.
+    parameters: {path: string}
+    returns: {content: string}
+    android:
+      api: [android.os.Environment#getExternalStorageDirectory]
+    authorization: none
+    status: deprecated
+    replaced_by: org.andy.Storage.Mount
+    replaces: phone.files.read
+  Write:
+    description: Writes a file of shared storage.
+    parameters: {path: string, content: string}
+    android:
+      api: [android.os.Environment#getExternalStorageDirectory]
+    authorization: none
+    status: deprecated
+    replaced_by: org.andy.Storage.Mount
+    replaces: phone.files.write
