@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Clipboard.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Clipboard
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Primary clipboard shared between the Wayland session and Android.
+  Sensitive clips (ClipDescription.EXTRA_IS_SENSITIVE) never leave Android.
+interface: org.andy.Clipboard
+version: 1
+android: [android.content.ClipboardManager]
+linux:
+  - {kind: wayland, name: ext_data_control_v1, standard: wayland-protocols}
+methods:
+  Get:
+    description: Returns the current clip as text.
+    returns: {text: '?string', mimeType: '?string'}
+    android:
+      api: [android.content.ClipboardManager#getPrimaryClip]
+    authorization: none
+    status: implemented
+    replaces: phone.clipboard.get
+  Set:
+    description: Replaces the clip.
+    parameters: {text: string, mimeType: '?string'}
+    android:
+      api: [android.content.ClipboardManager#setPrimaryClip]
+    authorization: none
+    status: implemented
+    replaces: phone.clipboard.set

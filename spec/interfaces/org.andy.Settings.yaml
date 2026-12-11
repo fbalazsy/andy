@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Settings.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Android settings provider
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Typed access to Settings.Global/Secure/System. Keys that weaken the
+  platform (adb_enabled, enabled_accessibility_services, ...) are refused.
+interface: org.andy.Settings
+version: 1
+android: [android.provider.Settings]
+types:
+  Namespace:
+    enum: [global, secure, system]
+methods:
+  Get:
+    description: Reads one key.
+    parameters: {namespace: Namespace, key: string}
+    returns: {value: '?string'}
+    android:
+      api: [android.provider.Settings.Global#getString]
+    authorization: none
+    status: implemented
+    replaces: phone.settings.get
+  Set:
+    description: Writes one key.
+    parameters: {namespace: Namespace, key: string, value: string}
+    errors: [Forbidden]
+    android:
+      api: [android.provider.Settings.Global#putString]
+      permission: [android.permission.WRITE_SECURE_SETTINGS]
+    authorization: none
+    status: implemented
+    replaces: phone.settings.set
+errors:
+  Forbidden: {description: The key is on the protected list.}

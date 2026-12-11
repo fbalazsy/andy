@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.ModemManager1.Sim.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.ModemManager1.Sim projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.ModemManager1.Sim (ModemManager 1.24.0).
+interface: org.freedesktop.ModemManager1.Sim
+standard: ModemManager 1.24.0
+members:
+  ChangePin: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android framework
+      equivalent; the modem is owned by the Android radio stack., review: derived}
+  EnablePin: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android framework
+      equivalent; the modem is owned by the Android radio stack., review: derived}
+  SendPin: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android framework
+      equivalent; the modem is owned by the Android radio stack., review: derived}
+  SendPuk: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android framework
+      equivalent; the modem is owned by the Android radio stack., review: derived}
+  SetPreferredNetworks: {kind: method, status: unsupported, error: org.freedesktop.DBus.Error.NotSupported, note: No Android
+      framework equivalent; the modem is owned by the Android radio stack., review: derived}
+  Active:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  Eid:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  EmergencyNumbers:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  EsimStatus:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  Gid1:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  Gid2:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  Imsi:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  OperatorIdentifier:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  OperatorName:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  PreferredNetworks:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  Removability:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  SimIdentifier:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  SimType:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived

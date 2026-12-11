@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/ashmem.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: Android shared memory (ashmem) ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Legacy /dev/ashmem interface present on older GKI kernels. Modern Linux and
+  Android clients use memfd_create(2) and dma_heap instead.
+family: ashmem
+device: /dev/ashmem
+commands:
+  ASHMEM_SET_NAME:
+    kind: ioctl
+    dir: write
+    type: '0x77'
+    nr: '1'
+    arg: char[256]
+    andy: {mode: native, note: Available where the host kernel still ships /dev/ashmem; prefer memfd_create(2).}
+    review: curated
+  ASHMEM_SET_SIZE:
+    kind: ioctl
+    dir: write
+    type: '0x77'
+    nr: '3'
+    arg: size_t
+    andy: {mode: native, note: Sets region size; prefer memfd_create(2) + ftruncate(2).}
+    review: curated
+  ASHMEM_SET_PROT_MASK:
+    kind: ioctl
+    dir: write
+    type: '0x77'
+    nr: '5'
+    arg: unsigned long
+    andy: {mode: native, note: Restricts future mmap protection flags.}
+    review: curated
+  ASHMEM_PIN:
+    kind: ioctl
+    dir: write
+    type: '0x77'
+    nr: '7'
+    arg: struct ashmem_pin
+    andy: {mode: native, note: Pins pages against kernel reclamation.}
+    review: curated
+  ASHMEM_UNPIN:
+    kind: ioctl
+    dir: write
+    type: '0x77'
+    nr: '8'
+    arg: struct ashmem_pin
+    andy: {mode: native, note: Marks pages reclaimable under memory pressure.}
+    review: curated

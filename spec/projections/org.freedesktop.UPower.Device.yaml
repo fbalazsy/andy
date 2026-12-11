@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.UPower.Device.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.UPower.Device projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.UPower.Device (UPower v1.90.9).
+interface: org.freedesktop.UPower.Device
+standard: UPower v1.90.9
+members:
+  EnableChargeThreshold: {kind: method, status: planned, review: derived}
+  GetHistory: {kind: method, status: planned, review: derived}
+  GetStatistics: {kind: method, status: planned, review: derived}
+  Refresh: {kind: method, status: planned, review: derived}
+  BatteryLevel: {kind: property, status: planned, review: derived}
+  Capacity: {kind: property, status: planned, review: derived}
+  ChargeCycles: {kind: property, status: planned, review: derived}
+  ChargeEndThreshold: {kind: property, status: planned, review: derived}
+  ChargeStartThreshold: {kind: property, status: planned, review: derived}
+  ChargeThresholdEnabled: {kind: property, status: planned, review: derived}
+  ChargeThresholdSupported: {kind: property, status: planned, review: derived}
+  Energy: {kind: property, status: planned, review: derived}
+  EnergyEmpty: {kind: property, status: planned, review: derived}
+  EnergyFull: {kind: property, status: planned, review: derived}
+  EnergyFullDesign: {kind: property, status: planned, review: derived}
+  EnergyRate: {kind: property, status: planned, review: derived}
+  HasHistory: {kind: property, status: planned, review: derived}
+  HasStatistics: {kind: property, status: planned, review: derived}
+  IconName: {kind: property, status: planned, review: derived}
+  IsPresent:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.GetBattery, org.andy.Power.Monitor]
+    review: derived
+  IsRechargeable: {kind: property, status: planned, review: derived}
+  Luminosity: {kind: property, status: planned, review: derived}
+  Model:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.GetBattery, org.andy.Power.Monitor]
+    review: derived
+  NativePath:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.GetBattery, org.andy.Power.Monitor]
+    review: derived
+  Online: {kind: property, status: planned, review: derived}
+  Percentage:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.GetBattery, org.andy.Power.Monitor]
+    review: derived
+  PowerSupply:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.GetBattery, org.andy.Power.Monitor]
+    review: derived
+  Serial: {kind: property, status: planned, review: derived}
+  State:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.GetBattery, org.andy.Power.Monitor]
+    review: derived
+  Technology: {kind: property, status: planned, review: derived}
+  Temperature: {kind: property, status: planned, review: derived}
+  TimeToEmpty:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.GetBattery, org.andy.Power.Monitor]
+    review: derived
+  TimeToFull:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.GetBattery, org.andy.Power.Monitor]
+    review: derived
+  Type:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.GetBattery, org.andy.Power.Monitor]
+    review: derived
+  UpdateTime: {kind: property, status: planned, review: derived}
+  Vendor: {kind: property, status: planned, review: derived}
+  Voltage: {kind: property, status: planned, review: derived}
+  WarningLevel: {kind: property, status: planned, review: derived}

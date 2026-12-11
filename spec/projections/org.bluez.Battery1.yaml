@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.bluez.Battery1.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.bluez.Battery1 projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.bluez.Battery1 (BlueZ 5.83).
+interface: org.bluez.Battery1
+standard: BlueZ 5.83
+members:
+  Percentage:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  Source: {kind: property, status: planned, review: derived}

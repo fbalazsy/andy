@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/dma_heap.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: DMA-BUF heaps ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  DMA-BUF heaps: every command of the upstream UAPI header and its andy contract.
+family: dma_heap
+device: /dev/dma_heap/*
+commands:
+  DMA_HEAP_IOCTL_ALLOC:
+    kind: ioctl
+    dir: readwrite
+    type: DMA_HEAP_IOC_MAGIC
+    nr: '0x0'
+    arg: struct dma_heap_allocation_data
+    andy: {mode: native, note: 'Exposed in the private /dev for Mesa and compositor allocators (system, system-uncached
+        heaps).'}
+    review: derived

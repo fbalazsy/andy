@@ -24,6 +24,5 @@ LD_PRELOAD="$BUILD_BASE/andy-kernel/libandy_thp_preload.so" /bin/true
 echo "=== [4/4] Shell script syntax checks ==="
 bash -n "$ROOT/run-all-tests.sh"
 bash -n "$ROOT/install-andy.sh"
-bash -n "$ROOT/andy-activity/bin/andy-activity-watch"
 
 echo "ALL andy substrate suites PASSED."

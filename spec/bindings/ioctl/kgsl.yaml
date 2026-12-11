@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/kgsl.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: KGSL GPU ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Qualcomm Adreno KGSL character device (/dev/kgsl-3d0, type 0x09). Exposed
+  natively to session Vulkan/OpenGL clients (Mesa Turnip) for hardware-accelerated
+  rendering; privileged debug commands remain denied.
+family: kgsl
+device: /dev/kgsl-3d0
+commands:
+  IOCTL_KGSL_DEVICE_GETPROPERTY:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x02'
+    arg: struct kgsl_device_getproperty
+    andy: {mode: native, note: "Queries GPU chip id, UBB/UBWC, shadow and preemption properties."}
+    review: curated
+  IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID:
+    kind: ioctl
+    dir: write
+    type: '0x09'
+    nr: '0x07'
+    arg: struct kgsl_device_waittimestamp_ctxtid
+    andy: {mode: native, note: Waits for command completion on a draw context.}
+    review: curated
+  IOCTL_KGSL_DRAWCTXT_CREATE:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x13'
+    arg: struct kgsl_drawctxt_create
+    andy: {mode: native, note: Creates a GPU draw/compute submission context.}
+    review: curated
+  IOCTL_KGSL_DRAWCTXT_DESTROY:
+    kind: ioctl
+    dir: write
+    type: '0x09'
+    nr: '0x14'
+    arg: struct kgsl_drawctxt_destroy
+    andy: {mode: native, note: Destroys a GPU draw context.}
+    review: curated
+  IOCTL_KGSL_TIMESTAMP_EVENT:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x33'
+    arg: struct kgsl_timestamp_event
+    andy: {mode: native, note: Creates a sync_file fence tied to a GPU timestamp.}
+    review: curated
+  IOCTL_KGSL_GPU_COMMAND:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x4a'
+    arg: struct kgsl_gpu_command
+    andy: {mode: native, note: Submits command buffers and sync objects to the GPU.}
+    review: curated
+  IOCTL_KGSL_GPUOBJ_ALLOC:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x45'
+    arg: struct kgsl_gpuobj_alloc
+    andy: {mode: native, note: Allocates a GPU memory object.}
+    review: curated
+  IOCTL_KGSL_GPUOBJ_FREE:
+    kind: ioctl
+    dir: write
+    type: '0x09'
+    nr: '0x46'
+    arg: struct kgsl_gpuobj_free
+    andy: {mode: native, note: Frees a GPU memory object.}
+    review: curated
+  IOCTL_KGSL_GPUOBJ_INFO:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x47'
+    arg: struct kgsl_gpuobj_info
+    andy: {mode: native, note: Queries GPU virtual address and flags of an object.}
+    review: curated
+  IOCTL_KGSL_GPUOBJ_IMPORT:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x48'
+    arg: struct kgsl_gpuobj_import
+    andy: {mode: native, note: Imports a dma-buf fd into GPU address space for zero-copy presentation.}
+    review: curated
+  IOCTL_KGSL_GPUOBJ_SYNC:
+    kind: ioctl
+    dir: write
+    type: '0x09'
+    nr: '0x49'
+    arg: struct kgsl_gpuobj_sync
+    andy: {mode: native, note: Performs CPU/GPU cache maintenance on a GPU object.}
+    review: curated
+  IOCTL_KGSL_GPU_AUX_COMMAND:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x57'
+    arg: struct kgsl_gpu_aux_command
+    andy: {mode: native, note: Submits sparse bind/timeline auxiliary commands.}
+    review: curated
+  IOCTL_KGSL_TIMELINE_CREATE:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x58'
+    arg: struct kgsl_timeline_create
+    andy: {mode: native, note: Creates a Vulkan timeline semaphore backing object.}
+    review: curated
+  IOCTL_KGSL_TIMELINE_WAIT:
+    kind: ioctl
+    dir: write
+    type: '0x09'
+    nr: '0x59'
+    arg: struct kgsl_timeline_wait
+    andy: {mode: native, note: Waits on a KGSL timeline semaphore.}
+    review: curated
+  IOCTL_KGSL_TIMELINE_QUERY:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x5a'
+    arg: struct kgsl_timeline_val
+    andy: {mode: native, note: Queries the current value of a KGSL timeline.}
+    review: curated
+  IOCTL_KGSL_TIMELINE_SIGNAL:
+    kind: ioctl
+    dir: write
+    type: '0x09'
+    nr: '0x5b'
+    arg: struct kgsl_timeline_val
+    andy: {mode: native, note: Signals a KGSL timeline from userspace.}
+    review: curated
+  IOCTL_KGSL_TIMELINE_FENCE_GET:
+    kind: ioctl
+    dir: readwrite
+    type: '0x09'
+    nr: '0x5c'
+    arg: struct kgsl_timeline_fence_get
+    andy: {mode: native, note: Exports a sync_file fd for a timeline point.}
+    review: curated
+  IOCTL_KGSL_TIMELINE_DESTROY:
+    kind: ioctl
+    dir: write
+    type: '0x09'
+    nr: '0x5d'
+    arg: __u32
+    andy: {mode: native, note: Destroys a KGSL timeline.}
+    review: curated
+  IOCTL_KGSL_CFF_SYNCMEM:
+    kind: ioctl
+    dir: write
+    type: '0x09'
+    nr: '0x28'
+    arg: struct kgsl_cff_syncmem
+    andy: {mode: denied, errno: EPERM, reason: android-integrity, note: Debug CFF capture ioctl; not permitted from session processes.}
+    review: curated

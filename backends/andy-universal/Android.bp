@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-// AOSP 16/17 Soong build blueprint for `andy-universal` (`system_ext/bin/andy-universal`),
-// pairing with AOSP `external/virglrenderer` (`virgl_test_server` --venus) for closed-GPU
-// Mali/Exynos/Dimensity/Tensor phones and Android Virtualization Framework (`AF_VSOCK`) for pKVM phones.
+// andy-venus (/system_ext/bin/andy-venus): Venus render server gate in front of
+// external/virglrenderer (`virgl_test_server --venus`) for GPUs without a Mesa
+// driver, GPU backend selection, and the AVF/pKVM AF_VSOCK bridge.
 
 rust_binary {
-    name: "andy-universal",
-    crate_name: "andy_universal",
-    srcs: ["src/bin/andy-universal.rs"],
+    name: "andy-venus",
+    crate_name: "andy_venus",
+    srcs: ["src/bin/andy-venus.rs"],
     edition: "2021",
     system_ext_specific: true,
     compile_multilib: "64",

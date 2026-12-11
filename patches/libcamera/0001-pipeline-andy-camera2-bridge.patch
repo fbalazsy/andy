@@ -31,7 +31,7 @@ index 0000000..8c16ca3
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * PipelineHandlerAndy — mobile-agnostic Android Camera2 -> libcamera bridge
-+ * for `andy` Linux containers (`/run/andy/mcp.sock`).
++ * for `andy` Linux containers (`/run/andy/org.andy.Framework`).
 + *
 + * Allows unmodified upstream libcamera clients (`omacam`, `pipewire-libcamera`,
 + * `cam`, `qcam`, WebRTC browsers) to enumerate and stream physical phone cameras
@@ -329,7 +329,7 @@ index 0000000..8c16ca3
 +	const char *env = std::getenv("ANDY_MCP_SOCK");
 +	if (env && env[0] != '\0')
 +		return std::string(env);
-+	return "/run/andy/mcp.sock";
++	return "/run/andy/org.andy.Framework";
 +}
 +
 +int connectUnixSocket(const std::string &path)
@@ -718,7 +718,7 @@ index 0000000..8c16ca3
 +		}
 +		MiniJson ack;
 +		if (!MiniJsonParser(ackLine).parse(ack) || !ack.getBool("ok", false)) {
-+			LOG(Andy, Error) << "AndyBridge camera/stream rejected ("
++			LOG(Andy, Error) << "AndyFramework camera/stream rejected ("
 +					 << data->androidId_ << "): " << ackLine;
 +			::close(fd);
 +			return -EBUSY;

@@ -1,0 +1,455 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/creds.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Credentials and capabilities system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Credentials and capabilities as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: creds
+syscalls:
+  capget:
+    nr: {arm64: 90, arm: 184}
+    since_gki: '5.4'
+    entry: {arm64: sys_capget, arm: sys_capget}
+    args: [cap_user_header_t header, cap_user_data_t dataptr]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [capget]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  capset:
+    nr: {arm64: 91, arm: 185}
+    since_gki: '5.4'
+    entry: {arm64: sys_capset, arm: sys_capset}
+    args: [cap_user_header_t header, const cap_user_data_t data]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [capset]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  getegid:
+    nr: {arm64: 177, arm: 50}
+    since_gki: '5.4'
+    entry: {arm64: sys_getegid, arm: sys_getegid16}
+    args: []
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [getegid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getegid32:
+    nr: {arm: 202}
+    since_gki: '5.4'
+    entry: {arm: sys_getegid}
+    args: []
+    android: {arm: allow/allow}
+    bionic: [getegid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  geteuid:
+    nr: {arm64: 175, arm: 49}
+    since_gki: '5.4'
+    entry: {arm64: sys_geteuid, arm: sys_geteuid16}
+    args: []
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [geteuid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  geteuid32:
+    nr: {arm: 201}
+    since_gki: '5.4'
+    entry: {arm: sys_geteuid}
+    args: []
+    android: {arm: allow/allow}
+    bionic: [geteuid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getgid:
+    nr: {arm64: 176, arm: 47}
+    since_gki: '5.4'
+    entry: {arm64: sys_getgid, arm: sys_getgid16}
+    args: []
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [getgid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getgid32:
+    nr: {arm: 200}
+    since_gki: '5.4'
+    entry: {arm: sys_getgid}
+    args: []
+    android: {arm: allow/allow}
+    bionic: [getgid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getgroups:
+    nr: {arm64: 158, arm: 80}
+    since_gki: '5.4'
+    entry: {arm64: sys_getgroups, arm: sys_getgroups16}
+    args: [int gidsetsize, gid_t __user *grouplist]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [getgroups]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getgroups32:
+    nr: {arm: 205}
+    since_gki: '5.4'
+    entry: {arm: sys_getgroups}
+    args: [int gidsetsize, gid_t __user *grouplist]
+    android: {arm: allow/allow}
+    bionic: [getgroups]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getpgid:
+    nr: {arm64: 155, arm: 132}
+    since_gki: '5.4'
+    entry: {arm64: sys_getpgid, arm: sys_getpgid}
+    args: [pid_t pid]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getpgid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getresgid:
+    nr: {arm64: 150, arm: 171}
+    since_gki: '5.4'
+    entry: {arm64: sys_getresgid, arm: sys_getresgid16}
+    args: [gid_t __user *rgid, gid_t __user *egid, gid_t __user *sgid]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [getresgid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getresgid32:
+    nr: {arm: 211}
+    since_gki: '5.4'
+    entry: {arm: sys_getresgid}
+    args: [gid_t __user *rgid, gid_t __user *egid, gid_t __user *sgid]
+    android: {arm: allow/allow}
+    bionic: [getresgid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getresuid:
+    nr: {arm64: 148, arm: 165}
+    since_gki: '5.4'
+    entry: {arm64: sys_getresuid, arm: sys_getresuid16}
+    args: [uid_t __user *ruid, uid_t __user *euid, uid_t __user *suid]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [getresuid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getresuid32:
+    nr: {arm: 209}
+    since_gki: '5.4'
+    entry: {arm: sys_getresuid}
+    args: [uid_t __user *ruid, uid_t __user *euid, uid_t __user *suid]
+    android: {arm: allow/allow}
+    bionic: [getresuid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getuid:
+    nr: {arm64: 174, arm: 24}
+    since_gki: '5.4'
+    entry: {arm64: sys_getuid, arm: sys_getuid16}
+    args: []
+    android: {arm64: allow/allow, arm: allow/block}
+    bionic: [getuid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getuid32:
+    nr: {arm: 199}
+    since_gki: '5.4'
+    entry: {arm: sys_getuid}
+    args: []
+    android: {arm: allow/allow}
+    bionic: [getuid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  setfsgid:
+    nr: {arm64: 152, arm: 139}
+    since_gki: '5.4'
+    entry: {arm64: sys_setfsgid, arm: sys_setfsgid16}
+    args: [gid_t gid]
+    android: {arm64: block/allow, arm: block/block}
+    bionic: [setfsgid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setfsgid32:
+    nr: {arm: 216}
+    since_gki: '5.4'
+    entry: {arm: sys_setfsgid}
+    args: [gid_t gid]
+    android: {arm: block/allow}
+    bionic: [setfsgid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setfsuid:
+    nr: {arm64: 151, arm: 138}
+    since_gki: '5.4'
+    entry: {arm64: sys_setfsuid, arm: sys_setfsuid16}
+    args: [uid_t uid]
+    android: {arm64: block/allow, arm: block/block}
+    bionic: [setfsuid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setfsuid32:
+    nr: {arm: 215}
+    since_gki: '5.4'
+    entry: {arm: sys_setfsuid}
+    args: [uid_t uid]
+    android: {arm: block/allow}
+    bionic: [setfsuid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setgid:
+    nr: {arm64: 144, arm: 46}
+    since_gki: '5.4'
+    entry: {arm64: sys_setgid, arm: sys_setgid16}
+    args: [gid_t gid]
+    android: {arm64: block/allow, arm: block/block}
+    bionic: [setgid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setgid32:
+    nr: {arm: 214}
+    since_gki: '5.4'
+    entry: {arm: sys_setgid}
+    args: [gid_t gid]
+    android: {arm: block/allow}
+    bionic: [setgid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setgroups:
+    nr: {arm64: 159, arm: 81}
+    since_gki: '5.4'
+    entry: {arm64: sys_setgroups, arm: sys_setgroups16}
+    args: [int gidsetsize, gid_t __user *grouplist]
+    android: {arm64: block/allow, arm: block/block}
+    bionic: [setgroups]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setgroups32:
+    nr: {arm: 206}
+    since_gki: '5.4'
+    entry: {arm: sys_setgroups}
+    args: [int gidsetsize, gid_t __user *grouplist]
+    android: {arm: block/allow}
+    bionic: [setgroups]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setpgid:
+    nr: {arm64: 154, arm: 57}
+    since_gki: '5.4'
+    entry: {arm64: sys_setpgid, arm: sys_setpgid}
+    args: [pid_t pid, pid_t pgid]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [setpgid]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  setregid:
+    nr: {arm64: 143, arm: 71}
+    since_gki: '5.4'
+    entry: {arm64: sys_setregid, arm: sys_setregid16}
+    args: [gid_t rgid, gid_t egid]
+    android: {arm64: block/allow, arm: block/block}
+    bionic: [setregid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setregid32:
+    nr: {arm: 204}
+    since_gki: '5.4'
+    entry: {arm: sys_setregid}
+    args: [gid_t rgid, gid_t egid]
+    android: {arm: block/allow}
+    bionic: [setregid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setresgid:
+    nr: {arm64: 149, arm: 170}
+    since_gki: '5.4'
+    entry: {arm64: sys_setresgid, arm: sys_setresgid16}
+    args: [gid_t rgid, gid_t egid, gid_t sgid]
+    android: {arm64: block/allow, arm: block/block}
+    bionic: [setresgid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setresgid32:
+    nr: {arm: 210}
+    since_gki: '5.4'
+    entry: {arm: sys_setresgid}
+    args: [gid_t rgid, gid_t egid, gid_t sgid]
+    android: {arm: block/allow}
+    bionic: [setresgid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setresuid:
+    nr: {arm64: 147, arm: 164}
+    since_gki: '5.4'
+    entry: {arm64: sys_setresuid, arm: sys_setresuid16}
+    args: [uid_t ruid, uid_t euid, uid_t suid]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [setresuid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setresuid32:
+    nr: {arm: 208}
+    since_gki: '5.4'
+    entry: {arm: sys_setresuid}
+    args: [uid_t ruid, uid_t euid, uid_t suid]
+    android: {arm: allow/allow}
+    bionic: [setresuid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setreuid:
+    nr: {arm64: 145, arm: 70}
+    since_gki: '5.4'
+    entry: {arm64: sys_setreuid, arm: sys_setreuid16}
+    args: [uid_t ruid, uid_t euid]
+    android: {arm64: block/allow, arm: block/block}
+    bionic: [setreuid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setreuid32:
+    nr: {arm: 203}
+    since_gki: '5.4'
+    entry: {arm: sys_setreuid}
+    args: [uid_t ruid, uid_t euid]
+    android: {arm: block/allow}
+    bionic: [setreuid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setuid:
+    nr: {arm64: 146, arm: 23}
+    since_gki: '5.4'
+    entry: {arm64: sys_setuid, arm: sys_setuid16}
+    args: [uid_t uid]
+    android: {arm64: block/allow, arm: block/block}
+    bionic: [setuid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed
+  setuid32:
+    nr: {arm: 213}
+    since_gki: '5.4'
+    entry: {arm: sys_setuid}
+    args: [uid_t uid]
+    android: {arm: block/allow}
+    bionic: [setuid]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SETUID', 'cap:CAP_SETGID']
+      note: Privilege changes work for the supervisor only; session authentication is mediated to Android credentials through
+        org.andy.Auth (PAM module pam_andy).
+    review: derived
+    evidence: designed

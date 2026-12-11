@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Supervisor.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Session supervisor control
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Control interface of the supervisor, served on `<runtime>/org.andy.Supervisor`.
+  Callers are the framework component (focus, screen and DNS changes it
+  observes on Android) and session tooling (status). Only uid 0, the
+  framework uid and the session uid are accepted (SO_PEERCRED).
+interface: org.andy.Supervisor
+version: 1
+implementer: supervisor
+types:
+  ProcessClass:
+    description: cgroup v2 placement; `gui` follows the Android top-app, `background` is frozen with the screen off.
+    enum: [gui, background]
+  Status:
+    fields: {rootfs: string, rootfsReady: bool, focused: bool, screenOff: bool, guiFrozen: bool, backgroundFrozen: bool,
+      uid: int, gid: int, supplementaryGids: '[]int', dnsServers: '[]string', children: int}
+  LaunchSpec:
+    fields: {program: string, args: '[]string', class: ProcessClass, name: '?string', env: '[string]string'}
+  Process:
+    fields: {pid: int, name: string, class: ProcessClass, cgroup: string}
+methods:
+  GetStatus:
+    description: Returns the state of the root file system, cgroups and session.
+    returns: {status: Status}
+    authorization: none
+    status: implemented
+    replaces: status
+  SetFocus:
+    description: Tells the supervisor whether the session window is the Android top activity.
+    parameters: {focused: bool}
+    authorization: none
+    status: implemented
+    replaces: focus
+  SetScreen:
+    description: Tells the supervisor that the panel turned on or off; background processes are frozen while off.
+    parameters: {screenOn: bool}
+    authorization: none
+    status: implemented
+    replaces: screen_on
+  SetDns:
+    description: Replaces the resolver configuration of the session namespace.
+    parameters: {servers: '[]string', search: '[]string'}
+    errors: [InvalidDns]
+    authorization: none
+    status: implemented
+    replaces: dns_update
+  Launch:
+    description: Starts a program in the session.
+    parameters: {spec: LaunchSpec}
+    returns: {process: Process}
+    errors: [RootfsMissing]
+    authorization: none
+    status: implemented
+    replaces: launch
+  EnsureSession:
+    description: Starts the session program unless an instance with the same name is alive.
+    parameters: {spec: LaunchSpec}
+    returns: {process: Process}
+    errors: [RootfsMissing]
+    authorization: none
+    status: implemented
+    replaces: ensure_session
+  Bootstrap:
+    description: Unpacks the Linux root file system from a tarball (first boot).
+    parameters: {tarball: '?string'}
+    returns: {rootfs: string}
+    errors: [RootfsMissing]
+    authorization: confirm
+    status: implemented
+    replaces: bootstrap
+  Shutdown:
+    description: Terminates every session process and exits the supervisor.
+    authorization: none
+    status: implemented
+    replaces: shutdown
+errors:
+  RootfsMissing:
+    description: No root file system and no tarball to create it from.
+    fields: {searched: '[]string'}
+  InvalidDns:
+    description: A server is not an IPv4 or IPv6 literal, or a search domain is malformed.
+    fields: {value: string}

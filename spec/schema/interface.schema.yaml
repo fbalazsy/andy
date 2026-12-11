@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+$schema: https://json-schema.org/draft/2020-12/schema
+title: andy interface
+description: |
+  An org.andy interface is one unit of the Linux <-> Android translation
+  layer. It is served on the Android side by the framework component over
+  Varlink (the IDL in spec/generated/varlink is produced from this file) and
+  consumed on the Linux side by andyd, which projects it onto the standard
+  interfaces named in `linux` (see spec/projections).
+
+  Types use the Varlink type grammar: bool, int, float, string, object,
+  ?T (nullable), []T (array), [string]T (map), a type defined under `types`,
+  or an inline enum `(a, b, c)`.
+required: [interface, version, methods]
+unevaluatedProperties: false
+properties:
+  $id: true
+  $schema: true
+  title: true
+  maintainers: true
+  description: true
+  interface: {type: string, pattern: "^org\\.andy\\.[A-Z][A-Za-z0-9]*$"}
+  version: {type: integer, minimum: 1}
+  implementer:
+    description: Component serving the interface (spec/naming.yaml); default `framework`.
+    enum: [framework, supervisor]
+  android:
+    description: Android framework classes and services the interface is implemented with.
+    type: array
+    items: {type: string, pattern: "^(android|com\\.android)\\.[A-Za-z0-9_.$]+$"}
+    minItems: 1
+  linux:
+    description: Standard Linux interfaces andyd projects this interface onto.
+    type: array
+    items:
+      type: object
+      required: [kind, name]
+      additionalProperties: false
+      properties:
+        kind: {enum: [dbus, wayland, pipewire, pam, libcamera, xdg, kernel]}
+        name: {type: string}
+        standard: {type: string}
+  types:
+    type: object
+    propertyNames: {pattern: "^[A-Z][A-Za-z0-9]*$"}
+    additionalProperties:
+      type: object
+      additionalProperties: false
+      properties:
+        description: {type: string}
+        enum: {type: array, items: {type: string, pattern: "^[a-z][a-z0-9_]*$"}, minItems: 1}
+        fields:
+          type: object
+          propertyNames: {pattern: "^[a-z][A-Za-z0-9]*$"}
+          additionalProperties: {type: string}
+      oneOf: [{required: [enum]}, {required: [fields]}]
+  methods:
+    type: object
+    propertyNames: {pattern: "^[A-Z][A-Za-z0-9]*$"}
+    additionalProperties: {$ref: "#/$defs/method"}
+  errors:
+    type: object
+    propertyNames: {pattern: "^[A-Z][A-Za-z0-9]*$"}
+    additionalProperties:
+      type: object
+      required: [description]
+      additionalProperties: false
+      properties:
+        description: {type: string}
+        fields: {type: object, additionalProperties: {type: string}}
+
+allOf:
+  - {$ref: "common.schema.yaml#/$defs/header"}
+  - if: {properties: {implementer: {const: supervisor}}, required: [implementer]}
+    then: {not: {required: [android]}}
+    else: {required: [android]}
+
+$defs:
+  method:
+    type: object
+    required: [description, status]
+    additionalProperties: false
+    properties:
+      description: {type: string}
+      parameters: {type: object, propertyNames: {pattern: "^[a-z][A-Za-z0-9]*$"}, additionalProperties: {type: string}}
+      returns: {type: object, propertyNames: {pattern: "^[a-z][A-Za-z0-9]*$"}, additionalProperties: {type: string}}
+      streaming:
+        description: Varlink `more` call; each reply is one event, the call stays open.
+        type: boolean
+      errors: {type: array, items: {type: string}}
+      android:
+        type: object
+        required: [api]
+        additionalProperties: false
+        properties:
+          api:
+            description: Framework members used, as `fully.qualified.Class#member`.
+            type: array
+            items: {type: string, pattern: "^[a-z][A-Za-z0-9_.]*\\.[A-Z][A-Za-z0-9_$]*(#[A-Za-z_][A-Za-z0-9_]*)?$"}
+            minItems: 1
+          permission: {type: array, items: {type: string, pattern: "^android\\.permission\\.[A-Z_]+$"}}
+          min_sdk: {type: integer, minimum: 30}
+          note: {type: string}
+      authorization:
+        description: |
+          none     any session program may call it;
+          confirm  the user confirms on the device (BiometricPrompt, StrongBox key).
+        enum: [none, confirm]
+      status:
+        description: |
+          implemented  served by the framework component today;
+          planned      part of the contract, not yet served (callers get NotImplemented);
+          deprecated   to be removed; `replaced_by` names the successor, if any.
+        enum: [implemented, planned, deprecated]
+      replaced_by: {type: string}
+      replaces:
+        description: Retired wire name this method supersedes (conformance tracking).
+        type: string

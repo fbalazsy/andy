@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/fnmatch.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <fnmatch.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: fnmatch.h
+functions:
+  fnmatch: {via: userspace, review: derived}

@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/tracing.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Tracing, profiling and BPF system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Tracing, profiling and BPF as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: tracing
+syscalls:
+  bpf:
+    nr: {arm64: 280, arm: 386}
+    since_gki: '5.4'
+    entry: {arm64: sys_bpf, arm: sys_bpf}
+    args: [int cmd, union bpf_attr __user *attr, unsigned int size]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [bpf]
+    andy:
+      mode: denied
+      errno: EPERM
+      reason: android-integrity
+      gated_by: ['selinux:bpf']
+      note: eBPF programs and maps are owned by Android bpfloader/netd; the session context has no bpf permission.
+    review: derived
+    evidence: designed
+  kcmp:
+    nr: {arm64: 272, arm: 378}
+    since_gki: '5.4'
+    entry: {arm64: sys_kcmp, arm: sys_kcmp}
+    args: [pid_t pid1, pid_t pid2, int type, unsigned long idx1, unsigned long idx2]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['selinux:process.ptrace']
+      note: Allowed within the session context for same-uid processes (debuggers, crash handlers); never across into Android
+        domains.
+    review: derived
+    evidence: designed
+  lookup_dcookie:
+    nr: {arm64: 18, arm: 249}
+    since_gki: '5.4'
+    entry: {arm64: sys_ni_syscall, arm: sys_ni_syscall}
+    args: []
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: denied, errno: ENOSYS, reason: not-implemented, note: Reserved slot; the kernel returns ENOSYS (sys_ni_syscall
+        or CONFIG_USELIB=n in GKI).}
+    review: derived
+    evidence: designed
+  perf_event_open:
+    nr: {arm64: 241, arm: 364}
+    since_gki: '5.4'
+    entry: {arm64: sys_perf_event_open, arm: sys_perf_event_open}
+    args: [struct perf_event_attr __user *attr_uptr, pid_t pid, int cpu, int group_fd, unsigned long flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy:
+      mode: denied
+      errno: EACCES
+      reason: android-integrity
+      gated_by: ['sysctl:kernel.perf_event_paranoid=3', 'selinux:perf_event']
+      note: Android sets perf_event_paranoid=3; only shell/profilers are allowed.
+    review: derived
+    evidence: designed
+  process_vm_readv:
+    nr: {arm64: 270, arm: 376}
+    since_gki: '5.4'
+    entry: {arm64: sys_process_vm_readv, arm: sys_process_vm_readv}
+    args: [pid_t pid, const struct iovec __user *lvec, unsigned long liovcnt, const struct iovec __user *rvec, unsigned
+        long riovcnt, unsigned long flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [process_vm_readv]
+    andy:
+      mode: native
+      gated_by: ['selinux:process.ptrace']
+      note: Allowed within the session context for same-uid processes (debuggers, crash handlers); never across into Android
+        domains.
+    review: derived
+    evidence: designed
+  process_vm_writev:
+    nr: {arm64: 271, arm: 377}
+    since_gki: '5.4'
+    entry: {arm64: sys_process_vm_writev, arm: sys_process_vm_writev}
+    args: [pid_t pid, const struct iovec __user *lvec, unsigned long liovcnt, const struct iovec __user *rvec, unsigned
+        long riovcnt, unsigned long flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [process_vm_writev]
+    andy:
+      mode: native
+      gated_by: ['selinux:process.ptrace']
+      note: Allowed within the session context for same-uid processes (debuggers, crash handlers); never across into Android
+        domains.
+    review: derived
+    evidence: designed
+  ptrace:
+    nr: {arm64: 117, arm: 26}
+    since_gki: '5.4'
+    entry: {arm64: sys_ptrace, arm: compat_sys_ptrace}
+    args: [long request, long pid, unsigned long addr, unsigned long data]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__ptrace]
+    andy:
+      mode: native
+      gated_by: ['selinux:process.ptrace']
+      note: Allowed within the session context for same-uid processes (debuggers, crash handlers); never across into Android
+        domains.
+    review: derived
+    evidence: designed

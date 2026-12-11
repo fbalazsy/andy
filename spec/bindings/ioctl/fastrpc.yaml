@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/fastrpc.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: DSP FastRPC ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Audio, compute and sensor DSP FastRPC character devices (/dev/adsprpc-smd*,
+  /dev/cdsprpc-smd*). Reserved for host Android audio, camera and sensor HALs;
+  not exposed to unprivileged Linux session processes.
+family: fastrpc
+device: /dev/adsprpc-smd*, /dev/cdsprpc-smd*
+commands:
+  FASTRPC_IOCTL_INVOKE:
+    kind: ioctl
+    dir: readwrite
+    type: "'R'"
+    nr: '1'
+    arg: struct fastrpc_invoke
+    andy: {mode: denied, errno: ENOENT, reason: host-owned, note: "DSP RPC transport is owned by host Android HALs (audio, camera, sensors)."}
+    review: curated
+  FASTRPC_IOCTL_INIT_ATTACH:
+    kind: ioctl
+    dir: none
+    type: "'R'"
+    nr: '4'
+    andy: {mode: denied, errno: ENOENT, reason: host-owned, note: DSP domain attachment is restricted to host HAL services.}
+    review: curated

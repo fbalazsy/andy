@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Lights.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Indicator and accent lights
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Notification, battery, keyboard and multi-zone accent LEDs via Android
+  LightsManager.
+interface: org.andy.Lights
+version: 1
+android:
+  - android.hardware.lights.LightsManager
+linux:
+  - {kind: kernel, name: /sys/class/leds, standard: Linux LED class ABI}
+types:
+  LightKind:
+    enum: [notification, battery, attention, accent, keyboard]
+  Light:
+    fields:
+      id: int
+      name: string
+      kind: LightKind
+      brightnessControl: bool
+      rgbControl: bool
+      zoneCount: int
+methods:
+  ListLights:
+    description: Lists available indicator and accent lights.
+    returns: {lights: '[]Light'}
+    android:
+      api: [android.hardware.lights.LightsManager#getLights]
+    authorization: none
+    status: planned
+  SetLight:
+    description: Sets a light's RGB color (0xRRGGBB) or brightness level (0..255).
+    parameters: {id: int, colorRgb: '?int', brightness: '?int'}
+    android:
+      api: [android.hardware.lights.LightsManager#openSession]
+      permission: [android.permission.CONTROL_DEVICE_LIGHTS]
+    authorization: none
+    status: planned
+  SetZones:
+    description: Sets per-zone brightness levels (0..255) on a multi-zone accent light.
+    parameters: {id: int, zones: '[]int'}
+    android:
+      api: [android.hardware.lights.LightsManager#openSession]
+      permission: [android.permission.CONTROL_DEVICE_LIGHTS]
+    authorization: none
+    status: planned

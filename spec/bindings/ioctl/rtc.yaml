@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/rtc.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: Real-Time Clock (RTC) ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Hardware RTC (/dev/rtc0). Read-only queries may succeed where kernel
+  permissions allow; setting the clock or programming wake alarms is
+  mediated through org.andy.Time (Android AlarmManager).
+family: rtc
+device: /dev/rtc0
+commands:
+  RTC_RD_TIME:
+    kind: ioctl
+    dir: read
+    type: "'p'"
+    nr: '0x09'
+    arg: struct rtc_time
+    andy: {mode: native, note: Read-only wall-clock query.}
+    review: curated
+  RTC_SET_TIME:
+    kind: ioctl
+    dir: write
+    type: "'p'"
+    nr: '0x0a'
+    arg: struct rtc_time
+    andy: {mode: mediated, errno: EPERM, reason: host-owned, api: [org.andy.Time.SetTime], note: System clock writes are mediated by org.andy.Time.SetTime.}
+    review: curated
+  RTC_WKALM_SET:
+    kind: ioctl
+    dir: write
+    type: "'p'"
+    nr: '0x0f'
+    arg: struct rtc_wkalrm
+    andy: {mode: mediated, errno: EPERM, reason: host-owned, api: [org.andy.Time.SetAlarm], note: Wake alarms are scheduled through org.andy.Time.SetAlarm.}
+    review: curated

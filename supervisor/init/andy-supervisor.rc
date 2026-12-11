@@ -1,0 +1,49 @@
+# andy-supervisor (/system_ext/etc/init/andy-supervisor.rc)
+# Starts with `class main`, in parallel with system_server, so the session is
+# running before the user unlocks the device.
+
+on post-fs-data
+    # Traverse-only top directory: no listing, scoped mounts below it.
+    mkdir /data/andy 0711 root root
+    # Root file system. root:root 0755 so the supervisor creates FHS mount points
+    # and unpacks tarballs without CAP_DAC_OVERRIDE.
+    mkdir /data/andy/arch 0755 root root
+    chown root root /data/andy/arch
+    chmod 0755 /data/andy/arch
+    # Mesa shader cache shared with AndySurface (gid 1003 = AID_GRAPHICS).
+    mkdir /data/andy/cache 0770 10500 1003
+    mkdir /data/andy/cache/mesa 0770 10500 1003
+    # Runtime directory (spec/naming.yaml `runtime`), bind mounted at /run/andy in the
+    # session namespace. 1773 root:10500: owner and session group rwx, other domains
+    # allowed by SELinux get sticky -wx (no listing); untrusted_app is denied by policy.
+    mkdir /data/andy/run 1773 root 10500
+    rm /data/andy/run/org.andy.Supervisor
+    rm /data/andy/run/org.andy.Framework
+    rm /data/andy/run/wayland-0
+    rm /data/andy/run/aaudio-sink.pipe
+    rm /data/andy/run/aaudio-source.pipe
+    restorecon_recursive /data/andy
+
+service andy-supervisor /system_ext/bin/andy-supervisor \
+        --rootfs /data/andy/arch \
+        --cgroup-root /sys/fs/cgroup \
+        --top-app-cgroup top-app \
+        --control-sock /data/andy/run/org.andy.Supervisor \
+        --run-dir /data/andy/run \
+        --phone-media /data/media/0 \
+        --mesa-cache /data/andy/cache/mesa \
+        --peer-package org.andy.framework \
+        --peer-package org.andy.surface \
+        --uid 10500 \
+        --gid 10500
+    class main
+    # Root only for CLONE_NEWNS, pivot_root and cgroup delegation. The supplementary
+    # groups give DAC access to /sys/fs/cgroup and /dev/cpuset (system), /proc with
+    # hidepid (readproc, 3009), /data/system/packages.list (package_info, peer uids)
+    # and /data/andy (10500) without CAP_DAC_OVERRIDE.
+    # Session processes drop to uid 10500 with AID_INET/NET_RAW/GRAPHICS/MEDIA_RW.
+    user root
+    group root system readproc package_info graphics media_rw 10500
+    capabilities SYS_ADMIN SYS_CHROOT SETUID SETGID CHOWN FOWNER KILL
+    task_profiles ServiceCapacityLow
+    shutdown critical

@@ -1,0 +1,330 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/mm.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Memory management system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Memory management as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: mm
+syscalls:
+  brk:
+    nr: {arm64: 214, arm: 45}
+    since_gki: '5.4'
+    entry: {arm64: sys_brk, arm: sys_brk}
+    args: [unsigned long brk]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__brk]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  madvise:
+    nr: {arm64: 233, arm: 220}
+    since_gki: '5.4'
+    entry: {arm64: sys_madvise, arm: sys_madvise}
+    args: [unsigned long start, size_t len, int behavior]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [madvise]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  map_shadow_stack:
+    nr: {arm64: 453, arm: 453}
+    since_gki: '6.12'
+    entry: {arm64: sys_map_shadow_stack, arm: sys_map_shadow_stack}
+    args: [unsigned long addr, unsigned long size, unsigned int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mbind:
+    nr: {arm64: 235, arm: 319}
+    since_gki: '5.4'
+    entry: {arm64: sys_mbind, arm: sys_mbind}
+    args: [unsigned long start, unsigned long len, unsigned long mode, const unsigned long __user *nmask, unsigned long
+        maxnode, unsigned flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['kconfig:CONFIG_NUMA']
+      note: GKI arm64 is built without NUMA; calls return ENOSYS.
+    review: derived
+    evidence: designed
+  membarrier:
+    nr: {arm64: 283, arm: 389}
+    since_gki: '5.4'
+    entry: {arm64: sys_membarrier, arm: sys_membarrier}
+    args: [int cmd, unsigned int flags, int cpu_id]
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  memfd_create:
+    nr: {arm64: 279, arm: 385}
+    since_gki: '5.4'
+    entry: {arm64: sys_memfd_create, arm: sys_memfd_create}
+    args: [const char __user *uname_ptr, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [memfd_create]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  migrate_pages:
+    nr: {arm64: 238, arm: 400}
+    since_gki: '5.4'
+    entry: {arm64: sys_migrate_pages, arm: sys_migrate_pages}
+    args: [pid_t pid, unsigned long maxnode, const unsigned long __user *from, const unsigned long __user *to]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['kconfig:CONFIG_NUMA']
+      note: GKI arm64 is built without NUMA; calls return ENOSYS.
+    review: derived
+    evidence: designed
+  mincore:
+    nr: {arm64: 232, arm: 219}
+    since_gki: '5.4'
+    entry: {arm64: sys_mincore, arm: sys_mincore}
+    args: [unsigned long start, size_t len, unsigned char __user * vec]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [mincore]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mlock:
+    nr: {arm64: 228, arm: 150}
+    since_gki: '5.4'
+    entry: {arm64: sys_mlock, arm: sys_mlock}
+    args: [unsigned long start, size_t len]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [mlock]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mlock2:
+    nr: {arm64: 284, arm: 390}
+    since_gki: '5.4'
+    entry: {arm64: sys_mlock2, arm: sys_mlock2}
+    args: [unsigned long start, size_t len, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [mlock2]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mlockall:
+    nr: {arm64: 230, arm: 152}
+    since_gki: '5.4'
+    entry: {arm64: sys_mlockall, arm: sys_mlockall}
+    args: [int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [mlockall]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mmap:
+    nr: {arm64: 222}
+    since_gki: '5.4'
+    entry: {arm64: sys_mmap}
+    args: [unsigned long addr, unsigned long len, unsigned long prot, unsigned long flags, unsigned long fd, unsigned long
+        off]
+    android: {arm64: allow/allow}
+    bionic: [mmap, mmap64]
+    andy: {mode: native}
+    superseded_by: mmap2
+    review: derived
+    evidence: designed
+  mmap2:
+    nr: {arm: 192}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_aarch32_mmap2}
+    args: [unsigned long addr, unsigned long len, unsigned long prot, unsigned long flags, unsigned long fd, unsigned long
+        pgoff]
+    android: {arm: allow/allow}
+    bionic: [__mmap2]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  move_pages:
+    nr: {arm64: 239, arm: 344}
+    since_gki: '5.4'
+    entry: {arm64: sys_move_pages, arm: sys_move_pages}
+    args: [pid_t pid, unsigned long nr_pages, const void __user * __user *pages, const int __user *nodes, int __user *status,
+      int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['kconfig:CONFIG_NUMA']
+      note: GKI arm64 is built without NUMA; calls return ENOSYS.
+    review: derived
+    evidence: designed
+  mprotect:
+    nr: {arm64: 226, arm: 125}
+    since_gki: '5.4'
+    entry: {arm64: sys_mprotect, arm: sys_mprotect}
+    args: [unsigned long start, size_t len, unsigned long prot]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [mprotect]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mremap:
+    nr: {arm64: 216, arm: 163}
+    since_gki: '5.4'
+    entry: {arm64: sys_mremap, arm: sys_mremap}
+    args: [unsigned long addr, unsigned long old_len, unsigned long new_len, unsigned long flags, unsigned long new_addr]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__mremap, mremap]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mseal:
+    nr: {arm64: 462, arm: 462}
+    since_gki: '6.12'
+    entry: {arm64: sys_mseal, arm: sys_mseal}
+    args: [unsigned long start, size_t len, unsigned long flags]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [mseal]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  msync:
+    nr: {arm64: 227, arm: 144}
+    since_gki: '5.4'
+    entry: {arm64: sys_msync, arm: sys_msync}
+    args: [unsigned long start, size_t len, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [msync]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  munlock:
+    nr: {arm64: 229, arm: 151}
+    since_gki: '5.4'
+    entry: {arm64: sys_munlock, arm: sys_munlock}
+    args: [unsigned long start, size_t len]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [munlock]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  munlockall:
+    nr: {arm64: 231, arm: 153}
+    since_gki: '5.4'
+    entry: {arm64: sys_munlockall, arm: sys_munlockall}
+    args: []
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [munlockall]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  munmap:
+    nr: {arm64: 215, arm: 91}
+    since_gki: '5.4'
+    entry: {arm64: sys_munmap, arm: sys_munmap}
+    args: [unsigned long addr, size_t len]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [munmap]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pkey_alloc:
+    nr: {arm64: 289, arm: 395}
+    since_gki: '5.4'
+    entry: {arm64: sys_pkey_alloc, arm: sys_pkey_alloc}
+    args: [unsigned long flags, unsigned long init_val]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pkey_free:
+    nr: {arm64: 290, arm: 396}
+    since_gki: '5.4'
+    entry: {arm64: sys_pkey_free, arm: sys_pkey_free}
+    args: [int pkey]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  pkey_mprotect:
+    nr: {arm64: 288, arm: 394}
+    since_gki: '5.4'
+    entry: {arm64: sys_pkey_mprotect, arm: sys_pkey_mprotect}
+    args: [unsigned long start, size_t len, unsigned long prot, int pkey]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  process_madvise:
+    nr: {arm64: 440, arm: 440}
+    since_gki: '5.10'
+    entry: {arm64: sys_process_madvise, arm: sys_process_madvise}
+    args: [int pidfd, const struct iovec __user *vec, size_t vlen, int behavior, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [process_madvise]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  process_mrelease:
+    nr: {arm64: 448, arm: 448}
+    since_gki: '5.15'
+    entry: {arm64: sys_process_mrelease, arm: sys_process_mrelease}
+    args: [int pidfd, unsigned int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  remap_file_pages:
+    nr: {arm64: 234, arm: 253}
+    since_gki: '5.4'
+    entry: {arm64: sys_remap_file_pages, arm: sys_remap_file_pages}
+    args: [unsigned long start, unsigned long size, unsigned long prot, unsigned long pgoff, unsigned long flags]
+    android: {arm64: block/block, arm: allow/block}
+    andy: {mode: native}
+    superseded_by: mmap
+    review: derived
+    evidence: designed
+  set_mempolicy:
+    nr: {arm64: 237, arm: 321}
+    since_gki: '5.4'
+    entry: {arm64: sys_set_mempolicy, arm: sys_set_mempolicy}
+    args: [int mode, const unsigned long __user *nmask, unsigned long maxnode]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['kconfig:CONFIG_NUMA']
+      note: GKI arm64 is built without NUMA; calls return ENOSYS.
+    review: derived
+    evidence: designed
+  set_mempolicy_home_node:
+    nr: {arm64: 450, arm: 450}
+    since_gki: '6.1'
+    entry: {arm64: sys_set_mempolicy_home_node, arm: sys_set_mempolicy_home_node}
+    args: [unsigned long start, unsigned long len, unsigned long home_node, unsigned long flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['kconfig:CONFIG_NUMA']
+      note: GKI arm64 is built without NUMA; calls return ENOSYS.
+    review: derived
+    evidence: designed
+  userfaultfd:
+    nr: {arm64: 282, arm: 388}
+    since_gki: '5.4'
+    entry: {arm64: sys_userfaultfd, arm: sys_userfaultfd}
+    args: [int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    andy:
+      mode: native
+      gated_by: ['selinux:anon_inode.userfaultfd', 'sysctl:vm.unprivileged_userfaultfd']
+      note: Requires UFFD_USER_MODE_ONLY or the /dev/userfaultfd path; ART uses the same mechanism.
+    review: derived
+    evidence: designed

@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/schema/common.schema.yaml#
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Definitions shared by every andy binding
+description: |
+  The andy contract is stated for two execution contexts (spec/naming.yaml):
+
+    supervisor  the Android-side native service that builds the private mount
+                namespace and starts sessions; it alone holds capabilities.
+    session     every Linux program started by the supervisor; uid/gid of
+                the session user, no capabilities, no seccomp filter from andy.
+
+  A policy describes what a session program observes.
+
+$defs:
+  header:
+    type: object
+    required: [$id, $schema, title, maintainers, description]
+    properties:
+      $id: {type: string, pattern: "^https://github.com/fbalazsy/andy/spec/.+\\.yaml#$"}
+      $schema: {type: string}
+      title: {type: string}
+      maintainers: {type: array, items: {type: string}, minItems: 1}
+      description: {type: string}
+
+  operation-ref:
+    description: An andy interface method, `org.andy.<Interface>.<Method>`.
+    type: string
+    pattern: "^org\\.andy\\.[A-Z][A-Za-z0-9]*\\.[A-Z][A-Za-z0-9]*$"
+
+  gate:
+    description: |
+      A condition outside andy that decides whether a native call succeeds:
+      cap:<CAPABILITY>, selinux:<class[.perm]>, kconfig:<CONFIG_*>,
+      sysctl:<key[=value]>.
+    type: string
+    pattern: "^(cap:CAP_[A-Z_]+|selinux:[a-z_]+(\\.[a-z_]+)?|kconfig:CONFIG_[A-Z0-9_]+|sysctl:[a-z0-9_.]+(=[0-9]+)?)$"
+
+  policy:
+    type: object
+    required: [mode]
+    additionalProperties: false
+    properties:
+      mode:
+        description: |
+          native    reaches the Android kernel unchanged (subject to `gated_by`);
+          mediated  refused by the kernel in the session and provided by `api`;
+          denied    never available; the kernel returns `errno`.
+        enum: [native, mediated, denied]
+      errno: {enum: [EPERM, ENOSYS, EACCES, EOPNOTSUPP, EINVAL, ENOENT]}
+      reason:
+        description: |
+          capability         needs a capability the session does not hold
+          kernel-integrity   would change the running kernel
+          android-integrity  owned by an Android security component
+          host-owned         global state owned by the Android system
+          supervisor-only    reserved to the supervisor
+          not-implemented    the kernel itself provides no implementation
+        enum: [capability, kernel-integrity, android-integrity, host-owned, supervisor-only, not-implemented]
+      api: {type: array, items: {$ref: "#/$defs/operation-ref"}, minItems: 1}
+      gated_by: {type: array, items: {$ref: "#/$defs/gate"}, minItems: 1}
+      note: {type: string}
+    allOf:
+      - if: {properties: {mode: {const: mediated}}}
+        then: {required: [api, errno, reason]}
+      - if: {properties: {mode: {const: denied}}}
+        then: {required: [errno, reason]}
+
+  review:
+    description: |
+      derived  produced by `andy-spec derive` from the classification rules;
+      curated  confirmed by a maintainer (and, for syscalls, `evidence`).
+    enum: [derived, curated]

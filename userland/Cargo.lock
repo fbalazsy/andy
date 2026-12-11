@@ -9,9 +9,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "andy-activity"
+name = "andy-audit"
 version = "0.5.0"
 dependencies = [
+ "andy-varlink",
  "hex",
  "serde",
  "serde_json",
@@ -19,18 +20,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "zbus",
-]
-
-[[package]]
-name = "andy-bridge"
-version = "0.5.0"
-dependencies = [
- "base64",
- "hex",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
 ]
 
 [[package]]
@@ -60,16 +49,19 @@ dependencies = [
 name = "andy-cli"
 version = "0.5.0"
 dependencies = [
- "andy-bridge",
  "andy-bringup",
  "andy-display",
  "andy-kernel",
+ "andy-share",
  "andyd",
+ "futures-lite",
  "hex",
+ "libc",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
+ "zbus",
 ]
 
 [[package]]
@@ -116,6 +108,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "andy-share"
+version = "0.5.0"
+dependencies = [
+ "andy-varlink",
+ "base64",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "andy-snap"
 version = "0.5.0"
 dependencies = [
@@ -132,6 +138,7 @@ dependencies = [
 name = "andy-tee"
 version = "0.5.0"
 dependencies = [
+ "andy-varlink",
  "base64",
  "hex",
  "p256",
@@ -140,18 +147,29 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "andy-varlink"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
 name = "andyd"
 version = "0.5.0"
 dependencies = [
- "andy-activity",
- "andy-bridge",
+ "andy-audit",
  "andy-display",
  "andy-kernel",
+ "andy-varlink",
+ "base64",
  "ed25519-compact",
- "hex",
  "libc",
  "serde",
  "serde_json",

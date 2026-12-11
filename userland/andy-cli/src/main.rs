@@ -8,7 +8,7 @@
 
 mod orient;
 
-use andy_bridge::router::{classify_uri, RouteDecision, RouterConfig};
+use andy_share::router::{classify_uri, RouteDecision, RouterConfig};
 use andy_bringup::doctor::run_bringup_doctor;
 use andy_bringup::dsu::prepare_dsu_dualboot_package;
 use andy_bringup::session::{
@@ -69,7 +69,7 @@ fn main() -> ExitCode {
             println!("{}", serde_json::to_string_pretty(&caps).unwrap());
             ExitCode::SUCCESS
         }
-        "andy-open" | "open" => run_open_applet(&rest),
+        "andy-share" | "open" => run_open_applet(&rest),
         "andy-display" | "display" | "guard" => {
             let Some(pkg) = rest.first() else {
                 eprintln!("Usage: andy guard <android.package.name>");
@@ -620,7 +620,7 @@ fn run_open_applet(rest: &[String]) -> ExitCode {
                         }
                     });
                     if let Err(e) = mcp_rpc_call(&sock_path, &req) {
-                        eprintln!("andy-open: intent dispatch failed: {e}");
+                        eprintln!("andy-share: intent dispatch failed: {e}");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -629,7 +629,7 @@ fn run_open_applet(rest: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("andy-open: {e}");
+            eprintln!("andy-share: {e}");
             ExitCode::from(2)
         }
     }
@@ -783,9 +783,9 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
             serde_json::to_string_pretty(&serde_json::json!({
                 "daemon": "andyd",
                 "version": env!("CARGO_PKG_VERSION"),
-                "subsystems": ["org.andy.Daemon", "org.andy.Activity", "org.andy.Theme", "org.andy.PocketPc", "org.andy.Mesh"],
+                "subsystems": ["org.andy.Daemon", "org.andy.Audit", "org.andy.Theme", "org.andy.PocketPc", "org.andy.Mesh"],
                 "freedesktop_buses": ["org.freedesktop.UPower", "org.freedesktop.NetworkManager", "org.bluez", "org.andy.Notifications", "org.freedesktop.login1"],
-                "mcp_socket": cfg.mcp_socket,
+                "framework_socket": cfg.framework_socket,
                 "single_process_merged": true,
             }))
             .unwrap()
@@ -799,16 +799,16 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
         .expect("build current_thread tokio runtime");
     rt.block_on(async {
         let mut cfg = AndydConfig::default_local("andy-device");
-        cfg.enable_fdo_bridge = true;
+        cfg.enable_projections = true;
         if let Ok(addr) = env::var("ANDYD_MESH_BIND") {
             cfg.mesh_bind_addr = addr;
         }
-        if let Ok(sock) = env::var("ANDY_MCP_SOCK") {
-            cfg.mcp_socket = sock.into();
+        if let Ok(sock) = env::var("ANDY_FRAMEWORK_SOCKET") {
+            cfg.framework_socket = sock.into();
         }
-        if let Ok(sock) = env::var("ANDY_LINUXD_SOCKET") {
+        if let Ok(sock) = env::var("ANDY_SUPERVISOR_SOCKET") {
             if !sock.is_empty() {
-                cfg.linuxd_socket = Some(sock.into());
+                cfg.supervisor_socket = Some(sock.into());
             }
         }
         let mut i = 0;
@@ -818,20 +818,20 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
                     cfg.dbus_address = Some(rest[i + 1].clone());
                     i += 2;
                 }
-                "--mcp-socket" if i + 1 < rest.len() => {
-                    cfg.mcp_socket = PathBuf::from(&rest[i + 1]);
+                "--framework-socket" | "--mcp-socket" if i + 1 < rest.len() => {
+                    cfg.framework_socket = PathBuf::from(&rest[i + 1]);
                     i += 2;
                 }
-                "--linuxd-socket" if i + 1 < rest.len() => {
-                    cfg.linuxd_socket = Some(PathBuf::from(&rest[i + 1]));
+                "--supervisor-socket" if i + 1 < rest.len() => {
+                    cfg.supervisor_socket = Some(PathBuf::from(&rest[i + 1]));
                     i += 2;
                 }
                 "--applications-dir" if i + 1 < rest.len() => {
                     cfg.applications_dir = Some(PathBuf::from(&rest[i + 1]));
                     i += 2;
                 }
-                "--no-fdo-bridge" => {
-                    cfg.enable_fdo_bridge = false;
+                "--no-fdo-bridge" | "--no-projections" => {
+                    cfg.enable_projections = false;
                     i += 1;
                 }
                 "--mesh-bind" if i + 1 < rest.len() => {
@@ -841,7 +841,7 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
                 _ => i += 1,
             }
         }
-        if cfg.applications_dir.is_none() && cfg.enable_fdo_bridge {
+        if cfg.applications_dir.is_none() && cfg.enable_projections {
             let xdg = env::var("XDG_DATA_HOME").unwrap_or_else(|_| {
                 let home = env::var("HOME").unwrap_or_else(|_| "/home/andy".into());
                 format!("{home}/.local/share")
@@ -868,10 +868,9 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
 }
 
 fn resolve_cli_mcp_socket() -> PathBuf {
-    env::var("ANDY_MCP_SOCK")
-        .or_else(|_| env::var("OMANDY_MCP_SOCKET"))
+    env::var("ANDY_FRAMEWORK_SOCKET")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| andyd::daemon::resolve_mcp_socket(None))
+        .unwrap_or_else(|_| andyd::daemon::resolve_framework_socket(None))
 }
 
 fn mcp_rpc_call(sock_path: &Path, req: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -893,7 +892,7 @@ fn mcp_rpc_call(sock_path: &Path, req: &serde_json::Value) -> Result<serde_json:
     serde_json::from_str::<serde_json::Value>(&resp).map_err(|e| format!("invalid MCP JSON: {e}"))
 }
 
-/// Drop-in `brightnessctl` multicall shim + `andy brightness` applet backed by `AndyBridge`.
+/// Drop-in `brightnessctl` multicall shim + `andy brightness` applet backed by `AndyFramework`.
 /// Supports BOTH panel backlight (`phone.brightness.*`) AND rear flash LED torch
 /// (`--device=white:torch` -> `phone.torch.*`) for QuickSettings & Owl widgets.
 fn run_brightness_applet(rest: &[String]) -> ExitCode {
@@ -1131,7 +1130,7 @@ fn run_brightness_applet(rest: &[String]) -> ExitCode {
     }
 }
 
-/// `andy torch [on|off|toggle|status]` helper backed by `AndyBridge` (`CameraManager`).
+/// `andy torch [on|off|toggle|status]` helper backed by `AndyFramework` (`CameraManager`).
 fn run_torch_applet(rest: &[String]) -> ExitCode {
     let sock_path = resolve_cli_mcp_socket();
     let req = match rest.first().map(String::as_str) {
@@ -1231,7 +1230,7 @@ fn run_wifi_applet(rest: &[String]) -> ExitCode {
 }
 
 /// `andy camera [list | capture [--lens back|front|wide] [--out <path>]]` CLI/agent helper
-/// over `AndyBridge` Camera2 (`omamobile` GUI apps use `libcamera` `PipelineHandlerAndy`).
+/// over `AndyFramework` Camera2 (`omamobile` GUI apps use `libcamera` `PipelineHandlerAndy`).
 fn run_camera_applet(rest: &[String]) -> ExitCode {
     let sock_path = resolve_cli_mcp_socket();
     let req = match rest.first().map(String::as_str) {
@@ -1282,7 +1281,7 @@ fn run_camera_applet(rest: &[String]) -> ExitCode {
 }
 
 /// Minimal drop-in `nmcli` multicall shim for `omamobile-shell` (`WifiPanel.qml` & `tile-state.sh`)
-/// backed by `AndyBridge` (`WifiManager` / `TetheringManager`).
+/// backed by `AndyFramework` (`WifiManager` / `TetheringManager`).
 fn run_nmcli_applet(rest: &[String]) -> ExitCode {
     let sock_path = resolve_cli_mcp_socket();
     let mut ask = false;

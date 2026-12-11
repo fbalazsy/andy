@@ -1,0 +1,2 @@
+# Platform-signed AndySurface HOME app in its own User 0 domain.
+user=_app seinfo=platform name=org.andy.surface domain=andy_surface_app type=app_data_file levelFrom=user

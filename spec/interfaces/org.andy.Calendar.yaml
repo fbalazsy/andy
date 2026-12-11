@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Calendar.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Calendar
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Events from the Android calendar provider.
+interface: org.andy.Calendar
+version: 1
+android: [android.provider.CalendarContract]
+types:
+  Event:
+    fields: {id: int, title: string, startUsec: int, endUsec: int, allDay: bool, location: '?string'}
+methods:
+  List:
+    description: Returns events in a time range.
+    parameters: {fromUsec: '?int', toUsec: '?int'}
+    returns: {events: '[]Event'}
+    android:
+      api: [android.provider.CalendarContract.Instances#CONTENT_URI]
+      permission: [android.permission.READ_CALENDAR]
+    authorization: none
+    status: implemented
+    replaces: phone.calendar.list
+  Create:
+    description: Creates an event.
+    parameters: {title: string, startUsec: int, endUsec: '?int'}
+    returns: {id: int}
+    android:
+      api: [android.provider.CalendarContract.Events#CONTENT_URI]
+      permission: [android.permission.WRITE_CALENDAR]
+    authorization: none
+    status: implemented
+    replaces: phone.calendar.create

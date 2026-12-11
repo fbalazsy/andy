@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/wctype.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <wctype.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: wctype.h
+functions:
+  iswalnum: {via: userspace, review: derived}
+  iswalnum_l: {via: userspace, review: derived}
+  iswalpha: {via: userspace, review: derived}
+  iswalpha_l: {via: userspace, review: derived}
+  iswblank: {via: userspace, review: derived}
+  iswblank_l: {via: userspace, review: derived}
+  iswcntrl: {via: userspace, review: derived}
+  iswcntrl_l: {via: userspace, review: derived}
+  iswctype: {via: userspace, review: derived}
+  iswctype_l: {via: userspace, review: derived}
+  iswdigit: {via: userspace, review: derived}
+  iswdigit_l: {via: userspace, review: derived}
+  iswgraph: {via: userspace, review: derived}
+  iswgraph_l: {via: userspace, review: derived}
+  iswlower: {via: userspace, review: derived}
+  iswlower_l: {via: userspace, review: derived}
+  iswprint: {via: userspace, review: derived}
+  iswprint_l: {via: userspace, review: derived}
+  iswpunct: {via: userspace, review: derived}
+  iswpunct_l: {via: userspace, review: derived}
+  iswspace: {via: userspace, review: derived}
+  iswspace_l: {via: userspace, review: derived}
+  iswupper: {via: userspace, review: derived}
+  iswupper_l: {via: userspace, review: derived}
+  iswxdigit: {via: userspace, review: derived}
+  iswxdigit_l: {via: userspace, review: derived}
+  towctrans: {via: userspace, review: derived}
+  towctrans_l: {via: userspace, review: derived}
+  towlower: {via: userspace, review: derived}
+  towlower_l: {via: userspace, review: derived}
+  towupper: {via: userspace, review: derived}
+  towupper_l: {via: userspace, review: derived}
+  wctrans: {via: userspace, review: derived}
+  wctrans_l: {via: userspace, review: derived}
+  wctype: {via: userspace, review: derived}
+  wctype_l: {via: userspace, review: derived}

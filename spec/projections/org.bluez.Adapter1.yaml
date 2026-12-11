@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.bluez.Adapter1.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.bluez.Adapter1 projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.bluez.Adapter1 (BlueZ 5.83).
+interface: org.bluez.Adapter1
+standard: BlueZ 5.83
+members:
+  ConnectDevice: {kind: method, status: planned, review: derived}
+  GetDiscoveryFilters: {kind: method, status: planned, review: derived}
+  RemoveDevice: {kind: method, status: planned, review: derived}
+  SetDiscoveryFilter: {kind: method, status: planned, review: derived}
+  StartDiscovery: {kind: method, status: planned, review: derived}
+  StopDiscovery: {kind: method, status: planned, review: derived}
+  Address:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  AddressType: {kind: property, status: planned, review: derived}
+  Alias:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  Class: {kind: property, status: planned, review: derived}
+  Connectable: {kind: property, status: planned, review: derived}
+  Discovering:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  ExperimentalFeatures: {kind: property, status: planned, review: derived}
+  Manufacturer: {kind: property, status: planned, review: derived}
+  Modalias: {kind: property, status: planned, review: derived}
+  Name:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: derived
+  PowerState: {kind: property, status: planned, review: derived}
+  Powered:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.SetPowered, org.andy.Bluetooth.Monitor]
+    review: derived
+  Roles: {kind: property, status: planned, review: derived}
+  UUIDs: {kind: property, status: planned, review: derived}
+  Version: {kind: property, status: planned, review: derived}

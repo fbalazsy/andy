@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/pthread.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <pthread.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: pthread.h
+functions:
+  pthread_atfork: {via: userspace, review: derived}
+  pthread_attr_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_attr_getinheritsched: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_attr_getschedparam: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_attr_getschedpolicy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_attr_getscope: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_attr_getstack: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_attr_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_attr_setdetachstate: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_attr_setguardsize: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_attr_setinheritsched: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_attr_setschedparam: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_attr_setschedpolicy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_attr_setscope: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_attr_setstack: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_attr_setstacksize: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_barrier_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_barrier_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_barrier_wait: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_barrierattr_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_barrierattr_getpshared: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_barrierattr_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_barrierattr_setpshared: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_cancel: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_cleanup_pop: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_cleanup_push: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_cond_broadcast:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived
+  pthread_cond_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_cond_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_cond_signal:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived
+  pthread_cond_timedwait:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived
+  pthread_cond_wait:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived
+  pthread_condattr_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_condattr_getclock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_condattr_getpshared: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_condattr_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_condattr_setclock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_condattr_setpshared: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_create:
+    via: libc-composite
+    syscalls: [clone, mmap, mprotect]
+    review: derived
+  pthread_detach: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_equal: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_exit: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_getconcurrency: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_getcpuclockid: {via: userspace, review: derived}
+  pthread_getschedparam:
+    via: libc-composite
+    syscalls: [sched_getparam, sched_getscheduler]
+    review: derived
+  pthread_getspecific: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_join:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived
+  pthread_key_create: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_key_delete: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_mutex_consistent: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_mutex_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_mutex_getprioceiling: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutex_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_mutex_lock:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived
+  pthread_mutex_setprioceiling: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutex_timedlock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_mutex_trylock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_mutex_unlock:
+    via: libc-composite
+    syscalls: [futex]
+    review: derived
+  pthread_mutexattr_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_getprioceiling: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_getprotocol: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_getpshared: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_getrobust: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_gettype: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_mutexattr_setprioceiling: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_setprotocol: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_setpshared: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_setrobust: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_mutexattr_settype: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_once: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_rwlock_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_rwlock_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_rwlock_rdlock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_rwlock_timedrdlock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_rwlock_timedwrlock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_rwlock_tryrdlock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_rwlock_trywrlock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_rwlock_unlock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_rwlock_wrlock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_rwlockattr_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_rwlockattr_getpshared: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_rwlockattr_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_rwlockattr_setpshared: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  pthread_self: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_setcancelstate: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_setcanceltype: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_setconcurrency: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_setschedparam:
+    via: libc-composite
+    syscalls: [sched_setscheduler]
+    review: derived
+  pthread_setschedprio:
+    via: libc-composite
+    syscalls: [sched_setparam]
+    review: derived
+  pthread_setspecific: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_spin_destroy: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_spin_init: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_spin_lock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_spin_trylock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_spin_unlock: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}
+  pthread_testcancel: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification)., review: derived}

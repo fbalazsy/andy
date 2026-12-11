@@ -1,0 +1,489 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/fs-path.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Path-based file system operations system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Path-based file system operations as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: fs-path
+syscalls:
+  access:
+    nr: {arm: 33}
+    since_gki: '5.4'
+    entry: {arm: sys_access}
+    args: [const char __user *filename, int mode]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: faccessat2
+    review: derived
+    evidence: designed
+  chdir:
+    nr: {arm64: 49, arm: 12}
+    since_gki: '5.4'
+    entry: {arm64: sys_chdir, arm: sys_chdir}
+    args: [const char __user *filename]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [chdir]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  chmod:
+    nr: {arm: 15}
+    since_gki: '5.4'
+    entry: {arm: sys_chmod}
+    args: [const char __user *filename, umode_t mode]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: fchmodat
+    review: derived
+    evidence: designed
+  chown:
+    nr: {arm: 182}
+    since_gki: '5.4'
+    entry: {arm: sys_chown16}
+    args: [const char __user *filename, old_uid_t user, old_gid_t group]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: fchownat
+    review: derived
+    evidence: designed
+  chown32:
+    nr: {arm: 212}
+    since_gki: '5.4'
+    entry: {arm: sys_chown}
+    args: [const char __user *filename, uid_t user, gid_t group]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  creat:
+    nr: {arm: 8}
+    since_gki: '5.4'
+    entry: {arm: sys_creat}
+    args: [const char __user *pathname, umode_t mode]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: openat
+    review: derived
+    evidence: designed
+  faccessat:
+    nr: {arm64: 48, arm: 334}
+    since_gki: '5.4'
+    entry: {arm64: sys_faccessat, arm: sys_faccessat}
+    args: [int dfd, const char __user *filename, int mode]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__faccessat]
+    andy: {mode: native}
+    superseded_by: faccessat2
+    review: derived
+    evidence: designed
+  faccessat2:
+    nr: {arm64: 439, arm: 439}
+    since_gki: '5.10'
+    entry: {arm64: sys_faccessat2, arm: sys_faccessat2}
+    args: [int dfd, const char __user *filename, int mode, int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fchdir:
+    nr: {arm64: 50, arm: 133}
+    since_gki: '5.4'
+    entry: {arm64: sys_fchdir, arm: sys_fchdir}
+    args: [unsigned int fd]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [fchdir]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fchmod:
+    nr: {arm64: 52, arm: 94}
+    since_gki: '5.4'
+    entry: {arm64: sys_fchmod, arm: sys_fchmod}
+    args: [unsigned int fd, umode_t mode]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__fchmod]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fchmodat:
+    nr: {arm64: 53, arm: 333}
+    since_gki: '5.4'
+    entry: {arm64: sys_fchmodat, arm: sys_fchmodat}
+    args: [int dfd, const char __user *filename, umode_t mode]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__fchmodat]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fchmodat2:
+    nr: {arm64: 452, arm: 452}
+    since_gki: '6.6'
+    entry: {arm64: sys_fchmodat2, arm: sys_fchmodat2}
+    args: [int dfd, const char __user *filename, umode_t mode, unsigned int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fchown:
+    nr: {arm64: 55, arm: 95}
+    since_gki: '5.4'
+    entry: {arm64: sys_fchown, arm: sys_fchown16}
+    args: [unsigned int fd, uid_t user, gid_t group]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [fchown]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fchown32:
+    nr: {arm: 207}
+    since_gki: '5.4'
+    entry: {arm: sys_fchown}
+    args: [unsigned int fd, uid_t user, gid_t group]
+    android: {arm: allow/allow}
+    bionic: [fchown]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fchownat:
+    nr: {arm64: 54, arm: 325}
+    since_gki: '5.4'
+    entry: {arm64: sys_fchownat, arm: sys_fchownat}
+    args: [int dfd, const char __user *filename, uid_t user, gid_t group, int flag]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [fchownat]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fstat:
+    nr: {arm64: 80, arm: 108}
+    since_gki: '5.4'
+    entry: {arm64: sys_newfstat, arm: compat_sys_newfstat}
+    args: [unsigned int fd, struct stat __user *statbuf]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [fstat, fstat64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fstat64:
+    nr: {arm: 197}
+    since_gki: '5.4'
+    entry: {arm: sys_fstat64}
+    args: [unsigned long fd, struct stat64 __user *statbuf]
+    android: {arm: allow/allow}
+    bionic: [fstat, fstat64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fstatat64:
+    nr: {arm: 327}
+    since_gki: '5.4'
+    entry: {arm: sys_fstatat64}
+    args: [int dfd, const char __user *filename, struct stat64 __user *statbuf, int flag]
+    android: {arm: allow/allow}
+    bionic: [fstatat, fstatat64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getcwd:
+    nr: {arm64: 17, arm: 183}
+    since_gki: '5.4'
+    entry: {arm64: sys_getcwd, arm: sys_getcwd}
+    args: [char __user *buf, unsigned long size]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__getcwd]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  lchown:
+    nr: {arm: 16}
+    since_gki: '5.4'
+    entry: {arm: sys_lchown16}
+    args: [const char __user *filename, old_uid_t user, old_gid_t group]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: fchownat
+    review: derived
+    evidence: designed
+  lchown32:
+    nr: {arm: 198}
+    since_gki: '5.4'
+    entry: {arm: sys_lchown}
+    args: [const char __user *filename, uid_t user, gid_t group]
+    android: {arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  link:
+    nr: {arm: 9}
+    since_gki: '5.4'
+    entry: {arm: sys_link}
+    args: [const char __user *oldname, const char __user *newname]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: linkat
+    review: derived
+    evidence: designed
+  linkat:
+    nr: {arm64: 37, arm: 330}
+    since_gki: '5.4'
+    entry: {arm64: sys_linkat, arm: sys_linkat}
+    args: [int olddfd, const char __user *oldname, int newdfd, const char __user *newname, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [linkat]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  lstat:
+    nr: {arm: 107}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_newlstat}
+    args: [const char __user *filename, struct compat_stat __user *statbuf]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: statx
+    review: derived
+    evidence: designed
+  lstat64:
+    nr: {arm: 196}
+    since_gki: '5.4'
+    entry: {arm: sys_lstat64}
+    args: [const char __user *filename, struct stat64 __user *statbuf]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mkdir:
+    nr: {arm: 39}
+    since_gki: '5.4'
+    entry: {arm: sys_mkdir}
+    args: [const char __user *pathname, umode_t mode]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: mkdirat
+    review: derived
+    evidence: designed
+  mkdirat:
+    nr: {arm64: 34, arm: 323}
+    since_gki: '5.4'
+    entry: {arm64: sys_mkdirat, arm: sys_mkdirat}
+    args: [int dfd, const char __user * pathname, umode_t mode]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [mkdirat]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  mknod:
+    nr: {arm: 14}
+    since_gki: '5.4'
+    entry: {arm: sys_mknod}
+    args: [const char __user *filename, umode_t mode, unsigned dev]
+    android: {arm: block/block}
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_MKNOD']
+      note: FIFOs and sockets are allowed; device nodes are created only by the supervisor on the private /dev tmpfs.
+    superseded_by: mknodat
+    review: derived
+    evidence: designed
+  mknodat:
+    nr: {arm64: 33, arm: 324}
+    since_gki: '5.4'
+    entry: {arm64: sys_mknodat, arm: sys_mknodat}
+    args: [int dfd, const char __user * filename, umode_t mode, unsigned dev]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [mknodat]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_MKNOD']
+      note: FIFOs and sockets are allowed; device nodes are created only by the supervisor on the private /dev tmpfs.
+    review: derived
+    evidence: designed
+  newfstatat:
+    nr: {arm64: 79}
+    since_gki: '5.4'
+    entry: {arm64: sys_newfstatat}
+    args: [int dfd, const char __user *filename, struct stat __user *statbuf, int flag]
+    android: {arm64: allow/allow}
+    bionic: [fstatat, fstatat64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  open:
+    nr: {arm: 5}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_open}
+    args: [const char __user *filename, int flags, umode_t mode]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    superseded_by: openat
+    review: derived
+    evidence: designed
+  openat:
+    nr: {arm64: 56, arm: 322}
+    since_gki: '5.4'
+    entry: {arm64: sys_openat, arm: compat_sys_openat}
+    args: [int dfd, const char __user *filename, int flags, umode_t mode]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__openat]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  openat2:
+    nr: {arm64: 437, arm: 437}
+    since_gki: '5.10'
+    entry: {arm64: sys_openat2, arm: sys_openat2}
+    args: [int dfd, const char __user *filename, struct open_how __user *how, size_t size]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  readlink:
+    nr: {arm: 85}
+    since_gki: '5.4'
+    entry: {arm: sys_readlink}
+    args: [const char __user *path, char __user *buf, int bufsiz]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    superseded_by: readlinkat
+    review: derived
+    evidence: designed
+  readlinkat:
+    nr: {arm64: 78, arm: 332}
+    since_gki: '5.4'
+    entry: {arm64: sys_readlinkat, arm: sys_readlinkat}
+    args: [int dfd, const char __user *path, char __user *buf, int bufsiz]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [readlinkat]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rename:
+    nr: {arm: 38}
+    since_gki: '5.4'
+    entry: {arm: sys_rename}
+    args: [const char __user *oldname, const char __user *newname]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: renameat2
+    review: derived
+    evidence: designed
+  renameat:
+    nr: {arm: 329}
+    since_gki: '5.4'
+    entry: {arm: sys_renameat}
+    args: [int olddfd, const char __user * oldname, int newdfd, const char __user * newname]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: renameat2
+    review: derived
+    evidence: designed
+  renameat2:
+    nr: {arm64: 276, arm: 382}
+    since_gki: '5.4'
+    entry: {arm64: sys_renameat2, arm: sys_renameat2}
+    args: [int olddfd, const char __user *oldname, int newdfd, const char __user *newname, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [renameat2]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  rmdir:
+    nr: {arm: 40}
+    since_gki: '5.4'
+    entry: {arm: sys_rmdir}
+    args: [const char __user *pathname]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: unlinkat
+    review: derived
+    evidence: designed
+  stat:
+    nr: {arm: 106}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_newstat}
+    args: [const char __user *filename, struct compat_stat __user *statbuf]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    superseded_by: statx
+    review: derived
+    evidence: designed
+  stat64:
+    nr: {arm: 195}
+    since_gki: '5.4'
+    entry: {arm: sys_stat64}
+    args: [const char __user *filename, struct stat64 __user *statbuf]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  statx:
+    nr: {arm64: 291, arm: 397}
+    since_gki: '5.4'
+    entry: {arm64: sys_statx, arm: sys_statx}
+    args: [int dfd, const char __user *path, unsigned flags, unsigned mask, struct statx __user *buffer]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [statx]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  symlink:
+    nr: {arm: 83}
+    since_gki: '5.4'
+    entry: {arm: sys_symlink}
+    args: [const char __user *old, const char __user *new]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: symlinkat
+    review: derived
+    evidence: designed
+  symlinkat:
+    nr: {arm64: 36, arm: 331}
+    since_gki: '5.4'
+    entry: {arm64: sys_symlinkat, arm: sys_symlinkat}
+    args: [const char __user * oldname, int newdfd, const char __user * newname]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [symlinkat]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  umask:
+    nr: {arm64: 166, arm: 60}
+    since_gki: '5.4'
+    entry: {arm64: sys_umask, arm: sys_umask}
+    args: [int mask]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [umask]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  unlink:
+    nr: {arm: 10}
+    since_gki: '5.4'
+    entry: {arm: sys_unlink}
+    args: [const char __user *pathname]
+    android: {arm: allow/block}
+    andy: {mode: native}
+    superseded_by: unlinkat
+    review: derived
+    evidence: designed
+  unlinkat:
+    nr: {arm64: 35, arm: 328}
+    since_gki: '5.4'
+    entry: {arm64: sys_unlinkat, arm: sys_unlinkat}
+    args: [int dfd, const char __user * pathname, int flag]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [unlinkat]
+    andy: {mode: native}
+    review: derived
+    evidence: designed

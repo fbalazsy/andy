@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/spawn.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <spawn.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: spawn.h
+functions:
+  posix_spawn:
+    via: libc-composite
+    syscalls: [clone, execve]
+    review: derived
+  posix_spawn_file_actions_addclose: {via: userspace, review: derived}
+  posix_spawn_file_actions_adddup2: {via: userspace, review: derived}
+  posix_spawn_file_actions_addopen: {via: userspace, review: derived}
+  posix_spawn_file_actions_destroy: {via: userspace, review: derived}
+  posix_spawn_file_actions_init: {via: userspace, review: derived}
+  posix_spawnattr_destroy: {via: userspace, review: derived}
+  posix_spawnattr_getflags: {via: userspace, review: derived}
+  posix_spawnattr_getpgroup: {via: userspace, review: derived}
+  posix_spawnattr_getschedparam: {via: userspace, review: derived}
+  posix_spawnattr_getschedpolicy: {via: userspace, review: derived}
+  posix_spawnattr_init: {via: userspace, review: derived}
+  posix_spawnattr_setflags: {via: userspace, review: derived}
+  posix_spawnattr_setpgroup: {via: userspace, review: derived}
+  posix_spawnattr_setschedpolicy: {via: userspace, review: derived}
+  posix_spawnp:
+    via: libc-composite
+    syscalls: [clone, execve]
+    review: derived

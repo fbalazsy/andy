@@ -17,13 +17,13 @@ Because modern Android 12–16+ phones share ARM64 Project Treble and GKI, `andy
 
 | Subsystem | Host → Linux Transport | Standard Linux Interface |
 |---|---|---|
-| **Container & EAS** | `andy-linuxd` (`CLONE_NEWNS` + `pivot_root`, `top-app` `uclamp`, `cgroup.freeze=1`) | Standard ARM64 FHS userspace (`UID 10500`), zero `su` |
-| **120 Hz Display & Touch** | `AndySurfaceHost` (`libwayland-server`, `/dev/dma_heap/system` → `VkImage`, 240 Hz touch) | `zwp_linux_dmabuf_v1`, `xdg_shell`, `wl_seat` (`~750 µs` p50 @ 120 Hz) |
-| **Capability Broker** | `AndyBridge` (`AF_UNIX` `/run/andy/mcp.sock`, `SO_PEERCRED` + SELinux MAC) | Local JSON-RPC + event stream; KeyMint TEE ECDSA P-256 Tier-2 gate |
+| **Container & EAS** | `andy-supervisor` (`CLONE_NEWNS` + `pivot_root`, `top-app` `uclamp`, `cgroup.freeze=1`) | Standard ARM64 FHS userspace (`UID 10500`), zero `su` |
+| **120 Hz Display & Touch** | `AndySurface` (`libwayland-server`, `/dev/dma_heap/system` → `VkImage`, 240 Hz touch) | `zwp_linux_dmabuf_v1`, `xdg_shell`, `wl_seat` (`~750 µs` p50 @ 120 Hz) |
+| **Capability Broker** | `AndyFramework` (`AF_UNIX` `/run/andy/org.andy.Framework`, `SO_PEERCRED` + SELinux MAC) | Varlink (`org.andy.*`) + event stream; KeyMint TEE ECDSA P-256 confirmation |
 | **System & Telephony D-Bus** | Single-threaded static musl `andyd` (0 polling timers) + headless `ROLE_DIALER` | `UPower`, `NetworkManager`, `BlueZ`, `ModemManager1`, `CallAudio`, `SensorProxy`, `login1`, `Notifications` |
 | **Android App Windows** | `AndyVirtualWindowManager` (`VirtualDisplay` `flags=0x54d` → `wl_shm_pool` + `uinput`) | `andy-app-window` (`xdg_toplevel`, `zwp_text_input_v3` IME, VSYNC backpressure) |
 | **Camera2 & Audio** | `AndyCamera2Bridge` (`OMCA` seqlock `memfd`) & `AndyAudioFifoBridge` | `libcamera` (`PipelineHandlerAndy`) & `PipeWire` ↔ `AAudio` |
-| **Biometric Auth** | `Tier2BiometricApprovalActivity` (KeyMint TEE / UDFPS) | `pam_andy.so` (`/etc/pam.d/andy-auth`) + `org.freedesktop.secrets` |
+| **Biometric Auth** | `BiometricConfirmActivity` (KeyMint TEE / UDFPS) | `pam_andy.so` (`/etc/pam.d/andy-auth`) + `org.freedesktop.secrets` |
 | **Multi-SoC GPU / pKVM** | `andy-universal` (`Turnip KGSL`, `venus-gate` Mali proxy, AVF `AF_VSOCK` `SCM_RIGHTS`) | Native Vulkan/OpenGL across Snapdragon, Mali, Exynos, Dimensity & Tensor |
 
 Deep dives: [docs/architecture.md](docs/architecture.md) · [docs/universal-backends.md](docs/universal-backends.md) · [docs/security-model.md](docs/security-model.md) · [docs/supported-devices.md](docs/supported-devices.md)
@@ -33,9 +33,10 @@ Deep dives: [docs/architecture.md](docs/architecture.md) · [docs/universal-back
 ## Repository Layout
 
 ```text
-android-bridge/       Priv-app capability broker, VirtualDisplay/IME/Camera2/AAudio/Telephony bridges, SELinux policy
-surface-host/     C++20 / NDK Vulkan 120 Hz Wayland server (zwp_linux_dmabuf_v1, xdg-shell, wl_touch)
-linuxd/           CLONE_NEWNS + pivot_root supervisor, PAM module (pam_andy.so), KGSL EGL/Vulkan shim
+spec/             Single-source YAML specifications (naming, org.andy.* Varlink interfaces, D-Bus projections, syscall/POSIX/ioctl bindings)
+framework/        Priv-app capability broker (`AndyFramework`), VirtualDisplay/IME/Camera2/AAudio/Telephony bridges, SELinux policy
+surface/          C++20 / NDK Vulkan 120 Hz Wayland server (`AndySurface`: zwp_linux_dmabuf_v1, xdg-shell, wl_touch)
+supervisor/       CLONE_NEWNS + pivot_root supervisor (`andy-supervisor`), PAM module (pam_andy.so), KGSL EGL/Vulkan shim
 userland/       Static ARM64 musl `andy` / `andyd` D-Bus daemon, `andy-app-window`, PipeWire & libcamera
 backends/         `andy-universal`: 4-tier GPU selector, `venus-gate` Mali proxy, AVF AF_VSOCK SCM_RIGHTS bridge
 patches/          Upstream userland patches (Aquamarine `/dev/dma_heap/system` allocator, libcamera PipelineHandlerAndy)

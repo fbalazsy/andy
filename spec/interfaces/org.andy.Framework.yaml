@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Framework.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Framework service and errors common to every interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  The framework component listens on the Varlink socket
+  `<runtime>/org.andy.Framework` (spec/naming.yaml) and serves every
+  org.andy interface on it, together with the standard org.varlink.service
+  interface (GetInfo, GetInterfaceDescription).
+
+  Peers are authenticated with SO_PEERCRED: only the supervisor uid and the
+  session uid are accepted. Every call is appended to the audit log
+  (org.andy.System.TailAudit) before it is executed.
+
+  Methods with `status: planned` fail with NotImplemented. Methods with
+  `authorization: confirm` fail with ConfirmationRequired unless the call
+  carries a confirmation token from org.andy.Auth.Confirm.
+interface: org.andy.Framework
+version: 1
+android: [android.app.Service, android.net.LocalServerSocket]
+types:
+  InterfaceInfo:
+    fields: {name: string, version: int, methods: '[]string'}
+methods:
+  GetInterfaces:
+    description: Returns every org.andy interface served, with its version and the methods implemented in this build.
+    returns: {interfaces: '[]InterfaceInfo'}
+    authorization: none
+    status: implemented
+errors:
+  NotImplemented:
+    description: The method is part of the contract but not served by this build.
+    fields: {method: string}
+  PermissionDenied:
+    description: The peer is not the supervisor or the session user, or the platform refused the operation.
+    fields: {reason: string}
+  ConfirmationRequired:
+    description: The method needs a user confirmation token (org.andy.Auth.Confirm).
+  ProtectedPackage:
+    description: The operation touches a package listed in spec/policy.yaml protected_packages.
+    fields: {package: string}
+  Unavailable:
+    description: The hardware or Android service backing the method is not present on this device.
+    fields: {service: string}

@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Telephony.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Cellular modem, voice calls and SMS
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Telephony as provided by the Android telephony stack (one active subscription).
+  andyd projects it onto ModemManager so that Linux dialers, SMS clients and
+  status bars work unmodified.
+interface: org.andy.Telephony
+version: 1
+android: [android.telephony.TelephonyManager, android.telephony.SubscriptionManager, android.telephony.SmsManager, android.telecom.TelecomManager,
+  android.telecom.InCallService, android.provider.Telephony]
+linux:
+  - {kind: dbus, name: org.freedesktop.ModemManager1, standard: ModemManager 1.24}
+  - {kind: dbus, name: org.mobian_project.CallAudio, standard: callaudiod 0.1}
+types:
+  RegistrationState:
+    enum: [idle, home, searching, denied, unknown, roaming]
+  CallState:
+    enum: [unknown, dialing, ringing_out, ringing_in, active, held, waiting, terminated]
+  CallDirection:
+    enum: [incoming, outgoing]
+  Call:
+    fields: {id: int, number: string, direction: CallDirection, state: CallState, startedUsec: '?int'}
+  ModemState:
+    fields: {present: bool, simReady: bool, operatorName: string, operatorCode: string, registration: RegistrationState,
+      accessTechnology: string, signalQuality: int, mobileData: bool, dataRoaming: bool, airplaneMode: bool, ownNumber: '?string',
+      imei: '?string', calls: '[]Call'}
+  Sms:
+    fields: {id: int, number: string, text: string, timestampUsec: int, incoming: bool}
+  Event:
+    fields: {modem: '?ModemState', sms: '?Sms'}
+  SimSlot:
+    fields: {slotIndex: int, subId: int, active: bool, simState: string, esim: bool, operatorName: string, iccid: '?string', emergencyNumbers: '[]string'}
+  ImsState:
+    fields: {registered: bool, volteEnabled: bool, vowifiEnabled: bool, vonrEnabled: bool, smsOverIms: bool}
+  SignalMetrics:
+    fields: {dbm: int, rsrp: '?int', rsrq: '?int', snr: '?int'}
+  NetworkOperator:
+    fields: {operatorCode: string, operatorName: string, available: bool, current: bool}
+  Apn:
+    fields: {id: int, name: string, apn: string, protocol: string, active: bool}
+methods:
+  GetState:
+    description: Returns the modem, registration, data and call state.
+    returns: {state: ModemState}
+    android:
+      api: [android.telephony.TelephonyManager#getServiceState, android.telephony.TelephonyManager#getSignalStrength, android.telephony.TelephonyManager#isDataEnabled,
+        android.telecom.TelecomManager#isInCall]
+      permission: [android.permission.READ_PRIVILEGED_PHONE_STATE]
+    authorization: none
+    status: implemented
+    replaces: phone.modem.status
+  SetMobileData:
+    description: Enables or disables mobile data on the default data subscription.
+    parameters: {enabled: bool}
+    android:
+      api: [android.telephony.TelephonyManager#setDataEnabledForReason]
+      permission: [android.permission.MODIFY_PHONE_STATE]
+    authorization: none
+    status: implemented
+    replaces: phone.modem.data_set
+  SetDataRoaming:
+    description: Allows or forbids data while roaming.
+    parameters: {enabled: bool}
+    android:
+      api: [android.telephony.TelephonyManager#setDataRoamingEnabled]
+      permission: [android.permission.MODIFY_PHONE_STATE]
+    authorization: none
+    status: implemented
+    replaces: phone.modem.roaming_set
+  SetAirplaneMode:
+    description: Switches all radios off or back on.
+    parameters: {enabled: bool}
+    android:
+      api: [android.net.ConnectivityManager#setAirplaneMode]
+      permission: [android.permission.NETWORK_SETTINGS]
+    authorization: none
+    status: implemented
+    replaces: phone.airplane.set
+  Dial:
+    description: Places an outgoing voice call.
+    parameters: {number: string}
+    returns: {call: Call}
+    errors: [NoService, InvalidNumber]
+    android:
+      api: [android.telecom.TelecomManager#placeCall]
+      permission: [android.permission.CALL_PRIVILEGED]
+    authorization: none
+    status: implemented
+    replaces: phone.call.place
+  Answer:
+    description: Answers the ringing call.
+    errors: [NoSuchCall]
+    android:
+      api: [android.telecom.Call#answer]
+    authorization: none
+    status: implemented
+    replaces: phone.call.answer
+  HangUp:
+    description: Ends every active, held and ringing call.
+    android:
+      api: [android.telecom.Call#disconnect]
+    authorization: none
+    status: implemented
+    replaces: phone.call.hangup
+  SetCallAudio:
+    description: Sets microphone mute and speakerphone routing for the active call.
+    parameters: {muted: '?bool', speaker: '?bool'}
+    android:
+      api: [android.telecom.InCallService#setMuted, android.telecom.InCallService#setAudioRoute]
+    authorization: none
+    status: implemented
+    replaces: phone.call.audio
+  SendDtmf:
+    description: Plays DTMF tones on the active call.
+    parameters: {digits: string}
+    errors: [NoSuchCall]
+    android:
+      api: [android.telecom.Call#playDtmfTone, android.telecom.Call#stopDtmfTone]
+    authorization: none
+    status: implemented
+    replaces: phone.call.dtmf
+  SendSms:
+    description: Sends a text message (multipart when needed).
+    parameters: {number: string, text: string}
+    returns: {sms: Sms}
+    errors: [NoService]
+    android:
+      api: [android.telephony.SmsManager#sendMultipartTextMessage]
+      permission: [android.permission.SEND_SMS]
+    authorization: none
+    status: implemented
+    replaces: phone.sms.send
+  ListSms:
+    description: Returns the most recent messages from the SMS provider, newest first.
+    parameters: {limit: '?int'}
+    returns: {messages: '[]Sms'}
+    android:
+      api: [android.provider.Telephony.Sms#CONTENT_URI]
+      permission: [android.permission.READ_SMS]
+    authorization: none
+    status: implemented
+    replaces: phone.sms.list
+  Monitor:
+    description: Streams state changes. The first reply carries the current state, every further reply one change.
+    returns: {event: Event}
+    streaming: true
+    android:
+      api: [android.telephony.TelephonyCallback, android.telecom.InCallService, android.provider.Telephony.Sms.Intents#SMS_RECEIVED_ACTION]
+    authorization: none
+    status: implemented
+  GetSmsDiagnostics: {description: Debug dump of SIM message storage., authorization: none, status: deprecated, replaces: phone.sms.diag}
+  ListSims:
+    description: Lists physical and eSIM subscription slots with emergency number tables.
+    returns: {sims: '[]SimSlot', defaultVoiceSubId: int, defaultSmsSubId: int, defaultDataSubId: int}
+    android:
+      api: [android.telephony.SubscriptionManager#getActiveSubscriptionInfoList]
+      permission: [android.permission.READ_PHONE_STATE]
+    authorization: none
+    status: planned
+  SetDefaultSub:
+    description: Sets default voice, SMS or mobile-data SIM subscription ID.
+    parameters: {kind: '(voice, sms, data)', subId: int}
+    android:
+      api: [android.telephony.SubscriptionManager#setDefaultDataSubId]
+      permission: [android.permission.MODIFY_PHONE_STATE]
+    authorization: none
+    status: planned
+  UnlockSimPin:
+    description: Unlocks a SIM slot with a PIN code.
+    parameters: {slotIndex: int, pin: string}
+    returns: {remainingRetries: int}
+    android:
+      api: [android.telephony.TelephonyManager#supplyIccLockPin]
+      permission: [android.permission.MODIFY_PHONE_STATE]
+    authorization: confirm
+    status: planned
+  GetImsState:
+    description: Returns IMS registration and VoLTE/VoWiFi/VoNR capability state.
+    parameters: {subId: '?int'}
+    returns: {ims: ImsState}
+    android:
+      api: [android.telephony.ims.ImsMmTelManager]
+      permission: [android.permission.READ_PRIVILEGED_PHONE_STATE]
+    authorization: none
+    status: planned
+  SetPreferredNetworkMode:
+    description: Sets the preferred cellular radio generation (e.g. nr_lte, lte, wcdma, gsm).
+    parameters: {subId: '?int', mode: string}
+    android:
+      api: [android.telephony.TelephonyManager#setAllowedNetworkTypesForReason]
+      permission: [android.permission.MODIFY_PHONE_STATE]
+    authorization: none
+    status: planned
+  HoldCall:
+    description: Places an active call on hold or resumes a held call.
+    parameters: {id: int, held: bool}
+    errors: [NoSuchCall]
+    android:
+      api: [android.telecom.Call#hold, android.telecom.Call#unhold]
+    authorization: none
+    status: planned
+  MergeCalls:
+    description: Merges active and held calls into a multiparty conference.
+    parameters: {id: int}
+    errors: [NoSuchCall]
+    android:
+      api: [android.telecom.Call#conference]
+    authorization: none
+    status: planned
+  GetSignalMetrics:
+    description: Returns detailed cellular RF signal strength metrics (dBm, RSRP, RSRQ, SNR).
+    parameters: {subId: '?int'}
+    returns: {signal: SignalMetrics}
+    android:
+      api: [android.telephony.TelephonyManager#getSignalStrength]
+      permission: [android.permission.READ_PHONE_STATE]
+    authorization: none
+    status: planned
+  ScanNetworks:
+    description: Scans for available cellular network operators.
+    parameters: {subId: '?int'}
+    returns: {operators: '[]NetworkOperator'}
+    android:
+      api: [android.telephony.TelephonyManager#requestNetworkScan]
+      permission: [android.permission.MODIFY_PHONE_STATE]
+    authorization: none
+    status: planned
+  SendUssd:
+    description: Sends a USSD network request and returns the carrier response text.
+    parameters: {code: string, subId: '?int'}
+    returns: {response: string}
+    android:
+      api: [android.telephony.TelephonyManager#sendUssdRequest]
+      permission: [android.permission.CALL_PHONE]
+    authorization: confirm
+    status: planned
+  DeleteSms:
+    description: Deletes an SMS message from Android TelephonyProvider storage.
+    parameters: {id: int}
+    android:
+      api: [android.content.ContentResolver#delete]
+      permission: [android.permission.WRITE_SMS]
+    authorization: none
+    status: planned
+  ListApns:
+    description: Lists configured cellular Access Point Names for a subscription.
+    parameters: {subId: '?int'}
+    returns: {apns: '[]Apn'}
+    android:
+      api: [android.provider.Telephony.Carriers]
+      permission: [android.permission.READ_PRIVILEGED_PHONE_STATE]
+    authorization: none
+    status: planned
+errors:
+  NoService: {description: No registered network or no active subscription.}
+  InvalidNumber: {description: The number cannot be dialled.}
+  NoSuchCall: {description: There is no call in a state the method applies to.}

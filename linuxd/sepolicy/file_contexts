@@ -1,8 +1,0 @@
-# SELinux file_contexts for andy-linuxd (system_ext/private/sepolicy)
-
-/system_ext/bin/andy-linuxd          u:object_r:andy_linuxd_exec:s0
-/data/andy(/.*)?                     u:object_r:andy_data_file:s0
-/data/andy/run(/.*)?                 u:object_r:andy_run_file:s0
-/data/andy/run/linuxd\.sock          u:object_r:andy_linuxd_sock_file:s0
-/run/andy(/.*)?                      u:object_r:andy_run_file:s0
-/run/andy/linuxd\.sock               u:object_r:andy_linuxd_sock_file:s0

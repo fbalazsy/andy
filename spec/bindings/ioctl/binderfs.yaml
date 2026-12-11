@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/binderfs.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: binderfs control device ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  binderfs control device: every command of the upstream UAPI header and its andy contract.
+family: binderfs
+device: /dev/binderfs/binder-control
+commands:
+  BINDER_CTL_ADD:
+    kind: ioctl
+    dir: readwrite
+    type: '''b'''
+    nr: '1'
+    arg: struct binderfs_device
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: Absent from the session /dev; the supervisor creates
+        no binder devices for the session.}
+    review: derived

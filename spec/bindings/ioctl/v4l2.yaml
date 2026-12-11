@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/v4l2.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: Video4Linux2 (V4L2) camera and M2M codec ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  V4L2 character devices (/dev/video*). Camera ISP nodes are owned by the
+  Android camera service and exposed to Linux via libcamera (PipelineHandlerAndy)
+  and org.andy.Camera. Hardware M2M video codec nodes are mediated by the host
+  media codec service.
+family: v4l2
+device: /dev/video*
+commands:
+  VIDIOC_QUERYCAP:
+    kind: ioctl
+    dir: read
+    type: "'V'"
+    nr: '0'
+    arg: struct v4l2_capability
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Camera.List], note: Camera devices are mediated through libcamera and org.andy.Camera.}
+    review: curated
+  VIDIOC_ENUM_FMT:
+    kind: ioctl
+    dir: readwrite
+    type: "'V'"
+    nr: '2'
+    arg: struct v4l2_fmtdesc
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Camera.List], note: Supported pixel formats are advertised by org.andy.Camera.List.}
+    review: curated
+  VIDIOC_S_FMT:
+    kind: ioctl
+    dir: readwrite
+    type: "'V'"
+    nr: '5'
+    arg: struct v4l2_format
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Camera.OpenStream], note: Stream negotiation goes through org.andy.Camera.OpenStream.}
+    review: curated
+  VIDIOC_REQBUFS:
+    kind: ioctl
+    dir: readwrite
+    type: "'V'"
+    nr: '8'
+    arg: struct v4l2_requestbuffers
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Camera.OpenStream], note: Zero-copy dma-buf buffers are allocated by the host camera/media pipeline.}
+    review: curated
+  VIDIOC_QBUF:
+    kind: ioctl
+    dir: readwrite
+    type: "'V'"
+    nr: '15'
+    arg: struct v4l2_buffer
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Camera.OpenStream], note: Frame buffer queueing is handled over the stream ring / dma-buf fd channel.}
+    review: curated
+  VIDIOC_DQBUF:
+    kind: ioctl
+    dir: readwrite
+    type: "'V'"
+    nr: '17'
+    arg: struct v4l2_buffer
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Camera.OpenStream], note: Frame delivery is synchronized via the camera stream ring.}
+    review: curated
+  VIDIOC_STREAMON:
+    kind: ioctl
+    dir: write
+    type: "'V'"
+    nr: '18'
+    arg: int
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Camera.OpenStream], note: Camera capture sessions respect Android foreground and privacy policy.}
+    review: curated
+  VIDIOC_STREAMOFF:
+    kind: ioctl
+    dir: write
+    type: "'V'"
+    nr: '19'
+    arg: int
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Camera.OpenStream], note: Stops the mediated camera stream.}
+    review: curated

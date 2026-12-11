@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+$schema: https://json-schema.org/draft/2020-12/schema
+title: andy ioctl family binding
+description: |
+  One file per Android-relevant UAPI ioctl family. Every command defined by
+  the pinned upstream header must appear.
+allOf: [{$ref: "common.schema.yaml#/$defs/header"}]
+required: [family, device, commands]
+unevaluatedProperties: false
+properties:
+  $id: true
+  $schema: true
+  title: true
+  maintainers: true
+  description: true
+  family: {type: string}
+  device: {type: string}
+  commands:
+    type: object
+    propertyNames: {pattern: "^[A-Z][A-Z0-9_]*$"}
+    additionalProperties:
+      type: object
+      required: [kind, dir, type, nr, andy, review]
+      additionalProperties: false
+      properties:
+        kind: {enum: [ioctl, protocol-command, protocol-reply]}
+        dir: {enum: [none, read, write, readwrite]}
+        type: {type: string}
+        nr: {type: string}
+        arg: {type: string}
+        andy: {$ref: "common.schema.yaml#/$defs/policy"}
+        review: {$ref: "common.schema.yaml#/$defs/review"}

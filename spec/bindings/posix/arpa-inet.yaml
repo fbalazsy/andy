@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/arpa-inet.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <arpa/inet.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: arpa/inet.h
+functions:
+  htonl: {via: userspace, review: derived}
+  htons: {via: userspace, review: derived}
+  inet_addr: {via: userspace, review: derived}
+  inet_ntoa: {via: userspace, review: derived}
+  inet_ntop: {via: userspace, review: derived}
+  inet_pton: {via: userspace, review: derived}
+  ntohl: {via: userspace, review: derived}
+  ntohs: {via: userspace, review: derived}

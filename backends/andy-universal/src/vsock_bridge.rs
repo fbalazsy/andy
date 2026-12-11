@@ -33,10 +33,10 @@ const PKT_EOF: u8 = 4;
 const PAGE_CHUNK: usize = 4096;
 const OMCA_MAGIC_LE: u32 = 0x4F4D_4341;
 
-/// Canonical `andy` runtime channels bridged between Android Host and AVF/pKVM Guest.
+/// Runtime directory sockets bridged between the Android host and an AVF/pKVM guest.
 pub const DEFAULT_CHANNELS: &[&str] = &[
-    "mcp.sock",
-    "linuxd.sock",
+    "org.andy.Framework",
+    "org.andy.Supervisor",
     "camera.sock",
     "wayland-0",
     "aaudio.sock",
@@ -655,7 +655,7 @@ fn read_channel_handshake(stream: &mut RawStream) -> io::Result<String> {
 }
 
 /// Runs on the **Android Host**: accepts `AF_VSOCK` connections from the AVF/pKVM Guest VM
-/// and connects each one to `<host_run_dir>/<channel>` (`/data/andy/run/{mcp.sock,wayland-0,camera.sock,...}`).
+/// and connects each one to `<host_run_dir>/<channel>` (`/data/andy/run/{org.andy.Framework,wayland-0,camera.sock,...}`).
 pub fn run_vsock_host_daemon(
     host_run_dir: PathBuf,
     transport: BridgeTransport,
@@ -690,7 +690,7 @@ pub fn run_vsock_host_daemon(
     Ok(())
 }
 
-/// Runs inside the **AVF / pKVM Guest VM**: exposes `/run/andy/{mcp.sock,linuxd.sock,camera.sock,wayland-0,aaudio.sock}`
+/// Runs inside the **AVF / pKVM Guest VM**: exposes `/run/andy/{org.andy.Framework,org.andy.Supervisor,camera.sock,wayland-0,aaudio.sock}`
 /// as real `AF_UNIX` sockets (with `SO_PEERCRED` UID check) and tunnels each accepted client
 /// across `AF_VSOCK` (`VMADDR_CID_HOST:7300`) to the Android Host.
 pub fn run_vsock_guest_daemon(
@@ -760,7 +760,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bridges_mcp_rpc_wayland_shm_and_omca_camera_ring_with_scm_rights() {
+    fn bridges_varlink_wayland_shm_and_omca_camera_ring_with_scm_rights() {
         let root = PathBuf::from(format!("/tmp/andy-vsock-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let host_dir = root.join("host-run");
@@ -774,17 +774,21 @@ mod tests {
         };
         let stop = Arc::new(AtomicBool::new(false));
 
-        // 1. Mock Host `mcp.sock`, `camera.sock` (`OMCA` memfd ring), and `wayland-0` (`SCM_RIGHTS` keymap + `wl_shm`).
-        let host_mcp = UnixListener::bind(host_dir.join("mcp.sock")).unwrap();
+        // 1. Mock host `org.andy.Framework` (Varlink), `camera.sock` (`OMCA` memfd ring) and
+        //    `wayland-0` (`SCM_RIGHTS` keymap + `wl_shm`).
+        let host_fw = UnixListener::bind(host_dir.join("org.andy.Framework")).unwrap();
         let host_cam = UnixListener::bind(host_dir.join("camera.sock")).unwrap();
         let host_wl = UnixListener::bind(host_dir.join("wayland-0")).unwrap();
 
-        let mcp_srv = thread::spawn(move || {
-            let (mut s, _) = host_mcp.accept().unwrap();
+        let fw_srv = thread::spawn(move || {
+            let (mut s, _) = host_fw.accept().unwrap();
             let mut req = [0u8; 128];
             let n = s.read(&mut req).unwrap();
-            assert!(std::str::from_utf8(&req[..n]).unwrap().contains("phone.status"));
-            s.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n")
+            assert_eq!(
+                &req[..n],
+                b"{\"method\":\"org.varlink.service.GetInfo\",\"parameters\":{}}\0"
+            );
+            s.write_all(b"{\"parameters\":{\"product\":\"andy-framework\"}}\0")
                 .unwrap();
         });
 
@@ -886,20 +890,22 @@ mod tests {
         let my_uid = unsafe { libc::geteuid() as u32 };
         let guest_handles = run_vsock_guest_daemon(
             guest_dir.clone(),
-            vec!["mcp.sock".into(), "camera.sock".into(), "wayland-0".into()],
+            vec!["org.andy.Framework".into(), "camera.sock".into(), "wayland-0".into()],
             transport.clone(),
             HashSet::from([my_uid]),
             Arc::clone(&stop),
         )
         .unwrap();
 
-        // 3a. Verify Guest `mcp.sock`
+        // 3a. Varlink call through the guest `org.andy.Framework` socket.
         {
-            let mut gs = UnixStream::connect(guest_dir.join("mcp.sock")).unwrap();
-            gs.write_all(b"{\"method\":\"phone.status\"}\n").unwrap();
+            let mut gs = UnixStream::connect(guest_dir.join("org.andy.Framework")).unwrap();
+            gs.write_all(b"{\"method\":\"org.varlink.service.GetInfo\",\"parameters\":{}}\0")
+                .unwrap();
             let mut rep = [0u8; 128];
             let n = gs.read(&mut rep).unwrap();
-            assert!(std::str::from_utf8(&rep[..n]).unwrap().contains("\"ok\":true"));
+            assert!(rep[..n].ends_with(b"\0"));
+            assert!(std::str::from_utf8(&rep[..n]).unwrap().contains("\"product\""));
         }
 
         // 3b. Verify Guest `camera.sock` live OMCA `SCM_RIGHTS` memfd ring sync!
@@ -987,13 +993,13 @@ mod tests {
             }
         }
 
-        mcp_srv.join().unwrap();
+        fw_srv.join().unwrap();
         cam_srv.join().unwrap();
         wl_srv.join().unwrap();
 
         stop.store(true, Ordering::Release);
         let _ = connect_transport(&transport);
-        for ch in ["mcp.sock", "camera.sock", "wayland-0"] {
+        for ch in ["org.andy.Framework", "camera.sock", "wayland-0"] {
             let _ = UnixStream::connect(guest_dir.join(ch));
         }
         host_bridge.join().unwrap();

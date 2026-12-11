@@ -1,0 +1,283 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/time.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Clocks, timers and sleeping system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Clocks, timers and sleeping as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: time
+syscalls:
+  clock_getres:
+    nr: {arm64: 114, arm: 264}
+    since_gki: '5.4'
+    entry: {arm64: sys_clock_getres, arm: sys_clock_getres_time32}
+    args: [clockid_t which_clock, struct __kernel_timespec __user *tp]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__clock_getres]
+    andy: {mode: native}
+    y2038: clock_getres_time64
+    review: derived
+    evidence: designed
+  clock_getres_time64:
+    nr: {arm: 406}
+    since_gki: '5.4'
+    entry: {arm: sys_clock_getres}
+    args: [clockid_t which_clock, struct __kernel_timespec __user *tp]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  clock_gettime:
+    nr: {arm64: 113, arm: 263}
+    since_gki: '5.4'
+    entry: {arm64: sys_clock_gettime, arm: sys_clock_gettime32}
+    args: [clockid_t which_clock, struct __kernel_timespec __user *tp]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__clock_gettime]
+    andy: {mode: native}
+    y2038: clock_gettime64
+    review: derived
+    evidence: designed
+  clock_gettime64:
+    nr: {arm: 403}
+    since_gki: '5.4'
+    entry: {arm: sys_clock_gettime}
+    args: [clockid_t which_clock, struct __kernel_timespec __user *tp]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  clock_nanosleep:
+    nr: {arm64: 115, arm: 265}
+    since_gki: '5.4'
+    entry: {arm64: sys_clock_nanosleep, arm: sys_clock_nanosleep_time32}
+    args: [clockid_t which_clock, int flags, const struct __kernel_timespec __user *rqtp, struct __kernel_timespec __user
+        *rmtp]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__clock_nanosleep]
+    andy: {mode: native}
+    y2038: clock_nanosleep_time64
+    review: derived
+    evidence: designed
+  clock_nanosleep_time64:
+    nr: {arm: 407}
+    since_gki: '5.4'
+    entry: {arm: sys_clock_nanosleep}
+    args: [clockid_t which_clock, int flags, const struct __kernel_timespec __user *rqtp, struct __kernel_timespec __user
+        *rmtp]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  futimesat:
+    nr: {arm: 326}
+    since_gki: '5.4'
+    entry: {arm: sys_futimesat_time32}
+    args: [unsigned int dfd, const char __user *filename, struct old_timeval32 __user *t]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: utimensat
+    review: derived
+    evidence: designed
+  getitimer:
+    nr: {arm64: 102, arm: 105}
+    since_gki: '5.4'
+    entry: {arm64: sys_getitimer, arm: compat_sys_getitimer}
+    args: [int which, struct __kernel_old_itimerval __user *value]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getitimer]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  gettimeofday:
+    nr: {arm64: 169, arm: 78}
+    since_gki: '5.4'
+    entry: {arm64: sys_gettimeofday, arm: compat_sys_gettimeofday}
+    args: [struct __kernel_old_timeval __user *tv, struct timezone __user *tz]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__gettimeofday]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  nanosleep:
+    nr: {arm64: 101, arm: 162}
+    since_gki: '5.4'
+    entry: {arm64: sys_nanosleep, arm: sys_nanosleep_time32}
+    args: [struct __kernel_timespec __user *rqtp, struct __kernel_timespec __user *rmtp]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [nanosleep]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  setitimer:
+    nr: {arm64: 103, arm: 104}
+    since_gki: '5.4'
+    entry: {arm64: sys_setitimer, arm: compat_sys_setitimer}
+    args: [int which, struct __kernel_old_itimerval __user *value, struct __kernel_old_itimerval __user *ovalue]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [setitimer]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  timer_create:
+    nr: {arm64: 107, arm: 257}
+    since_gki: '5.4'
+    entry: {arm64: sys_timer_create, arm: compat_sys_timer_create}
+    args: [clockid_t which_clock, struct sigevent __user *timer_event_spec, timer_t __user * created_timer_id]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__timer_create]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  timer_delete:
+    nr: {arm64: 111, arm: 261}
+    since_gki: '5.4'
+    entry: {arm64: sys_timer_delete, arm: sys_timer_delete}
+    args: [timer_t timer_id]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__timer_delete]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  timer_getoverrun:
+    nr: {arm64: 109, arm: 260}
+    since_gki: '5.4'
+    entry: {arm64: sys_timer_getoverrun, arm: sys_timer_getoverrun}
+    args: [timer_t timer_id]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__timer_getoverrun]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  timer_gettime:
+    nr: {arm64: 108, arm: 259}
+    since_gki: '5.4'
+    entry: {arm64: sys_timer_gettime, arm: sys_timer_gettime32}
+    args: [timer_t timer_id, struct __kernel_itimerspec __user *setting]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__timer_gettime]
+    andy: {mode: native}
+    y2038: timer_gettime64
+    review: derived
+    evidence: designed
+  timer_gettime64:
+    nr: {arm: 408}
+    since_gki: '5.4'
+    entry: {arm: sys_timer_gettime}
+    args: [timer_t timer_id, struct __kernel_itimerspec __user *setting]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  timer_settime:
+    nr: {arm64: 110, arm: 258}
+    since_gki: '5.4'
+    entry: {arm64: sys_timer_settime, arm: sys_timer_settime32}
+    args: [timer_t timer_id, int flags, const struct __kernel_itimerspec __user *new_setting, struct __kernel_itimerspec
+        __user *old_setting]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__timer_settime]
+    andy: {mode: native}
+    y2038: timer_settime64
+    review: derived
+    evidence: designed
+  timer_settime64:
+    nr: {arm: 409}
+    since_gki: '5.4'
+    entry: {arm: sys_timer_settime}
+    args: [timer_t timer_id, int flags, const struct __kernel_itimerspec __user *new_setting, struct __kernel_itimerspec
+        __user *old_setting]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  timerfd_create:
+    nr: {arm64: 85, arm: 350}
+    since_gki: '5.4'
+    entry: {arm64: sys_timerfd_create, arm: sys_timerfd_create}
+    args: [int clockid, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [timerfd_create]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  timerfd_gettime:
+    nr: {arm64: 87, arm: 354}
+    since_gki: '5.4'
+    entry: {arm64: sys_timerfd_gettime, arm: sys_timerfd_gettime32}
+    args: [int ufd, struct __kernel_itimerspec __user *otmr]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [timerfd_gettime]
+    andy: {mode: native}
+    y2038: timerfd_gettime64
+    review: derived
+    evidence: designed
+  timerfd_gettime64:
+    nr: {arm: 410}
+    since_gki: '5.4'
+    entry: {arm: sys_timerfd_gettime}
+    args: [int ufd, struct __kernel_itimerspec __user *otmr]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  timerfd_settime:
+    nr: {arm64: 86, arm: 353}
+    since_gki: '5.4'
+    entry: {arm64: sys_timerfd_settime, arm: sys_timerfd_settime32}
+    args: [int ufd, int flags, const struct __kernel_itimerspec __user *utmr, struct __kernel_itimerspec __user *otmr]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [timerfd_settime]
+    andy: {mode: native}
+    y2038: timerfd_settime64
+    review: derived
+    evidence: designed
+  timerfd_settime64:
+    nr: {arm: 411}
+    since_gki: '5.4'
+    entry: {arm: sys_timerfd_settime}
+    args: [int ufd, int flags, const struct __kernel_itimerspec __user *utmr, struct __kernel_itimerspec __user *otmr]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  utimensat:
+    nr: {arm64: 88, arm: 348}
+    since_gki: '5.4'
+    entry: {arm64: sys_utimensat, arm: sys_utimensat_time32}
+    args: [int dfd, const char __user *filename, struct __kernel_timespec __user *utimes, int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [utimensat]
+    andy: {mode: native}
+    y2038: utimensat_time64
+    review: derived
+    evidence: designed
+  utimensat_time64:
+    nr: {arm: 412}
+    since_gki: '5.4'
+    entry: {arm: sys_utimensat}
+    args: [int dfd, const char __user *filename, struct __kernel_timespec __user *utimes, int flags]
+    android: {arm: allow/allow}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  utimes:
+    nr: {arm: 269}
+    since_gki: '5.4'
+    entry: {arm: sys_utimes_time32}
+    args: [const char __user *filename, struct old_timeval32 __user *t]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: utimensat
+    review: derived
+    evidence: designed

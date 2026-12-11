@@ -1,0 +1,2 @@
+# AndySurface Wayland socket
+/data/andy/run/wayland-0          u:object_r:andy_surface_socket:s0

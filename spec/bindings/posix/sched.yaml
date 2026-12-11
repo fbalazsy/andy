@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/sched.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <sched.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: sched.h
+functions:
+  posix_spawnattr_setschedparam: {via: userspace, note: No kernel interaction in bionic/glibc (unreviewed classification).,
+    review: derived}
+  sched_get_priority_max:
+    via: direct
+    syscalls: [sched_get_priority_max]
+    review: derived
+  sched_get_priority_min:
+    via: direct
+    syscalls: [sched_get_priority_min]
+    review: derived
+  sched_getparam:
+    via: direct
+    syscalls: [sched_getparam]
+    review: derived
+  sched_getscheduler:
+    via: direct
+    syscalls: [sched_getscheduler]
+    review: derived
+  sched_rr_get_interval:
+    via: direct
+    syscalls: [sched_rr_get_interval]
+    review: derived
+  sched_setparam:
+    via: direct
+    syscalls: [sched_setparam]
+    review: derived
+  sched_setscheduler:
+    via: direct
+    syscalls: [sched_setscheduler]
+    review: derived
+  sched_yield:
+    via: direct
+    syscalls: [sched_yield]
+    review: derived

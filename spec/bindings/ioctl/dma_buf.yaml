@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/dma_buf.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: DMA-BUF objects ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  DMA-BUF objects: every command of the upstream UAPI header and its andy contract.
+family: dma_buf
+device: dma-buf fd
+commands:
+  DMA_BUF_IOCTL_SYNC:
+    kind: ioctl
+    dir: write
+    type: DMA_BUF_BASE
+    nr: '0'
+    arg: struct dma_buf_sync
+    andy: {mode: native, note: Operates on dma-buf fds received from the display path or dma_heap.}
+    review: derived
+  DMA_BUF_SET_NAME:
+    kind: ioctl
+    dir: write
+    type: DMA_BUF_BASE
+    nr: '1'
+    arg: const char *
+    andy: {mode: native, note: Operates on dma-buf fds received from the display path or dma_heap.}
+    review: derived
+  DMA_BUF_SET_NAME_A:
+    kind: ioctl
+    dir: write
+    type: DMA_BUF_BASE
+    nr: '1'
+    arg: __u32
+    andy: {mode: native, note: Operates on dma-buf fds received from the display path or dma_heap.}
+    review: derived
+  DMA_BUF_SET_NAME_B:
+    kind: ioctl
+    dir: write
+    type: DMA_BUF_BASE
+    nr: '1'
+    arg: __u64
+    andy: {mode: native, note: Operates on dma-buf fds received from the display path or dma_heap.}
+    review: derived
+  DMA_BUF_IOCTL_EXPORT_SYNC_FILE:
+    kind: ioctl
+    dir: readwrite
+    type: DMA_BUF_BASE
+    nr: '2'
+    arg: struct dma_buf_export_sync_file
+    andy: {mode: native, note: Operates on dma-buf fds received from the display path or dma_heap.}
+    review: derived
+  DMA_BUF_IOCTL_IMPORT_SYNC_FILE:
+    kind: ioctl
+    dir: write
+    type: DMA_BUF_BASE
+    nr: '3'
+    arg: struct dma_buf_import_sync_file
+    andy: {mode: native, note: Operates on dma-buf fds received from the display path or dma_heap.}
+    review: derived

@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Usb.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: USB Type-C ports and gadget functions
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  USB Type-C port role status, DisplayPort Alt-Mode visibility and USB gadget
+  function control via Android UsbManager.
+interface: org.andy.Usb
+version: 1
+android:
+  - android.hardware.usb.UsbManager
+  - android.hardware.usb.UsbPort
+linux:
+  - {kind: kernel, name: /sys/class/typec, standard: Linux Type-C class ABI}
+types:
+  DataRole:
+    enum: [none, host, device]
+  PowerRole:
+    enum: [none, source, sink]
+  GadgetFunction:
+    enum: [none, mtp, ptp, rndis, ncm, midi, uvc]
+  Port:
+    fields:
+      id: string
+      connected: bool
+      dataRole: DataRole
+      powerRole: PowerRole
+      moistureDetected: bool
+      displayPortAltMode: bool
+  Event:
+    fields:
+      ports: '[]Port'
+      functions: '[]GadgetFunction'
+methods:
+  GetPorts:
+    description: Lists USB ports and their current data, power and Alt-Mode state.
+    returns: {ports: '[]Port'}
+    android:
+      api: [android.hardware.usb.UsbManager#getPorts]
+      permission: [android.permission.MANAGE_USB]
+    authorization: none
+    status: planned
+  SetPortRole:
+    description: Requests a USB Type-C data or power role switch on a port.
+    parameters: {portId: string, dataRole: '?DataRole', powerRole: '?PowerRole'}
+    android:
+      api: [android.hardware.usb.UsbPort#setRoles]
+      permission: [android.permission.MANAGE_USB]
+    authorization: none
+    status: planned
+  GetGadgetFunctions:
+    description: Returns the active USB gadget functions when operating in device role.
+    returns: {functions: '[]GadgetFunction'}
+    android:
+      api: [android.hardware.usb.UsbManager#getCurrentFunctions]
+      permission: [android.permission.MANAGE_USB]
+    authorization: none
+    status: planned
+  SetGadgetFunctions:
+    description: Selects the active USB gadget functions (e.g. mtp, rndis, ncm, midi).
+    parameters: {functions: '[]GadgetFunction'}
+    android:
+      api: [android.hardware.usb.UsbManager#setCurrentFunctions]
+      permission: [android.permission.MANAGE_USB]
+    authorization: confirm
+    status: planned
+  Monitor:
+    description: Streams USB port and gadget function changes.
+    streaming: true
+    returns: {event: Event}
+    android:
+      api: [android.hardware.usb.UsbManager#ACTION_USB_PORT_CHANGED]
+    authorization: none
+    status: planned

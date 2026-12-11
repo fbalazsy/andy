@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.UPower.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.UPower projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.UPower (UPower v1.90.9).
+interface: org.freedesktop.UPower
+standard: UPower v1.90.9
+members:
+  EnumerateDevices:
+    kind: method
+    status: implemented
+    via: [org.andy.Power.Monitor]
+    review: derived
+  GetCriticalAction: {kind: method, status: planned, review: derived}
+  GetDisplayDevice:
+    kind: method
+    status: implemented
+    via: [org.andy.Power.Monitor]
+    review: derived
+  DaemonVersion:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.Monitor]
+    review: derived
+  LidIsClosed: {kind: property, status: planned, review: derived}
+  LidIsPresent: {kind: property, status: planned, review: derived}
+  OnBattery:
+    kind: property
+    status: implemented
+    via: [org.andy.Power.Monitor]
+    review: derived
+  DeviceAdded: {kind: signal, status: planned, review: derived}
+  DeviceRemoved: {kind: signal, status: planned, review: derived}

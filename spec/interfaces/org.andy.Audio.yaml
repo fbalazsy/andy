@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Audio.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Volume, ringer and media keys
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Android audio policy state. PCM streams themselves flow through the
+  PipeWire AAudio module, not through this interface.
+interface: org.andy.Audio
+version: 1
+android: [android.media.AudioManager, android.app.NotificationManager]
+linux:
+  - {kind: pipewire, name: module-andy-aaudio, standard: PipeWire 1.4}
+  - {kind: dbus, name: org.mpris.MediaPlayer2.Player, standard: MPRIS 2.2}
+types:
+  Stream:
+    enum: [music, ring, voice_call, notification, alarm]
+  RingerMode:
+    enum: [normal, vibrate, silent]
+  Ringer:
+    fields: {mode: RingerMode, doNotDisturb: bool, vibrateOnRing: bool, haptics: bool}
+  MediaKey:
+    enum: [play, pause, toggle, next, previous]
+  OutputRoute:
+    enum: [earpiece, speaker, wired_headset, usb, bluetooth_a2dp, bluetooth_sco, bluetooth_ble, hearing_aid, hdmi]
+  DndFilter:
+    enum: [all, priority, alarms, none]
+  AudioDevice:
+    fields: {id: int, name: string, route: OutputRoute, isSource: bool, isSink: bool, active: bool}
+  AudioEvent:
+    fields: {ringer: RingerMode, doNotDisturb: bool, dndFilter: DndFilter, micMuted: bool, activeOutput: OutputRoute}
+methods:
+  GetVolume:
+    description: Returns a stream volume in percent.
+    parameters: {stream: '?Stream'}
+    returns: {percent: int, muted: bool}
+    android:
+      api: [android.media.AudioManager#getStreamVolume]
+    authorization: none
+    status: implemented
+  SetVolume:
+    description: Sets, raises, lowers or mutes a stream.
+    parameters: {stream: '?Stream', percent: '?int', step: '?(raise, lower, mute, unmute, toggle_mute)'}
+    returns: {percent: int, muted: bool}
+    android:
+      api: [android.media.AudioManager#setStreamVolume, android.media.AudioManager#adjustStreamVolume]
+    authorization: none
+    status: implemented
+    replaces: phone.volume.adjust
+  GetRinger:
+    description: Returns ringer and do-not-disturb state.
+    returns: {ringer: Ringer}
+    android:
+      api: [android.media.AudioManager#getRingerMode]
+    authorization: none
+    status: implemented
+    replaces: phone.ringer.get
+  SetRinger:
+    description: Sets ringer mode and do-not-disturb.
+    parameters: {mode: '?RingerMode', doNotDisturb: '?bool', vibrateOnRing: '?bool', haptics: '?bool'}
+    android:
+      api: [android.media.AudioManager#setRingerModeInternal, android.app.NotificationManager#setInterruptionFilter]
+      permission: [android.permission.MANAGE_NOTIFICATIONS]
+    authorization: none
+    status: implemented
+    replaces: phone.ringer.set
+  SendMediaKey:
+    description: Sends a media key to the active media session.
+    parameters: {key: MediaKey}
+    android:
+      api: [android.media.AudioManager#dispatchMediaKeyEvent]
+    authorization: none
+    status: implemented
+    replaces: phone.media.control
+  ListDevices:
+    description: Lists available audio input and output endpoints.
+    returns: {devices: '[]AudioDevice'}
+    android:
+      api: [android.media.AudioManager#getDevices]
+    authorization: none
+    status: planned
+  SetOutputRoute:
+    description: Selects the preferred audio communication/output device route.
+    parameters: {route: OutputRoute}
+    android:
+      api: [android.media.AudioManager#setCommunicationDevice]
+      permission: [android.permission.MODIFY_AUDIO_SETTINGS]
+    authorization: none
+    status: planned
+  SetMicMuted:
+    description: Sets the system-wide microphone mute state.
+    parameters: {muted: bool}
+    android:
+      api: [android.media.AudioManager#setMicrophoneMute]
+      permission: [android.permission.MODIFY_AUDIO_SETTINGS]
+    authorization: none
+    status: planned
+  RequestFocus:
+    description: Requests Android AudioFocus on behalf of a Linux PipeWire stream.
+    parameters: {usage: Stream, duckable: bool}
+    returns: {granted: bool}
+    android:
+      api: [android.media.AudioManager#requestAudioFocus]
+    authorization: none
+    status: planned
+  AbandonFocus:
+    description: Releases previously requested Android AudioFocus.
+    android:
+      api: [android.media.AudioManager#abandonAudioFocusRequest]
+    authorization: none
+    status: planned
+  Monitor:
+    description: Streams volume, ringer, DND, mic-mute and active route changes.
+    streaming: true
+    returns: {event: AudioEvent}
+    android:
+      api: [android.media.AudioManager#registerAudioDeviceCallback]
+    authorization: none
+    status: planned

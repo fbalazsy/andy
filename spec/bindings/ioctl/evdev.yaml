@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/evdev.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: Linux evdev input device ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Physical /dev/input/event* nodes are owned by the Android InputReader.
+  Session programs receive touch, pointer and keyboard events over the
+  Wayland seat (AndySurface) and synthesize virtual devices via uinput or
+  org.andy.Input.
+family: evdev
+device: /dev/input/event*
+commands:
+  EVIOCGVERSION:
+    kind: ioctl
+    dir: read
+    type: "'E'"
+    nr: '0x01'
+    arg: int
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Input.CreateDevice], note: Physical evdev nodes are not exposed directly; input flows over Wayland wl_seat.}
+    review: curated
+  EVIOCGID:
+    kind: ioctl
+    dir: read
+    type: "'E'"
+    nr: '0x02'
+    arg: struct input_id
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Input.CreateDevice], note: Physical input devices are mediated by the host display/input service.}
+    review: curated
+  EVIOCGRAB:
+    kind: ioctl
+    dir: write
+    type: "'E'"
+    nr: '0x90'
+    arg: int
+    andy: {mode: denied, errno: EPERM, reason: host-owned, note: Exclusive grab of physical input devices is disallowed from session processes.}
+    review: curated
+  EVIOCSFF:
+    kind: ioctl
+    dir: write
+    type: "'E'"
+    nr: '0x80'
+    arg: struct ff_effect
+    andy: {mode: mediated, errno: ENOENT, reason: host-owned, api: [org.andy.Haptics.Vibrate], note: Haptic actuator control is routed through org.andy.Haptics (VibratorManager).}
+    review: curated

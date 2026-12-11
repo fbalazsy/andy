@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/fcntl.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <fcntl.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: fcntl.h
+functions:
+  fcntl:
+    via: direct
+    syscalls: [fcntl]
+    review: derived
+  fstatat:
+    via: libc-composite
+    syscalls: [newfstatat]
+    review: derived
+  lstat:
+    via: libc-composite
+    syscalls: [newfstatat]
+    review: derived
+  openat:
+    via: direct
+    syscalls: [openat]
+    review: derived
+  posix_fadvise:
+    via: libc-composite
+    syscalls: [fadvise64]
+    review: derived
+  posix_fallocate:
+    via: libc-composite
+    syscalls: [fallocate]
+    review: derived

@@ -41,16 +41,15 @@ install -d \
 # 1. Unified multicall binary + WM/DE-agnostic applet symlinks
 install -m 0755 "$ANDY_BIN" "$TARGET_ROOT/usr/local/bin/andy"
 install -m 0755 "$REPO_ROOT/shell/andy-session.sh" "$TARGET_ROOT/usr/local/bin/andy-session"
-for applet in andyd brightnessctl andy-dsu andy-activate andy-doctor andy-kernel andy-open andy-display andy-theme; do
+for applet in andyd brightnessctl andy-dsu andy-activate andy-doctor andy-kernel andy-share andy-display andy-theme; do
   ln -sfn andy "$TARGET_ROOT/usr/local/bin/$applet"
 done
-install -m 0755 "$ROOT_DIR/andy-activity/bin/andy-activity-watch" "$TARGET_ROOT/usr/local/bin/andy-activity-watch"
 
 # 2. Automatic 2 MiB THP preload library
 install -m 0755 "$THP_LIB" "$TARGET_ROOT/usr/local/lib/libandy_thp_preload.so"
 
 # 3. Pre-pacman snapshot hook + XDG opener
 install -m 0644 "$ROOT_DIR/andy-snap/hooks/00-andy-pre-snapshot.hook" "$TARGET_ROOT/etc/pacman.d/hooks/00-andy-pre-snapshot.hook"
-install -m 0644 "$ROOT_DIR/andy-bridge/config/andy-open.desktop" "$TARGET_ROOT/usr/share/applications/andy-open.desktop"
+install -m 0644 "$ROOT_DIR/andy-share/config/andy-share.desktop" "$TARGET_ROOT/usr/share/applications/andy-share.desktop"
 
 echo "Installed andy substrate v0.5.0 into $TARGET_ROOT"

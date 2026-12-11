@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.ModemManager1.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.ModemManager1 projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.ModemManager1 (ModemManager 1.24.0).
+interface: org.freedesktop.ModemManager1
+standard: ModemManager 1.24.0
+members:
+  InhibitDevice:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  ReportKernelEvent:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  ScanDevices:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  SetLogging:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived
+  Version:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState]
+    review: derived

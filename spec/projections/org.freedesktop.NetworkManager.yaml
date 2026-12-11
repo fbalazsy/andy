@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.NetworkManager.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.NetworkManager projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.NetworkManager (NetworkManager 1.52.0).
+interface: org.freedesktop.NetworkManager
+standard: NetworkManager 1.52.0
+members:
+  ActivateConnection:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Connect]
+    review: derived
+  AddAndActivateConnection:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Connect]
+    review: derived
+  AddAndActivateConnection2: {kind: method, status: planned, review: derived}
+  CheckConnectivity:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  CheckpointAdjustRollbackTimeout: {kind: method, status: planned, review: derived}
+  CheckpointCreate: {kind: method, status: planned, review: derived}
+  CheckpointDestroy: {kind: method, status: planned, review: derived}
+  CheckpointRollback: {kind: method, status: planned, review: derived}
+  DeactivateConnection:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Disconnect]
+    review: derived
+  Enable: {kind: method, status: planned, review: derived}
+  GetAllDevices:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  GetDeviceByIpIface: {kind: method, status: planned, review: derived}
+  GetDevices:
+    kind: method
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  GetLogging: {kind: method, status: planned, review: derived}
+  GetPermissions: {kind: method, status: planned, review: derived}
+  Reload: {kind: method, status: planned, review: derived}
+  SetLogging: {kind: method, status: planned, review: derived}
+  Sleep: {kind: method, status: planned, review: derived}
+  state: {kind: method, status: planned, review: derived}
+  ActivatingConnection: {kind: property, status: planned, review: derived}
+  ActiveConnections:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  AllDevices:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Capabilities: {kind: property, status: planned, review: derived}
+  Checkpoints: {kind: property, status: planned, review: derived}
+  Connectivity:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  ConnectivityCheckAvailable:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  ConnectivityCheckEnabled:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  ConnectivityCheckUri: {kind: property, status: planned, review: derived}
+  Devices:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  GlobalDnsConfiguration: {kind: property, status: planned, review: derived}
+  Metered: {kind: property, status: planned, review: derived}
+  NetworkingEnabled: {kind: property, status: planned, review: derived}
+  PrimaryConnection:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  PrimaryConnectionType:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  RadioFlags: {kind: property, status: planned, review: derived}
+  Startup: {kind: property, status: planned, review: derived}
+  State:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  Version: {kind: property, status: planned, review: derived}
+  VersionInfo: {kind: property, status: planned, review: derived}
+  WimaxEnabled: {kind: property, status: planned, review: derived}
+  WimaxHardwareEnabled: {kind: property, status: planned, review: derived}
+  WirelessEnabled:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.SetWifiEnabled, org.andy.Network.Monitor]
+    review: derived
+  WirelessHardwareEnabled:
+    kind: property
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  WwanEnabled: {kind: property, status: planned, review: derived}
+  WwanHardwareEnabled: {kind: property, status: planned, review: derived}
+  CheckPermissions: {kind: signal, status: planned, review: derived}
+  DeviceAdded:
+    kind: signal
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  DeviceRemoved:
+    kind: signal
+    status: implemented
+    via: [org.andy.Network.Monitor]
+    review: derived
+  StateChanged: {kind: signal, status: planned, review: derived}

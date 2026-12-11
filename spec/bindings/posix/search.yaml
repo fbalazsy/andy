@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/search.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <search.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: search.h
+functions:
+  hcreate: {via: userspace, review: derived}
+  hdestroy: {via: userspace, review: derived}
+  hsearch: {via: userspace, review: derived}
+  insque: {via: userspace, review: derived}
+  lfind: {via: userspace, review: derived}
+  lsearch: {via: userspace, review: derived}
+  remque: {via: userspace, review: derived}
+  tdelete: {via: userspace, review: derived}
+  tfind: {via: userspace, review: derived}
+  tsearch: {via: userspace, review: derived}
+  twalk: {via: userspace, review: derived}

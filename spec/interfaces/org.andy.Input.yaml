@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Input.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Text and input devices
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Input into Android windows shown in the session.
+interface: org.andy.Input
+version: 1
+android: [android.view.inputmethod.InputMethodManager, android.hardware.input.InputManager]
+linux:
+  - {kind: wayland, name: zwp_input_method_v2, standard: wayland-protocols}
+methods:
+  TypeText:
+    description: Commits text into the focused field of an app window.
+    parameters: {package: string, text: string}
+    android:
+      api: [android.view.inputmethod.InputConnection#commitText]
+    authorization: none
+    status: implemented
+    replaces: phone.vscreen.type
+  CreateDevice:
+    description: Creates a virtual input device owned by the framework (uinput replacement).
+    parameters: {name: string, kind: '(keyboard, pointer, touch, stylus, gamepad)'}
+    returns: {id: int}
+    android:
+      api: [android.hardware.input.InputManager#injectInputEvent]
+    authorization: none
+    status: planned
+  DestroyDevice:
+    description: Destroys a previously created virtual input device.
+    parameters: {id: int}
+    android:
+      api: [android.hardware.input.InputManager#injectInputEvent]
+    authorization: none
+    status: planned
+  SetWakeGesture:
+    description: Enables or disables touch-to-wake gestures (single tap or double tap).
+    parameters: {gesture: '(single_tap, double_tap)', enabled: bool}
+    android:
+      api: [android.provider.Settings.Secure#putInt]
+      permission: [android.permission.WRITE_SECURE_SETTINGS]
+    authorization: none
+    status: planned

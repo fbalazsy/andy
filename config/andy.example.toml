@@ -11,7 +11,7 @@ support_tier = "tier-s"            # tier-s (avb_custom_key relock) | tier-a (un
 andy_profile = "generic"
 
 [apps]
-install = ["AndyBridge", "AndySurfaceHost", "GmsCore", "GsfProxy"]
+install = ["AndyFramework", "AndySurface", "GmsCore", "GsfProxy"]
 remove  = []
 
 [settings]
@@ -21,7 +21,7 @@ remove  = []
 "global:adb_enabled" = 0           # Hard invariant: 0 in production builds
 
 [network]
-mesh = "tailscale-ed25519"         # Local Android <-> Linux IPC uses SO_PEERCRED AF_UNIX (/run/andy/mcp.sock)
+mesh = "tailscale-ed25519"         # Local Android <-> Linux IPC uses SO_PEERCRED AF_UNIX (/run/andy/org.andy.Framework)
 allow_idle_traffic = ["tailscale"]
 
 [agent]

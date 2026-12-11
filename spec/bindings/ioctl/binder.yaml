@@ -1,0 +1,602 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/binder.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: Binder IPC driver ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Binder IPC driver: every command of the upstream UAPI header and its andy contract.
+family: binder
+device: /dev/binderfs/*
+commands:
+  BINDER_WRITE_READ:
+    kind: ioctl
+    dir: readwrite
+    type: '''b'''
+    nr: '1'
+    arg: struct binder_write_read
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_SET_IDLE_TIMEOUT:
+    kind: ioctl
+    dir: write
+    type: '''b'''
+    nr: '3'
+    arg: __s64
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_SET_MAX_THREADS:
+    kind: ioctl
+    dir: write
+    type: '''b'''
+    nr: '5'
+    arg: __u32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_SET_IDLE_PRIORITY:
+    kind: ioctl
+    dir: write
+    type: '''b'''
+    nr: '6'
+    arg: __s32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_SET_CONTEXT_MGR:
+    kind: ioctl
+    dir: write
+    type: '''b'''
+    nr: '7'
+    arg: __s32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_THREAD_EXIT:
+    kind: ioctl
+    dir: write
+    type: '''b'''
+    nr: '8'
+    arg: __s32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_VERSION:
+    kind: ioctl
+    dir: readwrite
+    type: '''b'''
+    nr: '9'
+    arg: struct binder_version
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_GET_NODE_DEBUG_INFO:
+    kind: ioctl
+    dir: readwrite
+    type: '''b'''
+    nr: '11'
+    arg: struct binder_node_debug_info
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_GET_NODE_INFO_FOR_REF:
+    kind: ioctl
+    dir: readwrite
+    type: '''b'''
+    nr: '12'
+    arg: struct binder_node_info_for_ref
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_SET_CONTEXT_MGR_EXT:
+    kind: ioctl
+    dir: write
+    type: '''b'''
+    nr: '13'
+    arg: struct flat_binder_object
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_FREEZE:
+    kind: ioctl
+    dir: write
+    type: '''b'''
+    nr: '14'
+    arg: struct binder_freeze_info
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_GET_FROZEN_INFO:
+    kind: ioctl
+    dir: readwrite
+    type: '''b'''
+    nr: '15'
+    arg: struct binder_frozen_status_info
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_ENABLE_ONEWAY_SPAM_DETECTION:
+    kind: ioctl
+    dir: write
+    type: '''b'''
+    nr: '16'
+    arg: __u32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BINDER_GET_EXTENDED_ERROR:
+    kind: ioctl
+    dir: readwrite
+    type: '''b'''
+    nr: '17'
+    arg: struct binder_extended_error
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_ERROR:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '0'
+    arg: __s32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_OK:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '1'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_TRANSACTION_SEC_CTX:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '2'
+    arg: struct binder_transaction_data_secctx
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_TRANSACTION:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '2'
+    arg: struct binder_transaction_data
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_REPLY:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '3'
+    arg: struct binder_transaction_data
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_ACQUIRE_RESULT:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '4'
+    arg: __s32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_DEAD_REPLY:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '5'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_TRANSACTION_COMPLETE:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '6'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_INCREFS:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '7'
+    arg: struct binder_ptr_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_ACQUIRE:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '8'
+    arg: struct binder_ptr_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_RELEASE:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '9'
+    arg: struct binder_ptr_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_DECREFS:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '10'
+    arg: struct binder_ptr_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_ATTEMPT_ACQUIRE:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '11'
+    arg: struct binder_pri_ptr_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_NOOP:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '12'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_SPAWN_LOOPER:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '13'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_FINISHED:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '14'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_DEAD_BINDER:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '15'
+    arg: binder_uintptr_t
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_CLEAR_DEATH_NOTIFICATION_DONE:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '16'
+    arg: binder_uintptr_t
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_FAILED_REPLY:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '17'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_FROZEN_REPLY:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '18'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_ONEWAY_SPAM_SUSPECT:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '19'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_TRANSACTION_PENDING_FROZEN:
+    kind: protocol-reply
+    dir: none
+    type: '''r'''
+    nr: '20'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_FROZEN_BINDER:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '21'
+    arg: struct binder_frozen_state_info
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BR_CLEAR_FREEZE_NOTIFICATION_DONE:
+    kind: protocol-reply
+    dir: read
+    type: '''r'''
+    nr: '22'
+    arg: binder_uintptr_t
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_TRANSACTION:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '0'
+    arg: struct binder_transaction_data
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_REPLY:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '1'
+    arg: struct binder_transaction_data
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_ACQUIRE_RESULT:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '2'
+    arg: __s32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_FREE_BUFFER:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '3'
+    arg: binder_uintptr_t
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_INCREFS:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '4'
+    arg: __u32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_ACQUIRE:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '5'
+    arg: __u32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_RELEASE:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '6'
+    arg: __u32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_DECREFS:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '7'
+    arg: __u32
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_INCREFS_DONE:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '8'
+    arg: struct binder_ptr_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_ACQUIRE_DONE:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '9'
+    arg: struct binder_ptr_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_ATTEMPT_ACQUIRE:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '10'
+    arg: struct binder_pri_desc
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_REGISTER_LOOPER:
+    kind: protocol-command
+    dir: none
+    type: '''c'''
+    nr: '11'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_ENTER_LOOPER:
+    kind: protocol-command
+    dir: none
+    type: '''c'''
+    nr: '12'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_EXIT_LOOPER:
+    kind: protocol-command
+    dir: none
+    type: '''c'''
+    nr: '13'
+    arg: '-'
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_REQUEST_DEATH_NOTIFICATION:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '14'
+    arg: struct binder_handle_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_CLEAR_DEATH_NOTIFICATION:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '15'
+    arg: struct binder_handle_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_DEAD_BINDER_DONE:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '16'
+    arg: binder_uintptr_t
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_TRANSACTION_SG:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '17'
+    arg: struct binder_transaction_data_sg
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_REPLY_SG:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '18'
+    arg: struct binder_transaction_data_sg
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_CLEAR_FREEZE_NOTIFICATION:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '20'
+    arg: struct binder_handle_cookie
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived
+  BC_FREEZE_NOTIFICATION_DONE:
+    kind: protocol-command
+    dir: write
+    type: '''c'''
+    nr: '21'
+    arg: binder_uintptr_t
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, note: The device node is absent from the session /dev
+        (open fails with ENOENT). Binder belongs to the Android domains; Linux reaches Android services only through org.andy
+        interfaces.}
+    review: derived

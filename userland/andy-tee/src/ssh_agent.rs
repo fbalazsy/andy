@@ -3,8 +3,8 @@
 //! Speaks the standard OpenSSH agent wire protocol (`draft-miller-ssh-agent`):
 //! - `SSH_AGENTC_REQUEST_IDENTITIES` (11): forwarded directly to upstream agent.
 //! - `SSH_AGENTC_SIGN_REQUEST` (13): computes key SHA-256 fingerprint & payload digest,
-//!   triggers hardware TEE `BiometricPrompt` approval via `OmandyAndyBridge`, and forwards
-//!   to the upstream `ssh-agent` ONLY if the ECDSA P-256 signature verifies locally.
+//!   asks for a biometric confirmation (`org.andy.Auth.Confirm`), and forwards
+//!   to the upstream `ssh-agent` only if the P-256 signature verifies locally.
 //!   Denial, timeout, or bad signature returns `SSH_AGENT_FAILURE` (5).
 
 use crate::pam_polkit::{AuthRequest, AuthService, PamPolkitAuthenticator};

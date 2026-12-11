@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Theme.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Wallpaper and theme
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Keeps the Android wallpaper and Material accent in step with the session theme.
+interface: org.andy.Theme
+version: 1
+android: [android.app.WallpaperManager, android.content.om.OverlayManager, android.provider.Settings.Secure]
+methods:
+  SetWallpaper:
+    description: Sets the Android wallpaper from a session file.
+    parameters: {path: string}
+    android:
+      api: [android.app.WallpaperManager#setStream]
+      permission: [android.permission.SET_WALLPAPER]
+    authorization: none
+    status: implemented
+    replaces: phone.wallpaper.set
+  Apply:
+    description: Applies a named theme and accent colour.
+    parameters: {name: string, accent: '?string'}
+    android:
+      api: [android.provider.Settings.Secure#THEME_CUSTOMIZATION_OVERLAY_PACKAGES]
+      permission: [android.permission.WRITE_SECURE_SETTINGS]
+    authorization: none
+    status: implemented
+    replaces: phone.theme.apply

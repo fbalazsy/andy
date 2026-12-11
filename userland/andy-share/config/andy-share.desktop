@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Android URI Handler
+Comment=Opens tel:, sms:, geo: and Android deep links on Android, web links in the Linux browser
+Exec=/usr/local/bin/andy-share open %u
+Type=Application
+NoDisplay=true
+Terminal=false
+MimeType=x-scheme-handler/tel;x-scheme-handler/sms;x-scheme-handler/smsto;x-scheme-handler/geo;x-scheme-handler/intent;

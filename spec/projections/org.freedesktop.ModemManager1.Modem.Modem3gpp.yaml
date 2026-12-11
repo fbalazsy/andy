@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.ModemManager1.Modem.Modem3gpp.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.ModemManager1.Modem.Modem3gpp projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.ModemManager1.Modem.Modem3gpp (ModemManager 1.24.0).
+interface: org.freedesktop.ModemManager1.Modem.Modem3gpp
+standard: ModemManager 1.24.0
+members:
+  DisableFacilityLock: {kind: method, status: planned, review: derived}
+  Register:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Scan:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SetCarrierLock: {kind: method, status: planned, review: derived}
+  SetEpsUeModeOperation: {kind: method, status: planned, review: derived}
+  SetInitialEpsBearerSettings: {kind: method, status: planned, review: derived}
+  SetNr5gRegistrationSettings: {kind: method, status: planned, review: derived}
+  SetPacketServiceState: {kind: method, status: planned, review: derived}
+  EnabledFacilityLocks:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  EpsUeModeOperation:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Imei:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  InitialEpsBearer:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  InitialEpsBearerSettings:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  NetworkRejection:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Nr5gRegistrationSettings:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  OperatorCode:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  OperatorName:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  PacketServiceState:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Pco:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  RegistrationState:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SubscriptionState:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived

@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Sensors.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Motion and environment sensors
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Sensors from Android SensorManager. A claim keeps the sensor running while
+  the screen is on, matching the iio-sensor-proxy Claim/Release model.
+interface: org.andy.Sensors
+version: 1
+android: [android.hardware.SensorManager]
+linux:
+  - {kind: dbus, name: net.hadess.SensorProxy, standard: iio-sensor-proxy 3.7}
+types:
+  Sensor:
+    enum: [accelerometer, light, proximity, compass]
+  Readings:
+    fields: {hasAccelerometer: bool, orientation: string, tilt: string, hasLight: bool, lightLux: '?float', hasProximity: bool,
+      proximityNear: '?bool', claimed: '[]Sensor'}
+  SensorInfo:
+    fields: {sensor: Sensor, name: string, vendor: string, minDelayUs: int, maxRange: float, wakeup: bool}
+  Sample:
+    fields: {sensor: Sensor, timestampNs: int, values: '[]float', accuracy: int}
+methods:
+  GetReadings:
+    description: Returns the latest readings of every available sensor.
+    returns: {readings: Readings}
+    android:
+      api: [android.hardware.SensorManager#getDefaultSensor]
+    authorization: none
+    status: implemented
+    replaces: phone.sensor.get
+  Claim:
+    description: Starts delivering a sensor; claims are counted per caller.
+    parameters: {sensor: Sensor}
+    android:
+      api: [android.hardware.SensorManager#registerListener]
+    authorization: none
+    status: implemented
+    replaces: phone.sensor.claim
+  Release:
+    description: Drops a claim taken with Claim.
+    parameters: {sensor: Sensor}
+    android:
+      api: [android.hardware.SensorManager#unregisterListener]
+    authorization: none
+    status: implemented
+  ListSensors:
+    description: Lists available hardware and virtual sensors with timing and range metadata.
+    returns: {sensors: '[]SensorInfo'}
+    android:
+      api: [android.hardware.SensorManager#getSensorList]
+    authorization: none
+    status: planned
+  Monitor:
+    description: Streams raw sensor samples at the requested sampling period.
+    parameters: {sensor: Sensor, samplingPeriodUs: '?int'}
+    returns: {sample: Sample}
+    streaming: true
+    android:
+      api: [android.hardware.SensorManager#registerListener]
+    authorization: none
+    status: planned

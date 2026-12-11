@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/tee.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: Trusted Execution Environment (TEE) ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Direct TEE transport nodes (/dev/tee*, /dev/qseecom, /dev/smcinvoke) are
+  never exposed inside the Linux session namespace. Hardware-backed biometric
+  confirmation, signing and attestation are mediated exclusively through
+  org.andy.Auth (Android KeyMint / BiometricPrompt).
+family: tee
+device: /dev/tee*, /dev/qseecom, /dev/smcinvoke
+commands:
+  TEE_IOC_VERSION:
+    kind: ioctl
+    dir: read
+    type: '0xa4'
+    nr: '0'
+    arg: struct tee_ioctl_version_data
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, api: [org.andy.Auth.Confirm], note: Direct TEE access is denied; use org.andy.Auth for KeyMint-backed operations.}
+    review: curated
+  TEE_IOC_OPEN_SESSION:
+    kind: ioctl
+    dir: readwrite
+    type: '0xa4'
+    nr: '2'
+    arg: struct tee_ioctl_buf_data
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, api: [org.andy.Auth.Confirm], note: Trusted application sessions are owned by the Android KeyMint/Gatekeeper HALs.}
+    review: curated
+  TEE_IOC_INVOKE:
+    kind: ioctl
+    dir: readwrite
+    type: '0xa4'
+    nr: '3'
+    arg: struct tee_ioctl_buf_data
+    andy: {mode: denied, errno: ENOENT, reason: android-integrity, api: [org.andy.Auth.Confirm], note: Direct TEE invocation is never permitted from unprivileged session processes.}
+    review: curated

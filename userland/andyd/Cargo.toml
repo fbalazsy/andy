@@ -3,23 +3,21 @@ name = "andyd"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-
-[features]
-default = []
+description = "Session daemon projecting the org.andy Varlink interfaces onto freedesktop D-Bus interfaces"
 
 [dependencies]
-andy-activity = { path = "../andy-activity" }
-andy-bridge = { path = "../andy-bridge" }
+andy-audit = { path = "../andy-audit" }
 andy-display = { path = "../andy-display" }
 andy-kernel = { path = "../andy-kernel" }
+andy-varlink = { path = "../andy-varlink" }
+base64.workspace = true
 ed25519-compact.workspace = true
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
-hex.workspace = true
-sha2.workspace = true
 tempfile.workspace = true

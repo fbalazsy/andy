@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.ModemManager1.Call.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.ModemManager1.Call projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.ModemManager1.Call (ModemManager 1.24.0).
+interface: org.freedesktop.ModemManager1.Call
+standard: ModemManager 1.24.0
+members:
+  Accept:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.Answer]
+    review: derived
+  Deflect:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Hangup:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.HangUp]
+    review: derived
+  JoinMultiparty:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  LeaveMultiparty:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  SendDtmf:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.SendDtmf]
+    review: derived
+  Start:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.Dial]
+    review: derived
+  AudioFormat:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  AudioPort:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Direction:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Multiparty:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  Number:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  State:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  StateReason:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  DtmfReceived:
+    kind: signal
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived
+  StateChanged:
+    kind: signal
+    status: implemented
+    via: [org.andy.Telephony.GetState, org.andy.Telephony.Monitor]
+    review: derived

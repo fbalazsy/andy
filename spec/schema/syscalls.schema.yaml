@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+$schema: https://json-schema.org/draft/2020-12/schema
+title: andy system call binding
+description: |
+  One file per functional group. Every system call of the AArch64 table and
+  of the AArch32 compat table of every tracked GKI baseline must appear in
+  exactly one file (`andy-spec check`).
+allOf: [{$ref: "common.schema.yaml#/$defs/header"}]
+required: [group, syscalls]
+unevaluatedProperties: false
+properties:
+  $id: true
+  $schema: true
+  title: true
+  maintainers: true
+  description: true
+  group:
+    enum: [fs-path, fs-mount, fs-xattr, io, aio, mm, proc, creds, ns, sched, signal, time, futex,
+           ipc-sysv, ipc-posix, net, sysinfo, sys-admin, security, tracing, arch-private]
+  syscalls:
+    type: object
+    propertyNames: {pattern: "^(ARM_)?[a-z_][a-z0-9_]*$"}
+    additionalProperties: {$ref: "#/$defs/syscall"}
+
+$defs:
+  per-abi-int:
+    type: object
+    minProperties: 1
+    additionalProperties: false
+    properties: {arm64: {type: integer, minimum: 0}, arm: {type: integer, minimum: 0}}
+  per-abi-str:
+    type: object
+    minProperties: 1
+    additionalProperties: false
+    properties: {arm64: {type: string}, arm: {type: string}}
+  syscall:
+    type: object
+    required: [nr, since_gki, entry, args, android, andy, review, evidence]
+    additionalProperties: false
+    properties:
+      nr: {$ref: "#/$defs/per-abi-int"}
+      since_gki: {enum: ["5.4", "5.10", "5.15", "6.1", "6.6", "6.12", "6.18"]}
+      entry: {$ref: "#/$defs/per-abi-str"}
+      args: {type: array, items: {type: string}}
+      android:
+        description: |
+          Android zygote seccomp verdict per ABI as `<app>/<system_server>`
+          (`block` = SIGSYS). Reference only: sessions are not under it.
+        type: object
+        additionalProperties: false
+        properties:
+          arm64: {type: string, pattern: "^(allow|block)/(allow|block)$"}
+          arm: {type: string, pattern: "^(allow|block)/(allow|block)$"}
+      bionic: {type: array, items: {type: string}}
+      andy:
+        description: Contract for every ABI listed in `nr`, unless `abi_policies` overrides it.
+        $ref: "common.schema.yaml#/$defs/policy"
+      abi_policies:
+        type: object
+        minProperties: 1
+        additionalProperties: false
+        properties:
+          arm64: {$ref: "common.schema.yaml#/$defs/policy"}
+          arm: {$ref: "common.schema.yaml#/$defs/policy"}
+      arg_policies:
+        description: Overrides for multiplexed calls, keyed by a C expression over the arguments.
+        type: array
+        items:
+          type: object
+          required: [when, policy]
+          additionalProperties: false
+          properties:
+            when: {type: string}
+            policy: {$ref: "common.schema.yaml#/$defs/policy"}
+      superseded_by:
+        description: The interface new code uses instead (man-pages "obsolete").
+        type: string
+      y2038:
+        description: The 64-bit time_t entry point replacing this AArch32 call.
+        type: string
+      review: {$ref: "common.schema.yaml#/$defs/review"}
+      evidence:
+        description: designed = stated by this spec; probed = measured on hardware (`probe`).
+        enum: [designed, probed]
+      probe:
+        type: object
+        required: [device, kernel, result]
+        additionalProperties: false
+        properties:
+          device: {type: string}
+          kernel: {type: string}
+          result: {enum: [ok, EPERM, EACCES, ENOSYS, EINVAL, EFAULT, SIGSYS]}

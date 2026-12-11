@@ -25,7 +25,7 @@
 These limits come from the phone's physical hardware or stock Android kernel, not from `andy`:
 
 - **Docker / Podman / OCI containers:**
-  - `andy-linuxd` runs on the stock `boot.img` so `/vendor` modules and hardware keep working with zero overhead.
+  - `andy-supervisor` runs on the stock `boot.img` so `/vendor` modules and hardware keep working with zero overhead.
   - Older stock GKI 5.10 kernels (such as `pong`'s factory kernel) disable `CONFIG_PID_NS` and `CONFIG_NET_NS`, so native Linux packages work at full speed while Docker/Podman require either a **Pixel 7–10 / Android 15+ AVF (pKVM) device** (runs a full guest Linux kernel via `/dev/kvm`) or a GKI kernel built with PID/network namespaces enabled.
 - **Wired USB-C external monitor (DisplayPort Alt-Mode):**
   - Works on phones with USB-C 3.x DisplayPort pins (**Pixel 8–10, Fairphone 4/5, OnePlus 11–13, Sony Xperia 1/5, Asus ROG, Galaxy S Exynos**).

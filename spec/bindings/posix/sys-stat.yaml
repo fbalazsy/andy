@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/sys-stat.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <sys/stat.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: sys/stat.h
+functions:
+  chmod:
+    via: libc-composite
+    syscalls: [fchmodat]
+    review: derived
+  creat:
+    via: libc-composite
+    syscalls: [openat]
+    review: derived
+  fchmod:
+    via: direct
+    syscalls: [fchmod]
+    review: derived
+  fchmodat:
+    via: direct
+    syscalls: [fchmodat]
+    review: derived
+  fstat:
+    via: direct
+    syscalls: [fstat]
+    review: derived
+  futimens:
+    via: libc-composite
+    syscalls: [utimensat]
+    review: derived
+  mkdir:
+    via: libc-composite
+    syscalls: [mkdirat]
+    review: derived
+  mkdirat:
+    via: direct
+    syscalls: [mkdirat]
+    review: derived
+  mkfifo:
+    via: libc-composite
+    syscalls: [mknodat]
+    review: derived
+  mkfifoat:
+    via: libc-composite
+    syscalls: [mknodat]
+    review: derived
+  mknod:
+    via: libc-composite
+    syscalls: [mknodat]
+    review: derived
+  mknodat:
+    via: direct
+    syscalls: [mknodat]
+    review: derived
+  open:
+    via: libc-composite
+    syscalls: [openat]
+    review: derived
+  stat:
+    via: libc-composite
+    syscalls: [newfstatat]
+    review: derived
+  umask:
+    via: direct
+    syscalls: [umask]
+    review: derived
+  utimensat:
+    via: direct
+    syscalls: [utimensat]
+    review: derived
+  utimes:
+    via: libc-composite
+    syscalls: [utimensat]
+    review: derived

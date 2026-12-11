@@ -1,0 +1,811 @@
+//! Event-driven Freedesktop D-Bus projections exposing Android hardware and
+//! system state via standard Linux interfaces (UPower, NetworkManager, BlueZ,
+//! ModemManager1, CallAudio, SensorProxy, Notifications, login1), backed by
+//! `org.andy.*` Varlink interfaces.
+
+mod bluez;
+mod desktop;
+mod modem;
+mod network;
+mod notifications;
+mod power_display;
+pub mod state;
+
+pub use desktop::*;
+pub use state::*;
+
+pub(crate) use bluez::*;
+pub(crate) use modem::*;
+pub(crate) use network::*;
+pub(crate) use notifications::*;
+pub(crate) use power_display::*;
+
+use crate::framework::{monitor, Framework};
+use andy_varlink::{
+    apps, bluetooth, camera, display, network as vnet, notifications as vnotif, power, supervisor,
+    telephony, Connection as VarlinkConn,
+};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU32;
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::{watch, Mutex};
+use tokio::task::JoinHandle;
+use zbus::fdo::ObjectManager;
+use zbus::zvariant::OwnedObjectPath;
+use zbus::Connection;
+
+pub struct ProjectionHandle {
+    pub connection: Connection,
+    pub next_notif_id: Arc<AtomicU32>,
+    state: SharedState,
+    fw: Framework,
+    registered_bt_paths: Mutex<HashSet<String>>,
+    registered_ap_count: Mutex<usize>,
+    registered_settings_count: Mutex<usize>,
+    forwarded_android_notifs: Mutex<HashMap<String, u32>>,
+}
+
+impl ProjectionHandle {
+    pub async fn register(
+        connection: Connection,
+        state: SharedState,
+        fw: Framework,
+        claim_names: bool,
+    ) -> Result<Self, String> {
+        let next_notif_id = Arc::new(AtomicU32::new(1));
+        let obj = connection.object_server();
+
+        obj.at(PATH_BLUEZ_ROOT, ObjectManager).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_UPOWER, UPowerRoot { state: state.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_UPOWER_DISPLAY, UPowerDisplayDevice { state: state.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_NM, NetworkManagerRoot { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_NM_SETTINGS, NmSettings { state: state.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_NM_WIFI_DEV, NmDevice { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_NM_WIFI_DEV, NmWirelessDevice { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_NM_ACTIVE_CONN, NmActiveConnection { state: state.clone() }).await.map_err(|e| e.to_string())?;
+
+        let init_ap_len = effective_access_points(&state.read().await.wifi).len();
+        for idx in 0..init_ap_len {
+            let p = nm_ap_object_path(idx);
+            obj.at(p.as_str(), NmAccessPoint { index: idx, state: state.clone() })
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+
+        obj.at(PATH_BLUEZ_ADAPTER, BluezAdapter { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(
+            PATH_NOTIFICATIONS,
+            FreedesktopNotifications {
+                state: state.clone(),
+                fw: fw.clone(),
+                next_id: next_notif_id.clone(),
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        obj.at(PATH_NOTIFICATIONS, AndyNotificationsExt { state: state.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_DISPLAY, AndyDisplay { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_LOGIN1_SESSION, Login1SessionBacklight { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_MM, ObjectManager).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_MM, MmRoot).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_MM_MODEM, MmModem { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_MM_MODEM, MmModem3gpp { state: state.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_MM_MODEM, MmModemSimple { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_MM_MODEM, MmModemVoice { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_MM_MODEM, MmModemMessaging { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_MM_SIM, MmSim { state: state.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_CALL_AUDIO, CallAudioDaemon { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_SENSOR_PROXY, HadessSensorProxy { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+
+        if claim_names {
+            for name in [
+                "org.freedesktop.UPower",
+                "org.freedesktop.NetworkManager",
+                "org.bluez",
+                "org.andy.Notifications",
+                "org.andy.Display",
+                "org.freedesktop.login1",
+                "org.freedesktop.ModemManager1",
+                "org.mobian_project.CallAudio",
+                "net.hadess.SensorProxy",
+            ] {
+                let _ = connection.request_name(name).await;
+            }
+        }
+
+        let handle = Self {
+            connection,
+            next_notif_id,
+            state,
+            fw,
+            registered_bt_paths: Mutex::new(HashSet::new()),
+            registered_ap_count: Mutex::new(init_ap_len),
+            registered_settings_count: Mutex::new(0),
+            forwarded_android_notifs: Mutex::new(HashMap::new()),
+        };
+        handle.sync_bluetooth_devices().await;
+        handle.sync_wifi_access_points().await;
+        handle.sync_nm_saved_connections().await;
+        Ok(handle)
+    }
+
+    pub async fn sync_wifi_access_points(&self) {
+        let count = effective_access_points(&self.state.read().await.wifi).len();
+        let mut prev = self.registered_ap_count.lock().await;
+        let obj = self.connection.object_server();
+        let wireless = obj.interface::<_, NmWirelessDevice>(PATH_NM_WIFI_DEV).await.ok();
+        if count > *prev {
+            for idx in *prev..count {
+                let p = nm_ap_object_path(idx);
+                if obj
+                    .at(p.as_str(), NmAccessPoint { index: idx, state: self.state.clone() })
+                    .await
+                    .is_ok()
+                {
+                    if let (Some(ref w), Ok(op)) = (&wireless, OwnedObjectPath::try_from(p.as_str())) {
+                        let _ = NmWirelessDevice::access_point_added(w.signal_emitter(), op).await;
+                    }
+                }
+            }
+        } else if count < *prev {
+            for idx in count..*prev {
+                let p = nm_ap_object_path(idx);
+                let _ = obj.remove::<NmAccessPoint, _>(p.as_str()).await;
+                if let (Some(ref w), Ok(op)) = (&wireless, OwnedObjectPath::try_from(p.as_str())) {
+                    let _ = NmWirelessDevice::access_point_removed(w.signal_emitter(), op).await;
+                }
+            }
+        }
+        *prev = count;
+        for idx in 0..count {
+            let p = nm_ap_object_path(idx);
+            if let Ok(iface) = obj.interface::<_, NmAccessPoint>(p.as_str()).await {
+                let em = iface.signal_emitter();
+                let ap = iface.get().await;
+                let _ = ap.ssid_changed(em).await;
+                let _ = ap.strength_changed(em).await;
+                let _ = ap.frequency_changed(em).await;
+                let _ = ap.hw_address_changed(em).await;
+                let _ = ap.flags_changed(em).await;
+                let _ = ap.wpa_flags_changed(em).await;
+                let _ = ap.rsn_flags_changed(em).await;
+            }
+        }
+    }
+
+    pub async fn sync_nm_saved_connections(&self) {
+        let count = effective_saved_networks(&self.state.read().await.wifi).len();
+        let mut prev = self.registered_settings_count.lock().await;
+        let obj = self.connection.object_server();
+        let settings = obj.interface::<_, NmSettings>(PATH_NM_SETTINGS).await.ok();
+        if count > *prev {
+            for idx in *prev..count {
+                let p = nm_settings_conn_path(idx);
+                if obj
+                    .at(
+                        p.as_str(),
+                        NmSettingsConnection {
+                            index: idx,
+                            state: self.state.clone(),
+                            fw: self.fw.clone(),
+                        },
+                    )
+                    .await
+                    .is_ok()
+                {
+                    if let (Some(ref s), Ok(op)) = (&settings, OwnedObjectPath::try_from(p.as_str())) {
+                        let _ = NmSettings::new_connection(s.signal_emitter(), op).await;
+                    }
+                }
+            }
+        } else if count < *prev {
+            for idx in count..*prev {
+                let p = nm_settings_conn_path(idx);
+                let _ = obj.remove::<NmSettingsConnection, _>(p.as_str()).await;
+                if let (Some(ref s), Ok(op)) = (&settings, OwnedObjectPath::try_from(p.as_str())) {
+                    let _ = NmSettings::connection_removed(s.signal_emitter(), op).await;
+                }
+            }
+        }
+        if count != *prev {
+            *prev = count;
+            if let Some(ref s) = settings {
+                let _ = s.get().await.connections_changed(s.signal_emitter()).await;
+            }
+        }
+    }
+
+    pub async fn sync_bluetooth_devices(&self) {
+        let devices = self.state.read().await.bluetooth.devices.clone();
+        let mut reg = self.registered_bt_paths.lock().await;
+        let obj = self.connection.object_server();
+        let mut want = HashSet::new();
+        for d in &devices {
+            if let Some(path) = bluez_device_object_path(&d.address) {
+                want.insert(path.clone());
+                if reg.insert(path.clone()) {
+                    let _ = obj
+                        .at(
+                            path.as_str(),
+                            BluezDevice {
+                                address: d.address.clone(),
+                                state: self.state.clone(),
+                            },
+                        )
+                        .await;
+                    let _ = obj
+                        .at(
+                            path.as_str(),
+                            BluezBattery {
+                                address: d.address.clone(),
+                                state: self.state.clone(),
+                            },
+                        )
+                        .await;
+                }
+            }
+        }
+        let stale: Vec<String> = reg.difference(&want).cloned().collect();
+        for p in stale {
+            let _ = obj.remove::<BluezDevice, _>(p.as_str()).await;
+            let _ = obj.remove::<BluezBattery, _>(p.as_str()).await;
+            reg.remove(&p);
+        }
+    }
+
+    pub async fn emit_battery(&self) {
+        let obj = self.connection.object_server();
+        if let Ok(iface) = obj.interface::<_, UPowerRoot>(PATH_UPOWER).await {
+            let _ = iface.get().await.on_battery_changed(iface.signal_emitter()).await;
+        }
+        if let Ok(iface) = obj.interface::<_, UPowerDisplayDevice>(PATH_UPOWER_DISPLAY).await {
+            let em = iface.signal_emitter();
+            let d = iface.get().await;
+            let _ = d.percentage_changed(em).await;
+            let _ = d.state_changed(em).await;
+            let _ = d.is_present_changed(em).await;
+            let _ = d.time_to_empty_changed(em).await;
+            let _ = d.time_to_full_changed(em).await;
+        }
+    }
+
+    pub async fn emit_wifi(&self) {
+        self.sync_wifi_access_points().await;
+        self.sync_nm_saved_connections().await;
+        let obj = self.connection.object_server();
+        let new_dev_state = nm_device_state(&self.state.read().await.wifi);
+        let old_dev_state = {
+            let mut g = self.state.write().await;
+            let old = g.last_nm_dev_state;
+            g.last_nm_dev_state = new_dev_state;
+            old
+        };
+        emit_wifi_state_signals(obj).await;
+        if new_dev_state != old_dev_state {
+            if let Ok(iface) = obj.interface::<_, NmDevice>(PATH_NM_WIFI_DEV).await {
+                let _ = NmDevice::device_state_changed(
+                    iface.signal_emitter(),
+                    new_dev_state,
+                    old_dev_state,
+                    0,
+                )
+                .await;
+            }
+        }
+    }
+
+    pub async fn emit_bluetooth(&self) {
+        self.sync_bluetooth_devices().await;
+        let obj = self.connection.object_server();
+        if let Ok(iface) = obj.interface::<_, BluezAdapter>(PATH_BLUEZ_ADAPTER).await {
+            let em = iface.signal_emitter();
+            let a = iface.get().await;
+            let _ = a.powered_changed(em).await;
+            let _ = a.discovering_changed(em).await;
+        }
+    }
+
+    pub async fn emit_display(&self) {
+        let obj = self.connection.object_server();
+        if let Ok(iface) = obj.interface::<_, AndyDisplay>(PATH_DISPLAY).await {
+            let em = iface.signal_emitter();
+            let d = iface.get().await;
+            let _ = d.percent_changed(em).await;
+            let _ = d.current_changed(em).await;
+            let _ = d.max_changed(em).await;
+        }
+        if let Ok(iface) = obj.interface::<_, HadessSensorProxy>(PATH_SENSOR_PROXY).await {
+            let em = iface.signal_emitter();
+            let s = iface.get().await;
+            let _ = s.has_accelerometer_changed(em).await;
+            let _ = s.accelerometer_orientation_changed(em).await;
+            let _ = s.accelerometer_tilt_changed(em).await;
+        }
+    }
+
+    pub async fn emit_notifications(&self, closed_ids: &[u32]) {
+        let obj = self.connection.object_server();
+        if let Ok(iface) = obj.interface::<_, AndyNotificationsExt>(PATH_NOTIFICATIONS).await {
+            let em = iface.signal_emitter();
+            let ext = iface.get().await;
+            let payload = ext.active_json().await;
+            let _ = ext.active_json_changed(em).await;
+            let _ = ext.unread_count_changed(em).await;
+            let _ = AndyNotificationsExt::notifications_updated(em, &payload).await;
+        }
+        if !closed_ids.is_empty() {
+            if let Ok(iface) = obj.interface::<_, FreedesktopNotifications>(PATH_NOTIFICATIONS).await {
+                let em = iface.signal_emitter();
+                for &id in closed_ids {
+                    let _ = FreedesktopNotifications::notification_closed(em, id, 2).await;
+                }
+            }
+        }
+        self.forward_notifications_to_session_daemon().await;
+    }
+
+    async fn forward_notifications_to_session_daemon(&self) {
+        let items = self.state.read().await.notifications.clone();
+        let active_keys: HashSet<String> = items.iter().map(|n| n.key.clone()).collect();
+        let proxy = match zbus::Proxy::new(
+            &self.connection,
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+        )
+        .await
+        {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let mut fwd = self.forwarded_android_notifs.lock().await;
+        let stale: Vec<(String, u32)> = fwd
+            .iter()
+            .filter(|(k, _)| !active_keys.contains(*k))
+            .map(|(k, &v)| (k.clone(), v))
+            .collect();
+        for (k, id) in stale {
+            let _ = proxy.call::<_, _, ()>("CloseNotification", &(id,)).await;
+            fwd.remove(&k);
+        }
+        for item in items {
+            if fwd.contains_key(&item.key) || item.app.starts_with(SESSION_APP) {
+                continue;
+            }
+            let app_name = if item.app_name.is_empty() {
+                item.app.clone()
+            } else {
+                item.app_name.clone()
+            };
+            let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+            let actions: Vec<&str> = Vec::new();
+            if let Ok(nid) = proxy
+                .call::<_, _, u32>(
+                    "Notify",
+                    &(
+                        app_name.as_str(),
+                        0u32,
+                        "",
+                        item.title.as_str(),
+                        item.body.as_str(),
+                        actions,
+                        hints,
+                        -1i32,
+                    ),
+                )
+                .await
+            {
+                fwd.insert(item.key, nid);
+            }
+        }
+    }
+
+    pub async fn emit_modem(&self) {
+        let obj = self.connection.object_server();
+        let (new_state, calls) = {
+            let g = self.state.read().await;
+            (mm_modem_state(&g.modem), g.modem.calls.clone())
+        };
+        let old_state = {
+            let mut g = self.state.write().await;
+            let old = g.last_mm_state;
+            g.last_mm_state = new_state;
+            old
+        };
+        if let Ok(iface) = obj.interface::<_, MmModem>(PATH_MM_MODEM).await {
+            let em = iface.signal_emitter();
+            let m = iface.get().await;
+            let _ = m.state_changed(em).await;
+            let _ = m.signal_quality_changed(em).await;
+            let _ = m.access_technologies_changed(em).await;
+            let _ = m.own_numbers_changed(em).await;
+            if new_state != old_state {
+                let _ = MmModem::state_changed_signal(em, old_state, new_state, 0).await;
+            }
+        }
+        if let Ok(iface) = obj.interface::<_, MmModem3gpp>(PATH_MM_MODEM).await {
+            let em = iface.signal_emitter();
+            let m = iface.get().await;
+            let _ = m.registration_state_changed(em).await;
+            let _ = m.operator_name_changed(em).await;
+            let _ = m.operator_code_changed(em).await;
+        }
+        self.sync_modem_calls(&calls).await;
+    }
+
+    async fn sync_modem_calls(&self, calls: &[telephony::Call]) {
+        let obj = self.connection.object_server();
+        let voice_iface = obj.interface::<_, MmModemVoice>(PATH_MM_MODEM).await.ok();
+        let mut active_ids = HashSet::new();
+
+        for c in calls {
+            let target_state = mm_call_state(c.state);
+            let target_dir = mm_call_direction(c.direction);
+            let existing = {
+                let g = self.state.read().await;
+                g.mm_calls
+                    .iter()
+                    .find(|(_, rec)| {
+                        rec.call_id == Some(c.id)
+                            || (rec.call_id.is_none()
+                                && !c.number.is_empty()
+                                && rec.number == c.number)
+                    })
+                    .map(|(&id, rec)| (id, rec.state, rec.path.clone()))
+            };
+            if let Some((local_id, old_state, path)) = existing {
+                active_ids.insert(local_id);
+                {
+                    let mut g = self.state.write().await;
+                    if let Some(rec) = g.mm_calls.get_mut(&local_id) {
+                        rec.call_id = Some(c.id);
+                        rec.state = target_state;
+                        rec.direction = target_dir;
+                        if !c.number.is_empty() {
+                            rec.number = c.number.clone();
+                        }
+                    }
+                }
+                if old_state != target_state {
+                    if let Ok(ci) = obj.interface::<_, MmCall>(path.as_str()).await {
+                        let em = ci.signal_emitter();
+                        let _ = ci.get().await.state_changed(em).await;
+                        let _ = MmCall::state_changed_signal(em, old_state, target_state, 0).await;
+                    }
+                }
+            } else {
+                let (local_id, path) = {
+                    let mut g = self.state.write().await;
+                    let id = g.next_mm_call_id;
+                    g.next_mm_call_id += 1;
+                    let p = format!("/org/freedesktop/ModemManager1/Call/{id}");
+                    g.mm_calls.insert(
+                        id,
+                        MmCallRecord {
+                            path: p.clone(),
+                            call_id: Some(c.id),
+                            number: c.number.clone(),
+                            direction: target_dir,
+                            state: target_state,
+                            state_reason: 0,
+                            created_at: Instant::now(),
+                        },
+                    );
+                    (id, p)
+                };
+                active_ids.insert(local_id);
+                let _ = obj
+                    .at(
+                        path.as_str(),
+                        MmCall {
+                            id: local_id,
+                            state: self.state.clone(),
+                            fw: self.fw.clone(),
+                        },
+                    )
+                    .await;
+                if let (Some(ref vi), Ok(op)) = (&voice_iface, OwnedObjectPath::try_from(path.as_str())) {
+                    let _ = vi.get().await.calls_changed(vi.signal_emitter()).await;
+                    let _ = MmModemVoice::call_added(vi.signal_emitter(), op).await;
+                }
+            }
+        }
+
+        let ended: Vec<(u32, i32, String)> = {
+            let g = self.state.read().await;
+            g.mm_calls
+                .iter()
+                .filter(|(id, rec)| !active_ids.contains(id) && rec.state != MM_CALL_TERMINATED)
+                .map(|(&id, rec)| (id, rec.state, rec.path.clone()))
+                .collect()
+        };
+        for (local_id, old_state, path) in ended {
+            {
+                let mut g = self.state.write().await;
+                if let Some(rec) = g.mm_calls.get_mut(&local_id) {
+                    rec.state = MM_CALL_TERMINATED;
+                }
+            }
+            if let Ok(ci) = obj.interface::<_, MmCall>(path.as_str()).await {
+                let em = ci.signal_emitter();
+                let _ = ci.get().await.state_changed(em).await;
+                let _ = MmCall::state_changed_signal(em, old_state, MM_CALL_TERMINATED, 0).await;
+            }
+        }
+    }
+
+    pub async fn ingest_incoming_sms(&self, number: String, text: String, timestamp: String) -> String {
+        let (id, path) = {
+            let mut g = self.state.write().await;
+            let id = g.next_mm_sms_id;
+            g.next_mm_sms_id += 1;
+            let path = format!("/org/freedesktop/ModemManager1/SMS/{id}");
+            g.mm_sms.insert(
+                id,
+                MmSmsRecord {
+                    path: path.clone(),
+                    number,
+                    text,
+                    state: 3,    // MM_SMS_STATE_RECEIVED
+                    pdu_type: 1, // MM_SMS_PDU_TYPE_DELIVER
+                    timestamp,
+                },
+            );
+            (id, path)
+        };
+        let obj = self.connection.object_server();
+        let _ = obj
+            .at(
+                path.as_str(),
+                MmSms {
+                    id,
+                    state: self.state.clone(),
+                    fw: self.fw.clone(),
+                },
+            )
+            .await;
+        if let Ok(mi) = obj.interface::<_, MmModemMessaging>(PATH_MM_MODEM).await {
+            let em = mi.signal_emitter();
+            let _ = mi.get().await.messages_changed(em).await;
+            if let Ok(op) = OwnedObjectPath::try_from(path.as_str()) {
+                let _ = MmModemMessaging::added(em, op, true).await;
+            }
+        }
+        path
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MonitorConfig {
+    pub framework_socket: PathBuf,
+    pub applications_dir: Option<PathBuf>,
+    pub supervisor_socket: Option<PathBuf>,
+}
+
+async fn push_dns_to_supervisor(socket: &PathBuf, servers: Vec<String>) {
+    if let Ok(mut conn) = VarlinkConn::connect(socket).await {
+        let _ = supervisor::Supervisor::new(&mut conn)
+            .set_dns(supervisor::SetDnsParams {
+                servers,
+                search: Vec::new(),
+            })
+            .await;
+    }
+}
+
+/// Spawns one Varlink `Monitor` task per `org.andy.*` interface and awaits
+/// them all until `shutdown` turns true.
+pub async fn run_monitors(
+    cfg: MonitorConfig,
+    state: SharedState,
+    handle: Arc<ProjectionHandle>,
+    shutdown: watch::Receiver<bool>,
+) {
+    let fw = Framework::new(cfg.framework_socket.clone());
+    let mut tasks: Vec<JoinHandle<()>> = Vec::new();
+
+    // 1. org.andy.Power.Monitor
+    {
+        let (fw, st, h, sd) = (fw.clone(), state.clone(), handle.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            monitor::<power::MonitorReply, _>(fw, power::methods::MONITOR, sd, move |reply: power::MonitorReply| {
+                let (st, h) = (st.clone(), h.clone());
+                async move {
+                    st.write().await.battery = reply.event.battery;
+                    h.emit_battery().await;
+                }
+            })
+            .await;
+        }));
+    }
+
+    // 2. org.andy.Network.Monitor
+    {
+        let (fw, st, h, sd, sup) = (
+            fw.clone(),
+            state.clone(),
+            handle.clone(),
+            shutdown.clone(),
+            cfg.supervisor_socket.clone(),
+        );
+        tasks.push(tokio::spawn(async move {
+            monitor::<vnet::MonitorReply, _>(fw, vnet::methods::MONITOR, sd, move |reply: vnet::MonitorReply| {
+                let (st, h, sup) = (st.clone(), h.clone(), sup.clone());
+                async move {
+                    let dns = {
+                        let mut g = st.write().await;
+                        if let Some(wifi) = reply.event.wifi {
+                            apply_wifi(&mut g, wifi);
+                        }
+                        if let Some(servers) = reply.event.dns_servers {
+                            if servers != g.dns_servers {
+                                g.dns_servers = servers.clone();
+                                Some(servers)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    };
+                    h.emit_wifi().await;
+                    if let (Some(sock), Some(servers)) = (sup, dns) {
+                        push_dns_to_supervisor(&sock, servers).await;
+                    }
+                }
+            })
+            .await;
+        }));
+    }
+
+    // 3. org.andy.Bluetooth.Monitor
+    {
+        let (fw, st, h, sd) = (fw.clone(), state.clone(), handle.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            monitor::<bluetooth::MonitorReply, _>(fw, bluetooth::methods::MONITOR, sd, move |reply: bluetooth::MonitorReply| {
+                let (st, h) = (st.clone(), h.clone());
+                async move {
+                    st.write().await.bluetooth = reply.event.state;
+                    h.emit_bluetooth().await;
+                }
+            })
+            .await;
+        }));
+    }
+
+    // 4. org.andy.Display.Monitor
+    {
+        let (fw, st, h, sd) = (fw.clone(), state.clone(), handle.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            monitor::<display::MonitorReply, _>(fw, display::methods::MONITOR, sd, move |reply: display::MonitorReply| {
+                let (st, h) = (st.clone(), h.clone());
+                async move {
+                    let ev = reply.event;
+                    let mut changed_hints: Option<String> = None;
+                    {
+                        let mut g = st.write().await;
+                        if let Some(b) = ev.brightness {
+                            g.brightness = b;
+                        }
+                        if let Some(ori) = ev.orientation {
+                            g.orientation = ori;
+                            g.readings.has_accelerometer = true;
+                            g.readings.orientation = orientation_str(ori).into();
+                        }
+                        if let Some(app_ori) = ev.app_orientation {
+                            let s = orientation_str(app_ori.orientation);
+                            if s == "undefined" {
+                                g.app_orientation_hints.remove(&app_ori.app_id);
+                            } else {
+                                g.app_orientation_hints.insert(app_ori.app_id, s.into());
+                            }
+                            changed_hints = Some(
+                                serde_json::to_string(&g.app_orientation_hints)
+                                    .unwrap_or_else(|_| "{}".into()),
+                            );
+                        }
+                    }
+                    h.emit_display().await;
+                    if let Some(payload) = changed_hints {
+                        if let Ok(iface) = h
+                            .connection
+                            .object_server()
+                            .interface::<_, AndyDisplay>(PATH_DISPLAY)
+                            .await
+                        {
+                            let em = iface.signal_emitter();
+                            let _ = iface.get().await.app_orientation_hints_changed(em).await;
+                            let _ = AndyDisplay::orientation_hints_changed(em, &payload).await;
+                        }
+                    }
+                }
+            })
+            .await;
+        }));
+    }
+
+    // 5. org.andy.Notifications.Monitor
+    {
+        let (fw, st, h, sd) = (fw.clone(), state.clone(), handle.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            monitor::<vnotif::MonitorReply, _>(fw, vnotif::methods::MONITOR, sd, move |reply: vnotif::MonitorReply| {
+                let (st, h) = (st.clone(), h.clone());
+                async move {
+                    let closed = st.write().await.apply_notifications(reply.event, &h.next_notif_id);
+                    h.emit_notifications(&closed).await;
+                }
+            })
+            .await;
+        }));
+    }
+
+    // 6. org.andy.Telephony.Monitor
+    {
+        let (fw, st, h, sd) = (fw.clone(), state.clone(), handle.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            monitor::<telephony::MonitorReply, _>(fw, telephony::methods::MONITOR, sd, move |reply: telephony::MonitorReply| {
+                let (st, h) = (st.clone(), h.clone());
+                async move {
+                    let ev = reply.event;
+                    if let Some(modem) = ev.modem {
+                        st.write().await.modem = modem;
+                        h.emit_modem().await;
+                    }
+                    if let Some(sms) = ev.sms {
+                        let ts = sms.timestamp_usec.to_string();
+                        let _ = h.ingest_incoming_sms(sms.number, sms.text, ts).await;
+                    }
+                }
+            })
+            .await;
+        }));
+    }
+
+    // 7. org.andy.Apps.Monitor
+    if let Some(apps_dir) = cfg.applications_dir.clone() {
+        let (fw, st, sd) = (fw.clone(), state.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            let fw_inner = fw.clone();
+            monitor::<apps::MonitorReply, _>(fw, apps::methods::MONITOR, sd, move |reply: apps::MonitorReply| {
+                let (st, dir, fw_inner) = (st.clone(), apps_dir.clone(), fw_inner.clone());
+                async move {
+                    let list = reply.event.apps;
+                    st.write().await.apps = list.clone();
+                    hydrate_android_app_icons(&dir, &list, &fw_inner).await;
+                    let _ = sync_android_desktop_entries(&dir, &list);
+                }
+            })
+            .await;
+        }));
+    }
+
+    // 8. org.andy.Camera.Monitor (torch state)
+    {
+        let (fw, st, sd) = (fw.clone(), state.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            monitor::<camera::MonitorReply, _>(fw, camera::methods::MONITOR, sd, move |reply: camera::MonitorReply| {
+                let st = st.clone();
+                async move {
+                    st.write().await.torch = reply.event.torch;
+                }
+            })
+            .await;
+        }));
+    }
+
+    for t in tasks {
+        let _ = t.await;
+    }
+}
+
+fn orientation_str(ori: display::Orientation) -> &'static str {
+    match ori {
+        display::Orientation::Undefined => "undefined",
+        display::Orientation::Normal => "normal",
+        display::Orientation::BottomUp => "bottom-up",
+        display::Orientation::LeftUp => "left-up",
+        display::Orientation::RightUp => "right-up",
+    }
+}

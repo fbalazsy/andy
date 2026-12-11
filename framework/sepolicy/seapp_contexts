@@ -1,0 +1,2 @@
+# Assign platform-signed AndyFramework priv-app to its isolated User 0 SELinux domain.
+user=_app seinfo=platform name=org.andy.framework domain=andy_framework_app type=app_data_file levelFrom=user

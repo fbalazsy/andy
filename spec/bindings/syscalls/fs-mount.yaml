@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/fs-mount.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: Mount, superblock and pivot operations system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Mount, superblock and pivot operations as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: fs-mount
+syscalls:
+  chroot:
+    nr: {arm64: 51, arm: 61}
+    since_gki: '5.4'
+    entry: {arm64: sys_chroot, arm: sys_chroot}
+    args: [const char __user *filename]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [chroot]
+    andy:
+      mode: native
+      gated_by: ['cap:CAP_SYS_CHROOT']
+      note: Effective only for the supervisor; the session holds no capabilities.
+    review: derived
+    evidence: designed
+  fsconfig:
+    nr: {arm64: 431, arm: 431}
+    since_gki: '5.4'
+    entry: {arm64: sys_fsconfig, arm: sys_fsconfig}
+    args: [int fs_fd, unsigned int cmd, const char __user *key, const void __user *value, int aux]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  fsmount:
+    nr: {arm64: 432, arm: 432}
+    since_gki: '5.4'
+    entry: {arm64: sys_fsmount, arm: sys_fsmount}
+    args: [int fs_fd, unsigned int flags, unsigned int ms_flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  fsopen:
+    nr: {arm64: 430, arm: 430}
+    since_gki: '5.4'
+    entry: {arm64: sys_fsopen, arm: sys_fsopen}
+    args: [const char __user *fs_name, unsigned int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  fspick:
+    nr: {arm64: 433, arm: 433}
+    since_gki: '5.4'
+    entry: {arm64: sys_fspick, arm: sys_fspick}
+    args: [int dfd, const char __user *path, unsigned int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  fstatfs:
+    nr: {arm64: 44, arm: 100}
+    since_gki: '5.4'
+    entry: {arm64: sys_fstatfs, arm: compat_sys_fstatfs}
+    args: [unsigned int fd, struct statfs __user *buf]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [__fstatfs]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  fstatfs64:
+    nr: {arm: 267}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_aarch32_fstatfs64}
+    args: [unsigned int fd, compat_size_t sz, struct compat_statfs64 __user *buf]
+    android: {arm: allow/allow}
+    bionic: [__fstatfs64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  listmount:
+    nr: {arm64: 458, arm: 458}
+    since_gki: '6.12'
+    entry: {arm64: sys_listmount, arm: sys_listmount}
+    args: [const struct mnt_id_req __user *req, u64 __user *mnt_ids, size_t nr_mnt_ids, unsigned int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native, note: Read-only mount introspection of the private namespace.}
+    review: derived
+    evidence: designed
+  mount:
+    nr: {arm64: 40, arm: 21}
+    since_gki: '5.4'
+    entry: {arm64: sys_mount, arm: sys_mount}
+    args: [char __user *dev_name, char __user *dir_name, char __user *type, unsigned long flags, void __user *data]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [mount]
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  mount_setattr:
+    nr: {arm64: 442, arm: 442}
+    since_gki: '5.15'
+    entry: {arm64: sys_mount_setattr, arm: sys_mount_setattr}
+    args: [int dfd, const char __user *path, unsigned int flags, struct mount_attr __user *uattr, size_t usize]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  move_mount:
+    nr: {arm64: 429, arm: 429}
+    since_gki: '5.4'
+    entry: {arm64: sys_move_mount, arm: sys_move_mount}
+    args: [int from_dfd, const char __user *from_path, int to_dfd, const char __user *to_path, unsigned int ms_flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  nfsservctl:
+    nr: {arm64: 42, arm: 169}
+    since_gki: '5.4'
+    entry: {arm64: sys_ni_syscall, arm: sys_ni_syscall}
+    args: []
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: denied, errno: ENOSYS, reason: not-implemented, note: Reserved slot; the kernel returns ENOSYS (sys_ni_syscall
+        or CONFIG_USELIB=n in GKI).}
+    review: derived
+    evidence: designed
+  open_tree:
+    nr: {arm64: 428, arm: 428}
+    since_gki: '5.4'
+    entry: {arm64: sys_open_tree, arm: sys_open_tree}
+    args: [int dfd, const char __user *path, unsigned flags]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  open_tree_attr:
+    nr: {arm64: 467, arm: 467}
+    since_gki: '6.18'
+    entry: {arm64: sys_open_tree_attr, arm: sys_open_tree_attr}
+    args: [int dfd, const char __user *path, unsigned flags, struct mount_attr __user *uattr, size_t usize]
+    android: {arm64: block/block, arm: block/block}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  pivot_root:
+    nr: {arm64: 41, arm: 218}
+    since_gki: '5.4'
+    entry: {arm64: sys_pivot_root, arm: sys_pivot_root}
+    args: [const char __user *new_root, const char __user *put_old]
+    android: {arm64: allow/allow, arm: block/block}
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  quotactl:
+    nr: {arm64: 60, arm: 131}
+    since_gki: '5.4'
+    entry: {arm64: sys_quotactl, arm: sys_quotactl}
+    args: [unsigned int cmd, const char __user *special, qid_t id, void __user *addr]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [quotactl]
+    andy: {mode: denied, errno: EPERM, reason: host-owned, note: Quotas on Android data partitions are owned by installd.}
+    review: derived
+    evidence: designed
+  quotactl_fd:
+    nr: {arm64: 443, arm: 443}
+    since_gki: '5.15'
+    entry: {arm64: sys_quotactl_fd, arm: sys_quotactl_fd}
+    args: [unsigned int fd, unsigned int cmd, qid_t id, void __user *addr]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: denied, errno: EPERM, reason: host-owned, note: Quotas on Android data partitions are owned by installd.}
+    review: derived
+    evidence: designed
+  statfs:
+    nr: {arm64: 43, arm: 99}
+    since_gki: '5.4'
+    entry: {arm64: sys_statfs, arm: compat_sys_statfs}
+    args: [const char __user * path, struct statfs __user *buf]
+    android: {arm64: allow/allow, arm: block/block}
+    bionic: [__statfs]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  statfs64:
+    nr: {arm: 266}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_aarch32_statfs64}
+    args: [const char __user *path, compat_size_t sz, struct compat_statfs64 __user *buf]
+    android: {arm: allow/allow}
+    bionic: [__statfs64]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  statmount:
+    nr: {arm64: 457, arm: 457}
+    since_gki: '6.12'
+    entry: {arm64: sys_statmount, arm: sys_statmount}
+    args: [const struct mnt_id_req __user *req, struct statmount __user *buf, size_t bufsize, unsigned int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native, note: Read-only mount introspection of the private namespace.}
+    review: derived
+    evidence: designed
+  swapoff:
+    nr: {arm64: 225, arm: 115}
+    since_gki: '5.4'
+    entry: {arm64: sys_swapoff, arm: sys_swapoff}
+    args: [const char __user *specialfile]
+    android: {arm64: block/block, arm: block/block}
+    bionic: [swapoff]
+    andy: {mode: denied, errno: EPERM, reason: host-owned, note: zram/swap is configured by Android init; no sys_admin over
+        global swap.}
+    review: derived
+    evidence: designed
+  swapon:
+    nr: {arm64: 224, arm: 87}
+    since_gki: '5.4'
+    entry: {arm64: sys_swapon, arm: sys_swapon}
+    args: [const char __user *specialfile, int swap_flags]
+    android: {arm64: block/block, arm: block/block}
+    bionic: [swapon]
+    andy: {mode: denied, errno: EPERM, reason: host-owned, note: zram/swap is configured by Android init; no sys_admin over
+        global swap.}
+    review: derived
+    evidence: designed
+  sync:
+    nr: {arm64: 81, arm: 36}
+    since_gki: '5.4'
+    entry: {arm64: sys_sync, arm: sys_sync}
+    args: []
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sync]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  syncfs:
+    nr: {arm64: 267, arm: 373}
+    since_gki: '5.4'
+    entry: {arm64: sys_syncfs, arm: sys_syncfs}
+    args: [int fd]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [syncfs]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sysfs:
+    nr: {arm: 135}
+    since_gki: '5.4'
+    entry: {arm: sys_sysfs}
+    args: [int option, unsigned long arg1, unsigned long arg2]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: statfs
+    review: derived
+    evidence: designed
+  umount2:
+    nr: {arm64: 39, arm: 52}
+    since_gki: '5.4'
+    entry: {arm64: sys_umount, arm: sys_umount}
+    args: [char __user *name, int flags]
+    android: {arm64: block/allow, arm: block/allow}
+    bionic: [umount2]
+    andy:
+      mode: mediated
+      errno: EPERM
+      reason: supervisor-only
+      api: [org.andy.Storage.Mount]
+      note: Only the supervisor builds the mount namespace (CLONE_NEWNS + pivot_root). Session processes have no CAP_SYS_ADMIN;
+        removable storage is exposed through udisks2 projected onto org.andy.Storage.
+    review: derived
+    evidence: designed
+  ustat:
+    nr: {arm: 62}
+    since_gki: '5.4'
+    entry: {arm: compat_sys_ustat}
+    args: [unsigned dev, struct compat_ustat __user *u32]
+    android: {arm: block/block}
+    andy: {mode: native}
+    superseded_by: statfs
+    review: derived
+    evidence: designed

@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Power.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Battery, power profiles and system power state
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Battery and power state from Android BatteryManager/PowerManager, projected
+  onto UPower and the logind Manager power methods.
+interface: org.andy.Power
+version: 1
+android: [android.os.BatteryManager, android.os.PowerManager]
+linux:
+  - {kind: dbus, name: org.freedesktop.UPower, standard: UPower 1.90}
+  - {kind: dbus, name: org.freedesktop.login1.Manager, standard: systemd 258}
+types:
+  ChargeState:
+    enum: [unknown, charging, discharging, empty, fully_charged, pending_charge, pending_discharge]
+  PowerProfile:
+    enum: [power_saver, balanced, performance]
+  ThermalStatus:
+    enum: [none, light, moderate, severe, critical, emergency, shutdown]
+  RebootTarget:
+    enum: [normal, bootloader, recovery, fastbootd, userspace]
+  ThermalZone:
+    fields:
+      name: string
+      kind: string
+      temperatureCelsius: float
+      status: ThermalStatus
+  ThermalState:
+    fields:
+      status: ThermalStatus
+      zones: '[]ThermalZone'
+  Battery:
+    fields: {present: bool, percentage: float, state: ChargeState, pluggedIn: bool, timeToEmptySec: int, timeToFullSec: int,
+      temperatureCelsius: '?float', voltage: '?float'}
+  Event:
+    fields: {battery: Battery}
+methods:
+  GetBattery:
+    description: Returns the battery state.
+    returns: {battery: Battery}
+    android:
+      api: [android.os.BatteryManager#getIntProperty]
+    authorization: none
+    status: implemented
+  GetPowerSave:
+    description: Returns whether battery saver is on.
+    returns: {enabled: bool}
+    android:
+      api: [android.os.PowerManager#isPowerSaveMode]
+    authorization: none
+    status: implemented
+    replaces: phone.powersave.get
+  SetPowerSave:
+    description: Turns battery saver on or off.
+    parameters: {enabled: bool}
+    android:
+      api: [android.os.PowerManager#setPowerSaveModeEnabled]
+      permission: [android.permission.POWER_SAVER]
+    authorization: none
+    status: implemented
+    replaces: phone.powersave.set
+  Reboot:
+    description: Reboots the device.
+    android:
+      api: [android.os.PowerManager#reboot]
+      permission: [android.permission.REBOOT]
+    authorization: confirm
+    status: planned
+  PowerOff:
+    description: Shuts the device down.
+    android:
+      api: [android.os.PowerManager#shutdown]
+      permission: [android.permission.REBOOT]
+    authorization: confirm
+    status: planned
+  Monitor:
+    description: Streams state changes. The first reply carries the current state, every further reply one change.
+    returns: {event: Event}
+    streaming: true
+    android:
+      api: [android.content.Intent#ACTION_BATTERY_CHANGED]
+    authorization: none
+    status: implemented
+  GetProfile:
+    description: Returns the active platform power/performance profile.
+    returns: {profile: PowerProfile}
+    android:
+      api: [android.os.PowerManager#isPowerSaveMode]
+    authorization: none
+    status: planned
+  SetProfile:
+    description: Selects the platform power/performance profile.
+    parameters: {profile: PowerProfile}
+    android:
+      api: [android.os.PowerManager#setPowerSaveModeEnabled]
+      permission: [android.permission.DEVICE_POWER]
+    authorization: none
+    status: planned
+  GetThermalState:
+    description: Returns overall thermal throttling status and per-zone temperatures.
+    returns: {thermal: ThermalState}
+    android:
+      api: [android.os.PowerManager#getCurrentThermalStatus]
+    authorization: none
+    status: planned
+  Inhibit:
+    description: Acquires a host wake lock preventing suspend while a session task is active.
+    parameters: {who: string, why: string}
+    returns: {cookie: int}
+    android:
+      api: [android.os.PowerManager#newWakeLock]
+      permission: [android.permission.WAKE_LOCK]
+    authorization: none
+    status: planned
+  Uninhibit:
+    description: Releases a previously acquired wake lock cookie.
+    parameters: {cookie: int}
+    android:
+      api: [android.os.PowerManager.WakeLock#release]
+    authorization: none
+    status: planned
+  SetChargingLimit:
+    description: Configures an optional battery charge limit percentage (0 disables the limit).
+    parameters: {limitPercent: int}
+    android:
+      api: [android.os.BatteryManager]
+    authorization: none
+    status: planned
+  SetReverseWireless:
+    description: Enables or disables reverse wireless charging where supported.
+    parameters: {enabled: bool}
+    android:
+      api: [android.os.BatteryManager]
+    authorization: none
+    status: planned

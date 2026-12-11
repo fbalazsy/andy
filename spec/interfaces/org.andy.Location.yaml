@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Location.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: Location
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Location from Android LocationManager, projected onto GeoClue.
+interface: org.andy.Location
+version: 1
+android: [android.location.LocationManager]
+linux:
+  - {kind: dbus, name: org.freedesktop.GeoClue2, standard: GeoClue 2.7}
+types:
+  Fix:
+    fields: {latitude: float, longitude: float, accuracyM: float, altitudeM: '?float', timestampUsec: int}
+  State:
+    fields: {available: bool, enabled: bool, gps: bool, fix: '?Fix'}
+methods:
+  GetState:
+    description: Returns location availability and the last known fix.
+    returns: {state: State}
+    android:
+      api: [android.location.LocationManager#getLastKnownLocation, android.location.LocationManager#isLocationEnabled]
+      permission: [android.permission.ACCESS_FINE_LOCATION]
+    authorization: none
+    status: implemented
+    replaces: phone.location.get
+  SetEnabled:
+    description: Turns location services on or off.
+    parameters: {enabled: bool}
+    android:
+      api: [android.location.LocationManager#setLocationEnabledForUser]
+      permission: [android.permission.WRITE_SECURE_SETTINGS]
+    authorization: none
+    status: implemented
+    replaces: phone.location.set
+  Monitor:
+    description: Streams live GNSS and fused location updates.
+    parameters: {minTimeMs: '?int', minDistanceM: '?float'}
+    returns: {state: State}
+    streaming: true
+    android:
+      api: [android.location.LocationManager#requestLocationUpdates]
+      permission: [android.permission.ACCESS_FINE_LOCATION]
+    authorization: none
+    status: planned

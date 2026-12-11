@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/projections/org.freedesktop.ModemManager1.Modem.Messaging.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/projection.schema.yaml#
+title: org.freedesktop.ModemManager1.Modem.Messaging projection
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  andyd's implementation of org.freedesktop.ModemManager1.Modem.Messaging (ModemManager 1.24.0).
+interface: org.freedesktop.ModemManager1.Modem.Messaging
+standard: ModemManager 1.24.0
+members:
+  Create:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.SendSms]
+    review: derived
+  Delete:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.ListSms, org.andy.Telephony.Monitor]
+    review: derived
+  List:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.ListSms, org.andy.Telephony.Monitor]
+    review: derived
+  SetDefaultStorage:
+    kind: method
+    status: implemented
+    via: [org.andy.Telephony.ListSms, org.andy.Telephony.Monitor]
+    review: derived
+  DefaultStorage:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms, org.andy.Telephony.Monitor]
+    review: derived
+  Messages:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms, org.andy.Telephony.Monitor]
+    review: derived
+  SupportedStorages:
+    kind: property
+    status: implemented
+    via: [org.andy.Telephony.ListSms, org.andy.Telephony.Monitor]
+    review: derived
+  Added:
+    kind: signal
+    status: implemented
+    via: [org.andy.Telephony.ListSms, org.andy.Telephony.Monitor]
+    review: derived
+  Deleted:
+    kind: signal
+    status: implemented
+    via: [org.andy.Telephony.ListSms, org.andy.Telephony.Monitor]
+    review: derived

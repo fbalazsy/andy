@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/ioctl/drm.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/ioctl.schema.yaml#
+title: Direct Rendering Manager (DRM) ioctl interface
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  Standard Linux DRM/KMS and render-node ioctls (/dev/dri/card*, /dev/dri/renderD*).
+  KMS master ownership belongs to the Android display composer; session compositors
+  present via Wayland (AndySurface) and org.andy.Display. Render-node buffer and
+  syncobj ioctls are native on platforms with a DRM render node.
+family: drm
+device: /dev/dri/card*, /dev/dri/renderD*
+commands:
+  DRM_IOCTL_VERSION:
+    kind: ioctl
+    dir: readwrite
+    type: "'d'"
+    nr: '0x00'
+    arg: struct drm_version
+    andy: {mode: native, note: Driver identification on render nodes.}
+    review: curated
+  DRM_IOCTL_GET_CAP:
+    kind: ioctl
+    dir: readwrite
+    type: "'d'"
+    nr: '0x0c'
+    arg: struct drm_get_cap
+    andy: {mode: native, note: "Queries render-node capabilities (PRIME, syncobj, timeline)."}
+    review: curated
+  DRM_IOCTL_PRIME_HANDLE_TO_FD:
+    kind: ioctl
+    dir: readwrite
+    type: "'d'"
+    nr: '0x2d'
+    arg: struct drm_prime_handle
+    andy: {mode: native, note: Exports a GEM handle as a dma-buf fd.}
+    review: curated
+  DRM_IOCTL_PRIME_FD_TO_HANDLE:
+    kind: ioctl
+    dir: readwrite
+    type: "'d'"
+    nr: '0x2e'
+    arg: struct drm_prime_handle
+    andy: {mode: native, note: Imports a dma-buf fd into a render-node GEM handle.}
+    review: curated
+  DRM_IOCTL_SYNCOBJ_CREATE:
+    kind: ioctl
+    dir: readwrite
+    type: "'d'"
+    nr: '0xbf'
+    arg: struct drm_syncobj_create
+    andy: {mode: native, note: Creates a DRM syncobj for explicit GPU synchronization.}
+    review: curated
+  DRM_IOCTL_SET_MASTER:
+    kind: ioctl
+    dir: none
+    type: "'d'"
+    nr: '0x1e'
+    andy: {mode: mediated, errno: EACCES, reason: host-owned, api: [org.andy.Display.GetInfo], note: Display KMS master is owned by the Android composer; session compositors present over Wayland.}
+    review: curated
+  DRM_IOCTL_MODE_ATOMIC:
+    kind: ioctl
+    dir: readwrite
+    type: "'d'"
+    nr: '0xbc'
+    arg: struct drm_mode_atomic
+    andy: {mode: mediated, errno: EACCES, reason: host-owned, api: [org.andy.Display.SetRefreshRate], note: Atomic modesetting is owned by the host composer; refresh rate and color mode are controlled via org.andy.Display.}
+    review: curated

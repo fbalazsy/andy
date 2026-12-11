@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/interfaces/org.andy.Nfc.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/interface.schema.yaml#
+title: NFC
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  NFC controller state.
+interface: org.andy.Nfc
+version: 1
+android: [android.nfc.NfcAdapter]
+linux:
+  - {kind: dbus, name: org.neard, standard: neard 0.19}
+types:
+  NfcEvent:
+    fields: {available: bool, enabled: bool, tagUid: '?string', ndefRecords: '[]string'}
+methods:
+  GetState:
+    description: Returns NFC availability and state.
+    returns: {available: bool, enabled: bool}
+    android:
+      api: [android.nfc.NfcAdapter#isEnabled]
+    authorization: none
+    status: implemented
+    replaces: phone.nfc.get
+  SetEnabled:
+    description: Turns NFC on or off.
+    parameters: {enabled: bool}
+    android:
+      api: [android.nfc.NfcAdapter#enable, android.nfc.NfcAdapter#disable]
+      permission: [android.permission.WRITE_SECURE_SETTINGS]
+    authorization: none
+    status: implemented
+    replaces: phone.nfc.set
+  Monitor:
+    description: Streams NFC controller state changes and discovered NDEF tag payloads.
+    returns: {event: NfcEvent}
+    streaming: true
+    android:
+      api: [android.nfc.NfcAdapter#enableReaderMode]
+      permission: [android.permission.NFC]
+    authorization: none
+    status: planned

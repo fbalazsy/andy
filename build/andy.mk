@@ -1,28 +1,34 @@
 # SPDX-License-Identifier: MIT
-# Device-agnostic AOSP product fragment for the `andy` Linux-on-Android substrate.
-# Inherit from your target device product makefile:
+# Device-independent AOSP product fragment for andy. Inherit it from the device
+# product makefile:
 #   $(call inherit-product, vendor/andy/build/andy.mk)
+#
+# Component names follow spec/naming.yaml.
 
 PRODUCT_PACKAGES += \
-    AndyBridge \
-    privapp_whitelist_org.andy.bridge \
-    AndySurfaceHost \
+    AndyFramework \
+    privapp_whitelist_org.andy.framework \
+    AndySurface \
+    libandy_surface \
+    privapp_whitelist_org.andy.surface \
     AndyFrameworksOverlay \
-    libandy_surface_host \
-    privapp_whitelist_org.andy.surfacehost \
-    andy-linuxd \
+    andy-supervisor \
     andy_pipewire_aaudio_conf \
     andy_makepkg_conf \
     andy_bootstrap_arch \
-    andy-universal
+    andy-venus
+
+# privapp_whitelist_* install
+#   /system_ext/etc/permissions/privapp-permissions-org.andy.framework.xml
+#   /system_ext/etc/permissions/privapp-permissions-org.andy.surface.xml
 
 BOARD_PLAT_PRIVATE_SEPOLICY_DIR += \
-    vendor/andy/android-bridge/sepolicy \
-    vendor/andy/surface-host/sepolicy \
-    vendor/andy/linuxd/sepolicy \
+    vendor/andy/framework/sepolicy \
+    vendor/andy/surface/sepolicy \
+    vendor/andy/supervisor/sepolicy \
     vendor/andy/backends/andy-universal/sepolicy
 
-# Support both 4 KB and 16 KB kernel page sizes
+# 4 KB and 16 KB kernel page sizes
 PRODUCT_MAX_PAGE_SIZE_SUPPORTED ?= 16384
 PRODUCT_NO_BIONIC_PAGE_SIZE_MACRO := true
 

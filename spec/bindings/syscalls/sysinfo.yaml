@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/syscalls/sysinfo.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/syscalls.schema.yaml#
+title: System information system calls
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  System information as seen by Linux programs running under andy.
+
+  Every entry records the kernel ABI facts (syscall numbers for AArch64 and the
+  AArch32 compat table, the kernel entry point and its arguments), the Android
+  zygote seccomp verdict for reference (`app/system`), and the andy contract:
+  `native` (reaches the Android kernel unchanged, subject to the listed gates),
+  `mediated` (refused by the kernel for session processes and provided by the
+  named andy interface method instead) or `denied` (never available; the
+  listed errno is what the kernel returns).
+group: sysinfo
+syscalls:
+  _sysctl:
+    nr: {arm: 149}
+    since_gki: '5.4'
+    entry: {arm: sys_ni_syscall}
+    args: []
+    android: {arm: block/block}
+    andy: {mode: denied, errno: ENOSYS, reason: not-implemented, note: Reserved slot; the kernel returns ENOSYS (sys_ni_syscall
+        or CONFIG_USELIB=n in GKI).}
+    review: derived
+    evidence: designed
+  cachestat:
+    nr: {arm64: 451, arm: 451}
+    since_gki: '6.6'
+    entry: {arm64: sys_cachestat, arm: sys_cachestat}
+    args: [unsigned int fd, struct cachestat_range __user *cstat_range, struct cachestat __user *cstat, unsigned int flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  get_mempolicy:
+    nr: {arm64: 236, arm: 320}
+    since_gki: '5.4'
+    entry: {arm64: sys_get_mempolicy, arm: sys_get_mempolicy}
+    args: [int __user *policy, unsigned long __user *nmask, unsigned long maxnode, unsigned long addr, unsigned long flags]
+    android: {arm64: block/block, arm: block/block}
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getcpu:
+    nr: {arm64: 168, arm: 345}
+    since_gki: '5.4'
+    entry: {arm64: sys_getcpu, arm: sys_getcpu}
+    args: [unsigned __user *cpu, unsigned __user *node, struct getcpu_cache __user *cache]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [__getcpu]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getrandom:
+    nr: {arm64: 278, arm: 384}
+    since_gki: '5.4'
+    entry: {arm64: sys_getrandom, arm: sys_getrandom}
+    args: [char __user *buf, size_t count, unsigned int flags]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getrandom]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  getrusage:
+    nr: {arm64: 165, arm: 77}
+    since_gki: '5.4'
+    entry: {arm64: sys_getrusage, arm: compat_sys_getrusage}
+    args: [int who, struct rusage __user *ru]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [getrusage]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  sysinfo:
+    nr: {arm64: 179, arm: 116}
+    since_gki: '5.4'
+    entry: {arm64: sys_sysinfo, arm: compat_sys_sysinfo}
+    args: [struct sysinfo __user *info]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [sysinfo]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  times:
+    nr: {arm64: 153, arm: 43}
+    since_gki: '5.4'
+    entry: {arm64: sys_times, arm: compat_sys_times}
+    args: [struct tms __user *tbuf]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [times]
+    andy: {mode: native}
+    review: derived
+    evidence: designed
+  uname:
+    nr: {arm64: 160, arm: 122}
+    since_gki: '5.4'
+    entry: {arm64: sys_newuname, arm: sys_newuname}
+    args: [struct new_utsname __user *name]
+    android: {arm64: allow/allow, arm: allow/allow}
+    bionic: [uname]
+    andy: {mode: native}
+    review: derived
+    evidence: designed

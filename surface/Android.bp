@@ -1,0 +1,110 @@
+// AndySurface (/system_ext/priv-app): HOME activity with the Wayland server
+// that presents session surfaces through SurfaceControl.
+
+android_app {
+    name: "AndySurface",
+    srcs: ["src/main/kotlin/**/*.kt"],
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    privileged: true,
+    system_ext_specific: true,
+    compile_multilib: "64",
+    certificate: "platform",
+    overrides: [
+        "Launcher3",
+        "Launcher3QuickStep",
+    ],
+    jni_libs: [
+        "libandy_surface",
+    ],
+    required: [
+        "privapp_whitelist_org.andy.surface",
+    ],
+    optimize: {
+        enabled: false,
+    },
+}
+
+prebuilt_etc {
+    name: "privapp_whitelist_org.andy.surface",
+    system_ext_specific: true,
+    sub_dir: "permissions",
+    src: "privapp-permissions-org.andy.surface.xml",
+    filename_from_src: true,
+}
+
+genrule {
+    name: "andy_xdg_shell_server_h",
+    tools: ["wayland_scanner"],
+    srcs: ["protocols/xdg-shell.xml"],
+    out: ["xdg-shell-server-protocol.h"],
+    cmd: "$(location wayland_scanner) server-header $(in) $(out)",
+}
+
+genrule {
+    name: "andy_xdg_shell_protocol_c",
+    tools: ["wayland_scanner"],
+    srcs: ["protocols/xdg-shell.xml"],
+    out: ["xdg-shell-protocol.c"],
+    cmd: "$(location wayland_scanner) private-code $(in) $(out)",
+}
+
+genrule {
+    name: "andy_linux_dmabuf_server_h",
+    tools: ["wayland_scanner"],
+    srcs: ["protocols/linux-dmabuf-v1.xml"],
+    out: ["linux-dmabuf-unstable-v1-server-protocol.h"],
+    cmd: "$(location wayland_scanner) server-header $(in) $(out)",
+}
+
+genrule {
+    name: "andy_linux_dmabuf_protocol_c",
+    tools: ["wayland_scanner"],
+    srcs: ["protocols/linux-dmabuf-v1.xml"],
+    out: ["linux-dmabuf-unstable-v1-protocol.c"],
+    cmd: "$(location wayland_scanner) private-code $(in) $(out)",
+}
+
+cc_library_shared {
+    name: "libandy_surface",
+    system_ext_specific: true,
+    compile_multilib: "64",
+    cpp_std: "c++20",
+    srcs: [
+        "jni/wayland_host.cpp",
+        "jni/android_presentation.cpp",
+        "jni/surface_jni.cpp",
+    ],
+    generated_sources: [
+        "andy_xdg_shell_protocol_c",
+        "andy_linux_dmabuf_protocol_c",
+    ],
+    generated_headers: [
+        "andy_xdg_shell_server_h",
+        "andy_linux_dmabuf_server_h",
+    ],
+    local_include_dirs: ["jni"],
+    header_libs: [
+        "jni_headers",
+    ],
+    shared_libs: [
+        "libEGL",
+        "libGLESv2",
+        "libvulkan",
+        "libandroid",
+        "liblog",
+        "libnativewindow",
+    ],
+    static_libs: [
+        "libwayland_server",
+        "libffi",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wno-unused-parameter",
+        "-DANDY_SURFACE_HOST_ANDROID=1",
+    ],
+    stl: "c++_shared",
+}

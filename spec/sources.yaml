@@ -1,0 +1,102 @@
+# Pinned upstream sources for the andy specification inventories.
+# `tools/andy-spec sync` downloads these and rewrites spec/inventory/*.tsv;
+# `tools/andy-spec check` then proves that spec/bindings/** covers every row.
+#
+# Inventories are facts about other projects' public interfaces (kernel UAPI
+# syscall numbers, libc syscall stubs, seccomp policy, POSIX function lists).
+# The bindings are the authoritative andy contract; the inventories are the
+# audit baseline they are diffed against.
+kernel:
+  # Android Generic Kernel Image baselines tracked by the spec, oldest first.
+  # A syscall's `since_gki` is the first baseline that exposes it.
+  repo: https://raw.githubusercontent.com/torvalds/linux
+  baselines:
+    - {gki: "5.4",  tag: v5.4}
+    - {gki: "5.10", tag: v5.10}
+    - {gki: "5.15", tag: v5.15}
+    - {gki: "6.1",  tag: v6.1}
+    - {gki: "6.6",  tag: v6.6}
+    - {gki: "6.12", tag: v6.12}
+    - {gki: "6.18", tag: v6.18}
+  # Prototypes (argument lists) are read from the newest baseline.
+  prototypes: [include/linux/syscalls.h, include/linux/compat.h]
+bionic:
+  repo: https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc
+  files:
+    - SYSCALLS.TXT
+    - SECCOMP_ALLOWLIST_COMMON.TXT
+    - SECCOMP_ALLOWLIST_APP.TXT
+    - SECCOMP_ALLOWLIST_SYSTEM.TXT
+    - SECCOMP_BLOCKLIST_COMMON.TXT
+    - SECCOMP_BLOCKLIST_APP.TXT
+    - SECCOMP_PRIORITY.TXT
+posix:
+  url: https://www.kernel.org/pub/linux/docs/man-pages/man-pages-posix/man-pages-posix-2017-a.tar.xz
+  standard: POSIX.1-2017
+ioctl:
+  repo: https://raw.githubusercontent.com/torvalds/linux
+  tag: v6.18
+  headers:
+    binder: include/uapi/linux/android/binder.h
+    binderfs: include/uapi/linux/android/binderfs.h
+    dma_heap: include/uapi/linux/dma-heap.h
+    dma_buf: include/uapi/linux/dma-buf.h
+    sync_file: include/uapi/linux/sync_file.h
+    uinput: include/uapi/linux/uinput.h
+    fuse: include/uapi/linux/fuse.h
+dbus:
+  # Upstream definitions of the freedesktop D-Bus interfaces andyd projects.
+  # Every member listed here must be bound in spec/projections (`andy-spec check`).
+  - project: ModemManager
+    version: 1.24.0
+    format: introspect-xml
+    url: https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/raw/1.24.0/introspection/{interface}.xml
+    interfaces: [org.freedesktop.ModemManager1, org.freedesktop.ModemManager1.Modem, org.freedesktop.ModemManager1.Modem.Modem3gpp,
+                 org.freedesktop.ModemManager1.Modem.Simple, org.freedesktop.ModemManager1.Modem.Voice,
+                 org.freedesktop.ModemManager1.Modem.Messaging, org.freedesktop.ModemManager1.Call,
+                 org.freedesktop.ModemManager1.Sms, org.freedesktop.ModemManager1.Sim]
+  - project: NetworkManager
+    version: 1.52.0
+    format: introspect-xml
+    url: https://gitlab.freedesktop.org/NetworkManager/NetworkManager/-/raw/1.52.0/introspection/{interface}.xml
+    interfaces: [org.freedesktop.NetworkManager, org.freedesktop.NetworkManager.Device, org.freedesktop.NetworkManager.Device.Wireless,
+                 org.freedesktop.NetworkManager.AccessPoint, org.freedesktop.NetworkManager.Settings,
+                 org.freedesktop.NetworkManager.Settings.Connection, org.freedesktop.NetworkManager.Connection.Active]
+  - project: UPower
+    version: v1.90.9
+    format: introspect-xml
+    url: https://gitlab.freedesktop.org/upower/upower/-/raw/v1.90.9/dbus/{interface}.xml
+    interfaces: [org.freedesktop.UPower, org.freedesktop.UPower.Device]
+  - project: iio-sensor-proxy
+    version: "3.7"
+    format: introspect-xml
+    url: https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/raw/3.7/src/{interface}.xml
+    interfaces: [net.hadess.SensorProxy]
+  - project: systemd
+    version: v258
+    format: systemd-docbook
+    url: https://raw.githubusercontent.com/systemd/systemd/v258/man/org.freedesktop.login1.xml
+    interfaces: [org.freedesktop.login1.Session]
+  - project: BlueZ
+    version: "5.83"
+    format: bluez-rst
+    url: https://raw.githubusercontent.com/bluez/bluez/5.83/doc/{doc}.rst
+    interfaces: {org.bluez.Adapter1: org.bluez.Adapter, org.bluez.Device1: org.bluez.Device, org.bluez.Battery1: org.bluez.Battery}
+  - project: Desktop Notifications Specification
+    version: "1.3"
+    format: inline
+    url: https://specifications.freedesktop.org/notification-spec/1.3/protocol.html
+    interfaces:
+      org.freedesktop.Notifications:
+        - [method, GetCapabilities, "", "as"]
+        - [method, Notify, "susssasa{sv}i", "u"]
+        - [method, CloseNotification, "u", ""]
+        - [method, GetServerInformation, "", "ssss"]
+        - [signal, NotificationClosed, "uu", ""]
+        - [signal, ActionInvoked, "us", ""]
+        - [signal, ActivationToken, "us", ""]
+  - project: callaudiod
+    version: "0.1.10"
+    format: introspect-xml
+    url: https://gitlab.com/mobian1/callaudiod/-/raw/0.1.10/data/{interface}.xml
+    interfaces: [org.mobian_project.CallAudio]

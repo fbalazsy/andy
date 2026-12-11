@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT
+%YAML 1.2
+---
+$id: https://github.com/fbalazsy/andy/spec/bindings/posix/ctype.yaml#
+$schema: https://github.com/fbalazsy/andy/spec/schema/posix.schema.yaml#
+title: POSIX.1-2017 <ctype.h>
+maintainers: [andy maintainers <andy@users.noreply.github.com>]
+description: |
+  POSIX.1-2017 interfaces and the system calls they reach on andy.
+  `via: direct` is a one-to-one libc stub, `libc-composite` is built from
+  several calls, `vdso` is served without entering the kernel and
+  `userspace` never enters the kernel. Each syscall is bound in
+  spec/bindings/syscalls, which is where its andy policy lives.
+header: ctype.h
+functions:
+  _tolower: {via: userspace, review: derived}
+  _toupper: {via: userspace, review: derived}
+  isalnum: {via: userspace, review: derived}
+  isalnum_l: {via: userspace, review: derived}
+  isalpha: {via: userspace, review: derived}
+  isalpha_l: {via: userspace, review: derived}
+  isascii: {via: userspace, review: derived}
+  isblank: {via: userspace, review: derived}
+  isblank_l: {via: userspace, review: derived}
+  iscntrl: {via: userspace, review: derived}
+  iscntrl_l: {via: userspace, review: derived}
+  isdigit: {via: userspace, review: derived}
+  isdigit_l: {via: userspace, review: derived}
+  isgraph: {via: userspace, review: derived}
+  isgraph_l: {via: userspace, review: derived}
+  islower: {via: userspace, review: derived}
+  islower_l: {via: userspace, review: derived}
+  isprint: {via: userspace, review: derived}
+  isprint_l: {via: userspace, review: derived}
+  ispunct: {via: userspace, review: derived}
+  ispunct_l: {via: userspace, review: derived}
+  isspace: {via: userspace, review: derived}
+  isspace_l: {via: userspace, review: derived}
+  isupper: {via: userspace, review: derived}
+  isupper_l: {via: userspace, review: derived}
+  isxdigit: {via: userspace, review: derived}
+  isxdigit_l: {via: userspace, review: derived}
+  toascii: {via: userspace, review: derived}
+  tolower: {via: userspace, review: derived}
+  tolower_l: {via: userspace, review: derived}
+  toupper: {via: userspace, review: derived}
+  toupper_l: {via: userspace, review: derived}
