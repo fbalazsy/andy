@@ -4,8 +4,8 @@
 #   $(call inherit-product, vendor/andy/build/andy.mk)
 
 PRODUCT_PACKAGES += \
-    AndyAgentCore \
-    privapp_whitelist_org.andy.agentcore \
+    AndyBridge \
+    privapp_whitelist_org.andy.bridge \
     AndySurfaceHost \
     AndyFrameworksOverlay \
     libandy_surface_host \
@@ -17,7 +17,7 @@ PRODUCT_PACKAGES += \
     andy-universal
 
 BOARD_PLAT_PRIVATE_SEPOLICY_DIR += \
-    vendor/andy/agent-core/aosp/sepolicy \
+    vendor/andy/android-bridge/sepolicy \
     vendor/andy/surface-host/sepolicy \
     vendor/andy/linuxd/sepolicy \
     vendor/andy/backends/andy-universal/sepolicy

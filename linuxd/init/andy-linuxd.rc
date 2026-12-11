@@ -13,7 +13,7 @@ on post-fs-data
     # Persistent Mesa Turnip/Zink shader cache (gid 1003 = AID_GRAPHICS, shared with SurfaceHost).
     mkdir /data/andy/cache 0770 10500 1003
     mkdir /data/andy/cache/mesa 0770 10500 1003
-    # Control and runtime bridge sockets shared across isolated SELinux domains (andy_linuxd, andy_agent_app, andy_surface_host_app).
+    # Control and runtime bridge sockets shared across isolated SELinux domains (andy_linuxd, andy_bridge_app, andy_surface_host_app).
     # Mode 1773 (root:10500): owner/Arch group have rwx; other SELinux-authorized priv-apps have sticky wx (-wx, no directory listing); SELinux MAC blocks all untrusted_app.
     mkdir /data/andy/run 1773 root 10500
     rm /data/andy/run/linuxd.sock

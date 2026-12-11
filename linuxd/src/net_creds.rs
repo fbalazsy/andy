@@ -107,7 +107,7 @@ impl NetCredentials {
     }
 }
 
-/// DNS configuration pushed from `AndyAgentCore`'s `ConnectivityManager.NetworkCallback`.
+/// DNS configuration pushed from `AndyBridge`'s `ConnectivityManager.NetworkCallback`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnsConfig {
     pub servers: Vec<String>,

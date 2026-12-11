@@ -1071,6 +1071,7 @@ fn normalize_tree_modes_for_extraction(dir: &Path) {
 /// chroot-skipped absolute symlinks reported in `bootstrap-tar.log`:
 ///   - `tar: can't link './dst' -> './src': Permission denied`
 ///   - `tar: './dst' /abs/target not under '/data/andy/arch'`
+///
 /// Fails if any unexpected error line appears in `log_txt`.
 fn repair_tar_hardlinks_from_log(rootfs: &Path, log_txt: &str) -> Result<usize, String> {
     let mut repaired = 0usize;

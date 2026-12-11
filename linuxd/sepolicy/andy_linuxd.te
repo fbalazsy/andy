@@ -90,7 +90,7 @@ allow andy_linuxd media_rw_data_file:file { create_file_perms link };
 # Hardware 3D GPU (Adreno 730 Turnip) and zero-copy dma-buf heap device access.
 allow andy_linuxd gpu_device:chr_file { getattr ioctl map open read write };
 allow andy_linuxd dmabuf_system_heap_device:chr_file { getattr ioctl open read };
-# Allow andy-app-window / Wayland compositor to import gralloc DMA-BUF fds from AndyAgentCore
+# Allow andy-app-window / Wayland compositor to import gralloc DMA-BUF fds from AndyBridge
 # VirtualDisplay ImageReader HardwareBuffers for zero-copy GPU-to-GPU Android app rendering.
 allow andy_linuxd hal_graphics_allocator:fd use;
 allow andy_linuxd null_device:chr_file rw_file_perms;
@@ -104,14 +104,14 @@ allow andy_linuxd cgroup:file rw_file_perms;
 allow andy_linuxd cgroup_v2:dir create_dir_perms;
 allow andy_linuxd cgroup_v2:file rw_file_perms;
 
-# IPC with AndyAgentCore (MCP + DNS + AAudio PCM FIFOs) and AndySurfaceHost (Wayland + focus).
-allow andy_linuxd andy_agent_sock_file:sock_file { getattr read write };
+# IPC with AndyBridge (MCP + DNS + AAudio PCM FIFOs) and AndySurfaceHost (Wayland + focus).
+allow andy_linuxd andy_bridge_sock_file:sock_file { getattr read write };
 allow andy_linuxd andy_audio_fifo_file:fifo_file { getattr open read write };
-allow andy_linuxd andy_agent_app:unix_stream_socket connectto;
+allow andy_linuxd andy_bridge_app:unix_stream_socket connectto;
 allow andy_linuxd andy_surface_sock_file:sock_file { getattr read write };
-allow andy_agent_app andy_run_file:dir search;
-allow andy_agent_app andy_linuxd_sock_file:sock_file { getattr write };
-allow andy_agent_app andy_linuxd:unix_stream_socket connectto;
+allow andy_bridge_app andy_run_file:dir search;
+allow andy_bridge_app andy_linuxd_sock_file:sock_file { getattr write };
+allow andy_bridge_app andy_linuxd:unix_stream_socket connectto;
 
 # Hard security and app isolation invariants:
 # 1. Zero `su` binary or domain transition.

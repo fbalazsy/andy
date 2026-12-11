@@ -19,8 +19,8 @@
 - Linux compositors connect via `AQ_BACKENDS=wayland` / `WLR_BACKENDS=wayland` and present zero-copy `zwp_linux_dmabuf_v1` buffers (`/dev/dma_heap/system` → `AHardwareBuffer` / `VkImage`) at **120 Hz** (`~750 µs` p50 frame latency).
 - Unbuffered 240 Hz touch coalescing maps to `wl_touch`; Android system bars are hidden (`0 px` inset) so edge gestures belong to the Linux compositor.
 
-### D-Bus Hardware & Telephony (`andyd` + `AndyAgentCore`)
-- Static ARM64 musl `andyd` (single-threaded Tokio, single `zbus` connection, zero polling timers) subscribes to `AndyAgentCore` over `SO_PEERCRED`-authenticated `AF_UNIX` (`/run/andy/mcp.sock`).
+### D-Bus Hardware & Telephony (`andyd` + `AndyBridge`)
+- Static ARM64 musl `andyd` (single-threaded Tokio, single `zbus` connection, zero polling timers) subscribes to `AndyBridge` over `SO_PEERCRED`-authenticated `AF_UNIX` (`/run/andy/mcp.sock`).
 - Exports `UPower`, `NetworkManager`, `BlueZ`, `ModemManager1`, `CallAudio`, `SensorProxy`, `login1.Session`, and `Notifications`.
 - Headless `AndyInCallService` holds `ROLE_DIALER` so Android does not draw duplicate call UI over Linux dialers.
 
@@ -30,7 +30,7 @@
 - Multi-touch (`uinput`), Wayland IME (`zwp_text_input_v3` via `AndyImeBridgeService`), orientation, and task lifecycle stay synchronized with the compositor.
 
 ### Camera2 (`libcamera`) & Audio (`PipeWire`)
-- While `AndySurfaceHost` is focused, it binds `AndyAgentCore` with `BIND_INCLUDE_CAPABILITIES` so `PipelineHandlerAndy` streams all physical Camera2 lenses over a lock-free `OMCA` seqlock `memfd` ring into standard `libcamera` apps, yielding automatically if an Android app opens the camera.
+- While `AndySurfaceHost` is focused, it binds `AndyBridge` with `BIND_INCLUDE_CAPABILITIES` so `PipelineHandlerAndy` streams all physical Camera2 lenses over a lock-free `OMCA` seqlock `memfd` ring into standard `libcamera` apps, yielding automatically if an Android app opens the camera.
 - `AndyAudioFifoBridge` bridges `PipeWire` PCM streams to Android `AAudio`/`AudioTrack` with VoLTE `AudioFocus` arbitration.
 
 ### Multi-SoC GPU & AVF/pKVM (`andy-universal`)

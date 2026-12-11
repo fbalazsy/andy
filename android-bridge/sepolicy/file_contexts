@@ -1,0 +1,4 @@
+# SELinux file_contexts for AndyBridge MCP AF_UNIX socket and AAudio PCM bridge FIFOs
+/data/andy/run/mcp\.sock             u:object_r:andy_bridge_sock_file:s0
+/data/andy/run/aaudio-sink\.pipe     u:object_r:andy_audio_fifo_file:s0
+/data/andy/run/aaudio-source\.pipe   u:object_r:andy_audio_fifo_file:s0

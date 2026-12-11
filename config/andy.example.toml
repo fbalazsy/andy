@@ -11,7 +11,7 @@ support_tier = "tier-s"            # tier-s (avb_custom_key relock) | tier-a (un
 andy_profile = "generic"
 
 [apps]
-install = ["AndyAgentCore", "AndySurfaceHost", "GmsCore", "GsfProxy"]
+install = ["AndyBridge", "AndySurfaceHost", "GmsCore", "GsfProxy"]
 remove  = []
 
 [settings]

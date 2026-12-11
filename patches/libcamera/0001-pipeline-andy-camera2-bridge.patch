@@ -718,7 +718,7 @@ index 0000000..8c16ca3
 +		}
 +		MiniJson ack;
 +		if (!MiniJsonParser(ackLine).parse(ack) || !ack.getBool("ok", false)) {
-+			LOG(Andy, Error) << "AndyAgentCore camera/stream rejected ("
++			LOG(Andy, Error) << "AndyBridge camera/stream rejected ("
 +					 << data->androidId_ << "): " << ackLine;
 +			::close(fd);
 +			return -EBUSY;

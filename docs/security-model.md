@@ -14,7 +14,7 @@ isolation boundaries.
 3. **Kernel-Authenticated Local IPC:** Linux <-> Android control uses
    `AF_UNIX` sockets authenticated via kernel `SO_PEERCRED` UID checks and
    SELinux policy (`u:object_r:andy_*`). No localhost TCP server is exposed.
-4. **User 0 Strict Scoping:** `AndyAgentCore` deliberately omits
+4. **User 0 Strict Scoping:** `AndyBridge` deliberately omits
    `INTERACT_ACROSS_USERS` permissions so secondary profiles remain unreachable.
 5. **Sensitive App Protection:** Password managers, MFA authenticators, payment
    apps, and `FLAG_SECURE` windows are fail-closed against automated UI scraping

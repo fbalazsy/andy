@@ -1,7 +1,7 @@
 # Build outputs
 target/
 /surface-host/build/
-/agent-core/build/
+/android-bridge/build/
 .gradle/
 *.class
 *.dex

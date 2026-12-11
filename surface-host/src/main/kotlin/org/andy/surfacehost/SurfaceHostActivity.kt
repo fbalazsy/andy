@@ -113,7 +113,7 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
     private var lastFrameStartNanos: Long = 0L
     @Volatile private var vsyncCoastUntilNanos: Long = 0L
     @Volatile private var displayTransform: Int = 0
-    private var agentCoreBound: Boolean = false
+    private var bridgeBound: Boolean = false
     private val launchProxyMessenger = Messenger(Handler(Looper.getMainLooper()) { msg ->
         when (msg.what) {
             MSG_LAUNCH_INTENT -> {
@@ -148,9 +148,9 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
             else -> false
         }
     })
-    private val agentCoreConnection = object : ServiceConnection {
+    private val bridgeConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            Log.i(TAG, "Bound AndyAgentCore with BIND_INCLUDE_CAPABILITIES (camera/mic top-app bridge active)")
+            Log.i(TAG, "Bound AndyBridge with BIND_INCLUDE_CAPABILITIES (camera/mic top-app bridge active)")
             if (service != null) {
                 runCatching {
                     val reg = Message.obtain(null, MSG_REGISTER_LAUNCHER).apply {
@@ -164,27 +164,27 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            agentCoreBound = false
+            bridgeBound = false
         }
     }
 
-    private fun bindAgentCoreCapabilities() {
+    private fun bindAndyBridgeCapabilities() {
         val intent = Intent().setComponent(
-            ComponentName("org.andy.agentcore", "org.andy.agentcore.service.AgentCoreService"),
+            ComponentName("org.andy.bridge", "org.andy.bridge.service.AndyBridgeService"),
         )
         runCatching {
             startForegroundService(intent)
         }
-        if (!agentCoreBound) {
+        if (!bridgeBound) {
             val flags = Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT or Context.BIND_INCLUDE_CAPABILITIES
-            agentCoreBound = runCatching { bindService(intent, agentCoreConnection, flags) }.getOrDefault(false)
+            bridgeBound = runCatching { bindService(intent, bridgeConnection, flags) }.getOrDefault(false)
         }
     }
 
-    private fun unbindAgentCoreCapabilities() {
-        if (agentCoreBound) {
-            runCatching { unbindService(agentCoreConnection) }
-            agentCoreBound = false
+    private fun unbindAndyBridgeCapabilities() {
+        if (bridgeBound) {
+            runCatching { unbindService(bridgeConnection) }
+            bridgeBound = false
         }
     }
 
@@ -322,7 +322,7 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
         applyImmersiveSystemBars()
         updateDisplayGeometry()
         openAdpfSession()
-        bindAgentCoreCapabilities()
+        bindAndyBridgeCapabilities()
         sendLinuxdSignal("screen_on")
         sendLinuxdSignal("focus")
         if (nativeHandle != 0L) {
@@ -347,7 +347,7 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
             screenOffLocking.set(true)
         } else {
             // Release StatusBar disable and camera/mic top-app capabilities when another Android Activity takes focus.
-            unbindAgentCoreCapabilities()
+            unbindAndyBridgeCapabilities()
             setAndroidStatusBarDisabled(false)
             stopVsync()
             if (nativeHandle != 0L) {
@@ -360,7 +360,7 @@ class SurfaceHostActivity : Activity(), SurfaceHolder.Callback, Choreographer.Fr
     }
 
     override fun onDestroy() {
-        unbindAgentCoreCapabilities()
+        unbindAndyBridgeCapabilities()
         setAndroidStatusBarDisabled(false)
         stopVsync()
         closeAdpfSession()
