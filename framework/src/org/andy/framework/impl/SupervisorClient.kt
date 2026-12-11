@@ -23,8 +23,12 @@ class SupervisorClient(
     fun setScreen(screenOn: Boolean): Boolean =
         call("SetScreen", JSONObject().put("screenOn", screenOn))
 
-    fun setDns(servers: List<String>, search: List<String>): Boolean =
-        call("SetDns", JSONObject().put("servers", JSONArray(servers)).put("search", JSONArray(search)))
+    fun setDns(servers: List<String>, search: List<String>): Boolean {
+        val cleanServers = servers.map { it.trim() }.filter { it.isNotEmpty() }
+        val cleanSearch = search.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleanServers.isEmpty()) return true
+        return call("SetDns", JSONObject().put("servers", JSONArray(cleanServers)).put("search", JSONArray(cleanSearch)))
+    }
 
     private fun call(member: String, parameters: JSONObject): Boolean {
         val method = "$INTERFACE.$member"
