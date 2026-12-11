@@ -58,6 +58,11 @@ class AndyImeBridgeService : InputMethodService() {
                 val sel = ic.getSelectedText(0)
                 if (!sel.isNullOrEmpty()) {
                     ic.commitText("", 1)
+                } else if (n == 1) {
+                    // Use KEYCODE_DEL for single-character Backspace (matches Gboard behavior and
+                    // works reliably in Chrome Incognito Omnibox / WebViews where deleteSurroundingText
+                    // can silently no-op under IME_FLAG_NO_PERSONALIZED_LEARNING).
+                    sendKeyDownUp(pkg, KeyEvent.KEYCODE_DEL)
                 } else {
                     ic.deleteSurroundingText(n, 0)
                 }
