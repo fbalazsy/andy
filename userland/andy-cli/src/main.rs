@@ -107,13 +107,20 @@ fn main() -> ExitCode {
 }
 
 fn run_dbus_applet(rest: &[String]) -> ExitCode {
-    if rest.first().map(String::as_str) != Some("hold") {
-        eprintln!("Usage: andy dbus hold [--system|--session] <bus.name>");
-        return ExitCode::from(2);
+    match rest.first().map(String::as_str) {
+        Some("hold") => run_dbus_hold(&rest[1..]),
+        Some("watch-prop") => run_dbus_watch_prop(&rest[1..]),
+        _ => {
+            eprintln!("Usage:\n  andy dbus hold [--system|--session] <bus.name>\n  andy dbus watch-prop [--system|--session] <dest> <path> <iface> <prop> [--prefix <str>] [--default <val>]");
+            ExitCode::from(2)
+        }
     }
+}
+
+fn run_dbus_hold(rest: &[String]) -> ExitCode {
     let mut use_system = false;
     let mut bus_name: Option<String> = None;
-    for arg in &rest[1..] {
+    for arg in rest {
         match arg.as_str() {
             "--system" => use_system = true,
             "--session" => use_system = false,
@@ -162,6 +169,145 @@ fn run_dbus_applet(rest: &[String]) -> ExitCode {
         #[cfg(not(unix))]
         {
             let _ = tokio::signal::ctrl_c().await;
+        }
+        ExitCode::SUCCESS
+    })
+}
+
+fn format_zvariant_scalar(val: &zbus::zvariant::Value<'_>) -> String {
+    match val {
+        zbus::zvariant::Value::Bool(b) => b.to_string(),
+        zbus::zvariant::Value::Str(s) => s.to_string(),
+        zbus::zvariant::Value::I32(n) => n.to_string(),
+        zbus::zvariant::Value::U32(n) => n.to_string(),
+        zbus::zvariant::Value::I64(n) => n.to_string(),
+        zbus::zvariant::Value::U64(n) => n.to_string(),
+        zbus::zvariant::Value::F64(f) => f.to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn run_dbus_watch_prop(rest: &[String]) -> ExitCode {
+    let mut use_system = false;
+    let mut prefix = String::new();
+    let mut default_val = String::from("false");
+    let mut positional: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--system" => { use_system = true; i += 1; }
+            "--session" => { use_system = false; i += 1; }
+            "--prefix" if i + 1 < rest.len() => { prefix = rest[i + 1].clone(); i += 2; }
+            "--default" if i + 1 < rest.len() => { default_val = rest[i + 1].clone(); i += 2; }
+            s => { positional.push(s.to_string()); i += 1; }
+        }
+    }
+    if positional.len() < 4 {
+        eprintln!("Usage: andy dbus watch-prop [--system|--session] <dest> <path> <iface> <prop> [--prefix <str>] [--default <val>]");
+        return ExitCode::from(2);
+    }
+    let dest = positional[0].clone();
+    let path = positional[1].clone();
+    let iface = positional[2].clone();
+    let prop = positional[3].clone();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build current_thread tokio runtime");
+    rt.block_on(async move {
+        use futures_lite::StreamExt;
+        use std::io::Write;
+
+        let conn = if use_system {
+            zbus::Connection::system().await
+        } else {
+            zbus::Connection::session().await
+        };
+        let conn = match conn {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("andy dbus watch-prop: connect failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+
+        let mut last = String::new();
+        let emit = |val: &str, last: &mut String| -> bool {
+            if val == last.as_str() {
+                return true;
+            }
+            *last = val.to_string();
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{prefix}{val}").is_ok() && out.flush().is_ok()
+        };
+
+        let query = |conn: zbus::Connection| {
+            let dest = dest.clone();
+            let path = path.clone();
+            let iface = iface.clone();
+            let prop = prop.clone();
+            let default_val = default_val.clone();
+            async move {
+                let Ok(b) = zbus::fdo::PropertiesProxy::builder(&conn).destination(dest.as_str()) else {
+                    return default_val;
+                };
+                let Ok(b) = b.path(path.as_str()) else {
+                    return default_val;
+                };
+                let Ok(proxy) = b.build().await else {
+                    return default_val;
+                };
+                let Ok(iface_name) = zbus::names::InterfaceName::try_from(iface.as_str()) else {
+                    return default_val;
+                };
+                match proxy.get(iface_name, prop.as_str()).await {
+                    Ok(owned) => format_zvariant_scalar(&zbus::zvariant::Value::from(owned)),
+                    Err(_) => default_val,
+                }
+            }
+        };
+
+        let initial = query(conn.clone()).await;
+        if !emit(&initial, &mut last) {
+            return ExitCode::SUCCESS;
+        }
+
+        let Ok(props_proxy) = zbus::fdo::PropertiesProxy::builder(&conn)
+            .destination(dest.as_str()).unwrap()
+            .path(path.as_str()).unwrap()
+            .build().await
+        else {
+            return ExitCode::FAILURE;
+        };
+        let Ok(mut prop_stream) = props_proxy.receive_properties_changed().await else {
+            return ExitCode::FAILURE;
+        };
+        let Ok(dbus_proxy) = zbus::fdo::DBusProxy::new(&conn).await else {
+            return ExitCode::FAILURE;
+        };
+        let Ok(mut owner_stream) = dbus_proxy.receive_name_owner_changed_with_args(&[(0, dest.as_str())]).await else {
+            return ExitCode::FAILURE;
+        };
+
+        loop {
+            tokio::select! {
+                Some(sig) = prop_stream.next() => {
+                    if let Ok(args) = sig.args() {
+                        if args.interface_name().as_str() == iface.as_str() {
+                            if let Some(val) = args.changed_properties().get(prop.as_str()) {
+                                let s = format_zvariant_scalar(val);
+                                if !emit(&s, &mut last) { break; }
+                            }
+                        }
+                    }
+                }
+                Some(_) = owner_stream.next() => {
+                    let s = query(conn.clone()).await;
+                    if !emit(&s, &mut last) { break; }
+                }
+                else => break,
+            }
         }
         ExitCode::SUCCESS
     })

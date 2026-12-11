@@ -499,12 +499,13 @@ impl McpCaller {
             "method": "tools/call",
             "params": { "name": tool_name, "arguments": arguments }
         });
-        let raw_req = serde_json::to_string(&req).map_err(|e| e.to_string())?;
+        let mut raw_req = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
+        raw_req.push(b'\n');
         let mut stream = UnixStream::connect(&*self.socket_path)
             .await
             .map_err(|e| format!("connect {}: {e}", self.socket_path.display()))?;
         stream
-            .write_all(format!("{raw_req}\n").as_bytes())
+            .write_all(&raw_req)
             .await
             .map_err(|e| format!("write mcp: {e}"))?;
         stream.flush().await.map_err(|e| format!("flush mcp: {e}"))?;

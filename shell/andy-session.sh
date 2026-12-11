@@ -101,6 +101,16 @@ run() {
     fi
 }
 
+run_bg() {
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        printf '[dry-run]'
+        printf ' %q' "$@"
+        printf ' &\n'
+    else
+        ( exec "$@" ) &
+    fi
+}
+
 run mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/applications" "$MESA_SHADER_CACHE_DIR" "$HOME/.local/bin"
 run chmod 0700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 if [[ -S "$ANDY_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
@@ -171,7 +181,7 @@ if [[ -S "$DBUS_SOCK" ]] && ! dbus-send --session --dest=org.freedesktop.DBus --
 fi
 if [[ ! -S "$DBUS_SOCK" ]]; then
     run rm -f "$XDG_RUNTIME_DIR/pipewire-0" 2>/dev/null || true
-    run dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile &
+    run_bg dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile
     if [[ "$DRY_RUN" -eq 0 ]]; then
         for _ in $(seq 1 100); do
             [[ -S "$DBUS_SOCK" ]] && break
@@ -199,17 +209,17 @@ context.properties = {
 PW_EOF
 fi
 if [[ -x "$ANDY_BIN" ]]; then
-    run "$ANDY_BIN" activate --socket "$XDG_RUNTIME_DIR/pipewire-0" -- pipewire &
+    run_bg "$ANDY_BIN" activate --socket "$XDG_RUNTIME_DIR/pipewire-0" -- pipewire
 fi
 
 # 3. ONE unified `andyd` daemon (exports BOTH `org.andy.*` AND standard Freedesktop
 #    UPower/NetworkManager/BlueZ/Display + Android `.desktop` + notification forwarding + DNS sync)
 if [[ -x "$ANDY_BIN" ]]; then
-    run "$ANDY_BIN" daemon \
+    run_bg "$ANDY_BIN" daemon \
         --bus "$DBUS_SESSION_BUS_ADDRESS" \
         --mcp-socket "$ANDY_MCP_SOCK" \
         --applications-dir "$XDG_DATA_HOME/applications" \
-        --linuxd-socket "$ANDY_LINUXD_SOCKET" &
+        --linuxd-socket "$ANDY_LINUXD_SOCKET"
 fi
 
 # 3b. Optional `virgl_test_server` fallback (only when explicitly requested via ANDY_ENABLE_VIRGL_GL=1;
