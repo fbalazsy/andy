@@ -120,6 +120,7 @@ typedef struct {
     uint32_t                  ti_pending_del_before;
     bool                      ti_focused;
     bool                      ti_enabled;
+    bool                      osk_user_hidden;
     bool                      ime_wanted;
     uint32_t                  ime_purpose;
     uint32_t                  ime_hint;
@@ -645,12 +646,27 @@ static void touch_down(void* data, struct wl_touch* t, uint32_t serial, uint32_t
     send_input(app, KIND_TOUCH, TOUCH_DOWN, id, x, y);
 }
 
+static void sync_text_input(AppWin* app, bool force);
+
 static void touch_up(void* data, struct wl_touch* t, uint32_t serial, uint32_t time, int32_t id) {
     (void)t; (void)serial; (void)time;
     AppWin* app = (AppWin*)data;
     float x = 0.0f, y = 0.0f;
     touch_slot_take(app, id, &x, &y);
     send_input(app, KIND_TOUCH, TOUCH_UP, id, x, y);
+    if (app->osk_user_hidden && app->ti_focused) {
+        pthread_mutex_lock(&app->stage_mu);
+        bool wanted = app->ime_wanted;
+        if (wanted) {
+            app->ime_serial++;
+            app->ime_dirty = true;
+        }
+        pthread_mutex_unlock(&app->stage_mu);
+        if (wanted) {
+            app->osk_user_hidden = false;
+            sync_text_input(app, true);
+        }
+    }
 }
 
 static void touch_motion(void* data, struct wl_touch* t, uint32_t time, int32_t id,
@@ -966,6 +982,13 @@ static void recompute_vd_size(AppWin* app, bool send_resize) {
         if (dw == 0 && dh <= 128U) {
             return;
         }
+        /* Detect when the user explicitly tapped Hide on the Linux OSK while an Android
+           EditText remains focused (window height jumps back up by >= 250 px). */
+        if (dw == 0 && target_h > app->vd_h && (target_h - app->vd_h) >= 250U && app->ti_enabled) {
+            app->osk_user_hidden = true;
+        } else if (dw == 0 && target_h < app->vd_h && (app->vd_h - target_h) >= 250U) {
+            app->osk_user_hidden = false;
+        }
         app->vd_w = target_w;
         app->vd_h = target_h;
         send_input(app, KIND_RESIZE, (int32_t)target_w, (int32_t)target_h, 0.0f, 0.0f);
@@ -1091,10 +1114,18 @@ static void sync_text_input(AppWin* app, bool force) {
     app->ime_applied_serial = serial;
 
     if (wanted) {
+        /* If text_input is already enabled (e.g. user tapped Hide on OSK and then tapped
+           another or the same EditText), cycle disable+commit -> enable+commit so the
+           Wayland compositor re-summons Squeekboard reliably. */
+        if (app->ti_enabled) {
+            zwp_text_input_v3_disable(app->text_input);
+            zwp_text_input_v3_commit(app->text_input);
+        }
         zwp_text_input_v3_enable(app->text_input);
         zwp_text_input_v3_set_content_type(app->text_input, hint, purp);
         zwp_text_input_v3_commit(app->text_input);
         app->ti_enabled = true;
+        app->osk_user_hidden = false;
     } else if (app->ti_enabled || force) {
         zwp_text_input_v3_disable(app->text_input);
         zwp_text_input_v3_commit(app->text_input);

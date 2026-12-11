@@ -173,6 +173,9 @@ class AndyImeBridgeService : InputMethodService() {
     @Volatile
     private var lastEditablePkg: String? = null
 
+    @Volatile
+    private var suppressHideUntilMs: Long = 0L
+
     override fun onCreate() {
         super.onCreate()
         activeService.set(this)
@@ -207,8 +210,12 @@ class AndyImeBridgeService : InputMethodService() {
                 AndyVirtualWindowManager.notifyImeState(prevPkg, false, 0)
             }
             lastEditablePkg = pkg
-        } else if (pkg == prevPkg) {
-            // Same embedded app explicitly moved focus to a non-editable view.
+            suppressHideUntilMs = SystemClock.uptimeMillis() + 600L
+            Log.i(TAG, "onStartInput pkg=$pkg inputType=0x${inputType.toString(16)} restarting=$restarting -> Linux OSK")
+            AndyVirtualWindowManager.notifyImeState(pkg, true, inputType)
+        } else if (pkg == prevPkg && SystemClock.uptimeMillis() >= suppressHideUntilMs) {
+            // Same embedded app explicitly moved focus to a non-editable view
+            // (ignoring transient TYPE_NULL fired during VirtualDisplay OSK resize relayout).
             lastEditablePkg = null
             AndyVirtualWindowManager.notifyImeState(pkg, false, 0)
         }
@@ -220,12 +227,16 @@ class AndyImeBridgeService : InputMethodService() {
         if (pkg == null || pkg == "org.andy.surfacehost" || pkg == "org.andy.agentcore") {
             return false
         }
-        val inputType = ei.inputType
-        if (inputType != InputType.TYPE_NULL) {
-            lastEditablePkg = pkg
-            Log.i(TAG, "onShowInputRequested pkg=$pkg inputType=0x${inputType.toString(16)} -> Linux OSK")
-            AndyVirtualWindowManager.notifyImeState(pkg, true, inputType)
-        }
+        // On Android 16 VirtualDisplays, an app may call showSoftInput() before IMMS delivers
+        // an updated EditorInfo (leaving inputType == TYPE_NULL). Always honour explicit show
+        // requests by falling back to TYPE_CLASS_TEXT, and suppress transient TYPE_NULL hides
+        // caused by the resulting VirtualDisplay OSK resize relayout.
+        val rawType = ei.inputType
+        val effectiveType = if (rawType != InputType.TYPE_NULL) rawType else InputType.TYPE_CLASS_TEXT
+        lastEditablePkg = pkg
+        suppressHideUntilMs = SystemClock.uptimeMillis() + 600L
+        Log.i(TAG, "onShowInputRequested pkg=$pkg rawType=0x${rawType.toString(16)} eff=0x${effectiveType.toString(16)} -> Linux OSK")
+        AndyVirtualWindowManager.notifyImeState(pkg, true, effectiveType)
         // Strictly return false so Android never creates or draws an Android IME window.
         return false
     }
