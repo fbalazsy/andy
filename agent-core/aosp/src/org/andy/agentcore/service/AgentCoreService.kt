@@ -1293,6 +1293,8 @@ class AgentCoreService : Service() {
             "phone.nfc.get" to "Read Android hardware NFC adapter state",
             "phone.nfc.set" to "Toggle Android hardware NFC adapter enabled state",
             "phone.fingerprint.status" to "Read hardware fingerprint sensor availability and enrolled count",
+            "phone.powersave.get" to "Read Android PowerManager battery saver state",
+            "phone.powersave.set" to "Toggle Android PowerManager battery saver state",
             "phone.audit.tail" to "Read recent agent-core audit log entries",
         )
         val arr = JSONArray()
@@ -2155,6 +2157,31 @@ class AgentCoreService : Service() {
                     toolOk(
                         "fingerprint available=$detected enrolled=$count",
                         JSONObject().put("available", detected).put("count", count),
+                    )
+                }
+                "phone.powersave.get" -> {
+                    val pm = getSystemService(android.os.PowerManager::class.java)
+                    val on = runCatching { pm?.isPowerSaveMode == true }.getOrDefault(false)
+                    toolOk(
+                        "powersave=${if (on) "on" else "off"}",
+                        JSONObject().put("available", pm != null).put("enabled", on),
+                    )
+                }
+                "phone.powersave.set" -> {
+                    val want = args.optBoolean("enabled", true)
+                    val pm = getSystemService(android.os.PowerManager::class.java)
+                    val ok = if (pm != null) {
+                        runCatching {
+                            val m = pm.javaClass.getMethod("setPowerSaveModeEnabled", Boolean::class.javaPrimitiveType)
+                            (m.invoke(pm, want) as? Boolean) ?: true
+                        }.getOrDefault(false)
+                    } else {
+                        false
+                    }
+                    val now = runCatching { pm?.isPowerSaveMode == true }.getOrDefault(want)
+                    toolOk(
+                        "powersave=${if (now) "on" else "off"}",
+                        JSONObject().put("available", pm != null).put("enabled", now).put("applied", ok),
                     )
                 }
                 "phone.audit.tail" -> {
