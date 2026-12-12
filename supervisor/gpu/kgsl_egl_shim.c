@@ -2772,9 +2772,8 @@ int clone(int (*fn)(void*), void* stack, int flags, void* arg, ...) {
     void* ctid = va_arg(ap, void*);
     va_end(ap);
 
-    if (!gZygoteServerMode && gZygoteSock >= 0 && fn != NULL && ptid != NULL &&
-        (flags & CLONE_THREAD) == 0 &&
-        (flags & (CLONE_VM | CLONE_VFORK | CLONE_PIDFD)) == (CLONE_VM | CLONE_VFORK | CLONE_PIDFD)) {
+    if (!gZygoteServerMode && gZygoteSock >= 0 && fn != NULL &&
+        (flags & CLONE_THREAD) == 0 && (flags & CLONE_VM) != 0) {
         const char* dbg = getenv("ANDY_KGSL_DEBUG");
         if (dbg && dbg[0] == '1') {
             fprintf(stderr, "[kgsl-dbg] clone() -> ZYGOTE flags=0x%x\n", flags);
@@ -2809,7 +2808,7 @@ int clone(int (*fn)(void*), void* stack, int flags, void* arg, ...) {
             return -1;
         }
         if (gTlsCap.spawn_done && gTlsCap.child_pid > 0) {
-            if (ptid) {
+            if (ptid && (flags & CLONE_PIDFD)) {
                 *(int*)ptid = gTlsCap.status_fd;
             } else if (gTlsCap.status_fd >= 0 && gRealCloseFn) {
                 gRealCloseFn(gTlsCap.status_fd);
