@@ -252,7 +252,7 @@ class AndyAudioFifoBridge(private val context: Context) {
                             }
                             fos.write(silence, 0, silence.size)
                             fos.flush()
-                            Thread.sleep(10)
+                            Thread.sleep(20)
                             continue
                         }
 

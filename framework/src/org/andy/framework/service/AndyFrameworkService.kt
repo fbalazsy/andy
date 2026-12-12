@@ -249,17 +249,6 @@ class AndyFrameworkService : Service() {
         super.onCreate()
         startForegroundNotice()
         running = true
-        allowPhantomProcesses()
-        allowSessionNetworking()
-        grantRuntimePermissions()
-        enableNotificationListener()
-        takeRole(android.app.role.RoleManager.ROLE_DIALER, "dialer_default_application")
-        takeRole(android.app.role.RoleManager.ROLE_SMS, "sms_default_application")
-        clearStaleInterruptionFilter()
-        executor.execute {
-            Thread.sleep(3000L)
-            routeSmsOver3gppWithoutVolte()
-        }
 
         val services = Services(
             apps = AppsServiceImpl(this).also { apps = it },
@@ -293,6 +282,10 @@ class AndyFrameworkService : Service() {
         server = VarlinkServer(policy, services)
         active = this
 
+        // Bind /data/andy/run/org.andy.Framework immediately so Linux `andyd` connects with zero backoff.
+        Thread({ serve() }, "andy-framework-accept").apply { isDaemon = true }.start()
+        Log.i(TAG, "Serving org.andy interfaces on $SOCKET_PATH")
+
         AndyNotificationListenerService.onChanged = { removedKey -> if (running) executor.execute { notifications.changed(removedKey) } }
         AndyInCallService.stateChangeListener = { if (running) executor.execute { telephony.modemChanged() } }
         audioBridge = AndyAudioFifoBridge(this).also { it.start() }
@@ -302,12 +295,25 @@ class AndyFrameworkService : Service() {
             onAppOrientationChanged = { pkg, hint -> if (running) executor.execute { display.appOrientationChanged(pkg, hint) } },
         ).also { it.start() }
         registerObservers()
+
+        // Run one-time/idempotent Android provisioning off the main thread (never blocks socket bind).
         executor.execute {
-            runCatching { Thread.sleep(3000L) }
-            if (running) signalModemUiReady()
+            allowPhantomProcesses()
+            allowSessionNetworking()
+            grantRuntimePermissions()
+            enableNotificationListener()
+            takeRole(android.app.role.RoleManager.ROLE_DIALER, "dialer_default_application")
+            takeRole(android.app.role.RoleManager.ROLE_SMS, "sms_default_application")
+            clearStaleInterruptionFilter()
         }
-        Thread({ serve() }, "andy-framework-accept").apply { isDaemon = true }.start()
-        Log.i(TAG, "Serving org.andy interfaces on $SOCKET_PATH")
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (running) {
+                executor.execute {
+                    routeSmsOver3gppWithoutVolte()
+                    signalModemUiReady()
+                }
+            }
+        }, 2500L)
     }
 
     private val policy = object : ServerPolicy {
@@ -454,15 +460,30 @@ class AndyFrameworkService : Service() {
         val grant = runCatching {
             pm.javaClass.getMethod("grantRuntimePermission", String::class.java, String::class.java, android.os.UserHandle::class.java)
         }.getOrNull() ?: return
+        // Order matters on Android 12+: ACCESS_COARSE_LOCATION must precede ACCESS_FINE_LOCATION.
         val perms = listOf(
-            Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.CALL_PHONE,
-            Manifest.permission.READ_PHONE_STATE, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS,
-            Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_MMS, Manifest.permission.RECEIVE_WAP_PUSH,
-            Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CALL_PHONE,
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.RECEIVE_SMS,
+            Manifest.permission.READ_SMS,
+            Manifest.permission.RECEIVE_MMS,
+            Manifest.permission.RECEIVE_WAP_PUSH,
+            Manifest.permission.ANSWER_PHONE_CALLS,
             Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.POST_NOTIFICATIONS,
+            Manifest.permission.READ_CONTACTS,
         )
-        for (pkg in listOf(packageName, "com.android.camera2")) {
-            for (perm in perms) runCatching { grant.invoke(pm, pkg, perm, Process.myUserHandle()) }
+        val user = Process.myUserHandle()
+        for (perm in perms) {
+            if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                runCatching { grant.invoke(pm, packageName, perm, user) }
+            }
         }
         runCatching {
             AppOpsManager::class.java

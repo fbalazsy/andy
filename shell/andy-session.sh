@@ -203,12 +203,14 @@ fi
 #    while preserving full PipeWire audio/volume/stream support.
 if [[ -c /dev/kgsl-3d0 && "$DRY_RUN" -eq 0 ]]; then
     _pw_cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/client.conf.d"
-    mkdir -p "$_pw_cfg_dir"
-    cat > "$_pw_cfg_dir/10-andy-no-rt.conf" <<'PW_EOF'
+    if [[ ! -f "$_pw_cfg_dir/10-andy-no-rt.conf" ]]; then
+        mkdir -p "$_pw_cfg_dir"
+        cat > "$_pw_cfg_dir/10-andy-no-rt.conf" <<'PW_EOF'
 context.properties = {
     module.rt = false
 }
 PW_EOF
+    fi
 fi
 if [[ -x "$ANDY_BIN" ]]; then
     run_bg "$ANDY_BIN" activate --socket "$XDG_RUNTIME_DIR/pipewire-0" -- pipewire
