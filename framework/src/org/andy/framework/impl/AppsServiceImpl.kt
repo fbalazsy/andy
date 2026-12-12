@@ -5,6 +5,10 @@ import android.app.ActivityManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path as GfxPath
+import android.graphics.RectF
 import android.net.Uri
 import android.util.Base64
 import java.io.ByteArrayOutputStream
@@ -56,11 +60,27 @@ class AppsServiceImpl(private val svc: AndyFrameworkService) : AppsService {
         val drawable = runCatching { svc.packageManager.getApplicationIcon(pkg) }.getOrNull()
             ?: throw VarlinkError(AppsIdl.ERROR_NOT_FOUND)
         val size = (params.size?.toInt() ?: DEFAULT_ICON_SIZE).coerceIn(16, 512)
+        val scale = size / 192f
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val png = try {
             val canvas = Canvas(bmp)
-            drawable.setBounds(0, 0, size, size)
+            val pad = 8f * scale
+            val clipPath = GfxPath().apply {
+                addRoundRect(
+                    RectF(pad, pad, size - pad, size - pad),
+                    38f * scale,
+                    38f * scale,
+                    GfxPath.Direction.CW,
+                )
+            }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            drawable.setBounds(pad.toInt(), pad.toInt(), (size - pad).toInt(), (size - pad).toInt())
             drawable.draw(canvas)
+            canvas.restore()
+
+            drawAndroidBadge(canvas, scale)
+
             val baos = ByteArrayOutputStream(8192)
             bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
             Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
@@ -68,6 +88,37 @@ class AppsServiceImpl(private val svc: AndyFrameworkService) : AppsService {
             bmp.recycle()
         }
         return AppsIdl.GetIconReply(png = png)
+    }
+
+    private fun drawAndroidBadge(canvas: Canvas, scale: Float) {
+        val cx = 148f * scale
+        val cy = 148f * scale
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1F1F28")
+            style = Paint.Style.FILL
+        }
+        val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#3DDC84")
+            style = Paint.Style.FILL
+        }
+        val whiteFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        val whiteStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 4.2f * scale
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawCircle(cx, cy, 40f * scale, ringPaint)
+        canvas.drawCircle(cx, cy, 34f * scale, greenPaint)
+        canvas.drawLine(cx - 8f * scale, cy - 8f * scale, cx - 15f * scale, cy - 19f * scale, whiteStroke)
+        canvas.drawLine(cx + 8f * scale, cy - 8f * scale, cx + 15f * scale, cy - 19f * scale, whiteStroke)
+        val dome = RectF(cx - 19f * scale, cy - 12f * scale, cx + 19f * scale, cy + 24f * scale)
+        canvas.drawArc(dome, 180f, 180f, true, whiteFill)
+        canvas.drawCircle(cx - 7.5f * scale, cy - 1f * scale, 2.7f * scale, greenPaint)
+        canvas.drawCircle(cx + 7.5f * scale, cy - 1f * scale, 2.7f * scale, greenPaint)
     }
 
     override fun openUri(params: AppsIdl.OpenUriParams, call: CallContext): AppsIdl.OpenUriReply {

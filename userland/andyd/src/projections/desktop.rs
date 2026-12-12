@@ -88,15 +88,23 @@ pub(crate) fn android_icons_dir(applications_dir: &Path) -> PathBuf {
         .join("andy-android")
 }
 
+pub const ICON_BADGE_MARKER: &str = ".andy-badge-v2";
+
 pub async fn hydrate_android_app_icons(applications_dir: &Path, apps: &[App], fw: &Framework) {
     let icons_dir = android_icons_dir(applications_dir);
     let _ = fs::create_dir_all(&icons_dir);
+    let badge_marker = icons_dir.join(ICON_BADGE_MARKER);
+    let force_refresh = !badge_marker.is_file();
+    let mut refreshed_any = false;
     for app in apps {
         if !app.launchable || !is_valid_package_name(&app.package) {
             continue;
         }
         let png_path = icons_dir.join(format!("{MANAGED_PREFIX}{}.png", app.package));
-        if png_path.is_file() && fs::metadata(&png_path).map(|m| m.len() > 64).unwrap_or(false) {
+        if !force_refresh
+            && png_path.is_file()
+            && fs::metadata(&png_path).map(|m| m.len() > 64).unwrap_or(false)
+        {
             continue;
         }
         if let Ok(mut conn) = fw.connect().await {
@@ -112,10 +120,14 @@ pub async fn hydrate_android_app_icons(applications_dir: &Path, apps: &[App], fw
                         icons_dir.join(format!(".{MANAGED_PREFIX}{}.png.tmp", app.package));
                     if fs::write(&tmp, &bytes).is_ok() {
                         let _ = fs::rename(&tmp, &png_path);
+                        refreshed_any = true;
                     }
                 }
             }
         }
+    }
+    if force_refresh && (refreshed_any || apps.iter().all(|a| !a.launchable)) {
+        let _ = fs::write(&badge_marker, b"v2\n");
     }
 }
 
