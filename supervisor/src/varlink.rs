@@ -180,6 +180,14 @@ pub fn write_reply<W: Write>(writer: &mut W, reply: &Reply) -> io::Result<()> {
     writer.flush()
 }
 
+/// Writes an intermediate `continues: true` reply followed by the NUL terminator.
+pub fn write_continues_reply<W: Write>(writer: &mut W, parameters: Value) -> io::Result<()> {
+    let mut buf = serde_json::to_vec(&json!({ "parameters": parameters, "continues": true }))?;
+    buf.push(0);
+    writer.write_all(&buf)?;
+    writer.flush()
+}
+
 /// Method names declared in an interface description.
 pub fn idl_methods(description: &str) -> Vec<String> {
     let mut interface = "";

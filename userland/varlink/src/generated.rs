@@ -4190,6 +4190,7 @@ pub mod supervisor {
     pub mod errors {
         pub const ROOTFS_MISSING: &str = "org.andy.Supervisor.RootfsMissing";
         pub const INVALID_DNS: &str = "org.andy.Supervisor.InvalidDns";
+        pub const PERMISSION_DENIED: &str = "org.andy.Supervisor.PermissionDenied";
     }
 
     /// Method names of this interface.
@@ -4202,6 +4203,7 @@ pub mod supervisor {
         pub const ENSURE_SESSION: &str = "org.andy.Supervisor.EnsureSession";
         pub const BOOTSTRAP: &str = "org.andy.Supervisor.Bootstrap";
         pub const SHUTDOWN: &str = "org.andy.Supervisor.Shutdown";
+        pub const EXEC_PRIVILEGED: &str = "org.andy.Supervisor.ExecPrivileged";
     }
 
     /// Parameters of `org.andy.Supervisor.GetStatus`.
@@ -4306,6 +4308,30 @@ pub mod supervisor {
     pub struct ShutdownReply {
     }
 
+    /// Parameters of `org.andy.Supervisor.ExecPrivileged`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct ExecPrivilegedParams {
+        #[serde(rename = "program")]
+        pub program: String,
+        #[serde(rename = "args", default)]
+        pub args: Vec<String>,
+        #[serde(rename = "cwd", default, skip_serializing_if = "Option::is_none")]
+        pub cwd: Option<String>,
+        #[serde(rename = "env", default)]
+        pub env: std::collections::BTreeMap<String, String>,
+        #[serde(rename = "nonInteractive", default, skip_serializing_if = "Option::is_none")]
+        pub non_interactive: Option<bool>,
+        #[serde(rename = "invalidateCache", default, skip_serializing_if = "Option::is_none")]
+        pub invalidate_cache: Option<bool>,
+    }
+
+    /// Reply of `org.andy.Supervisor.ExecPrivileged`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct ExecPrivilegedReply {
+        #[serde(rename = "exitCode")]
+        pub exit_code: i64,
+    }
+
     /// Client for `org.andy.Supervisor`.
     pub struct Supervisor<'a> {
         conn: &'a mut Connection,
@@ -4361,6 +4387,12 @@ pub mod supervisor {
         /// Terminates every session process and exits the supervisor.
         pub async fn shutdown(&mut self, params: ShutdownParams) -> Result<ShutdownReply, Error> {
             let r: Reply<ShutdownReply> = self.conn.call("org.andy.Supervisor.Shutdown", &params).await?;
+            Ok(r.parameters)
+        }
+
+        /// Runs a command as uid 0 inside the session mount namespace after verifying user presence via org.andy.Auth.Confirm (biometric or device PIN), forwarding caller stdio over SCM_RIGHTS.
+        pub async fn exec_privileged(&mut self, params: ExecPrivilegedParams) -> Result<ExecPrivilegedReply, Error> {
+            let r: Reply<ExecPrivilegedReply> = self.conn.call("org.andy.Supervisor.ExecPrivileged", &params).await?;
             Ok(r.parameters)
         }
 

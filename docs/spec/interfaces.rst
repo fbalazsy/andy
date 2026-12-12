@@ -305,6 +305,10 @@ Linux: ``ext_data_control_v1`` (wayland-protocols)
      - implemented
      - none
      - Replaces the clip.
+   * - ``Monitor() -> (text: ?string, mimeType: ?string)``
+     - implemented
+     - none
+     - Streams primary clipboard text changes from Android (skipping EXTRA_IS_SENSITIVE items).
 
 org.andy.Contacts
 -----------------
@@ -919,6 +923,10 @@ Served by the supervisor.
      - implemented
      - none
      - Terminates every session process and exits the supervisor.
+   * - ``ExecPrivileged(program: string, args: []string, cwd: ?string, env: [string]string, nonInteractive: ?bool, invalidateCache: ?bool) -> (exitCode: int)``
+     - implemented
+     - confirm
+     - Runs a command as uid 0 inside the session mount namespace after verifying user presence via org.andy.Auth.Confirm (biometric or device PIN), forwarding caller stdio over SCM_RIGHTS.
 
 org.andy.System
 ---------------

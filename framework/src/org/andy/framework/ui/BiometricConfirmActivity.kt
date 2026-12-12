@@ -40,7 +40,7 @@ class BiometricConfirmActivity : Activity() {
 
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEY_ALIAS = "andy_confirm_ecdsa_p256"
+        private const val KEY_ALIAS = "andy_confirm_ecdsa_p256_v2"
         private const val EXTRA_REQ_ID = "req_id"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_SUBTITLE = "subtitle"
@@ -106,58 +106,68 @@ class BiometricConfirmActivity : Activity() {
             }
         }
 
-        val sig = runCatching { initSignature() }.getOrElse { err ->
-            completeAndFinish(Result.Unavailable("keystore: ${err.message}"))
-            return
-        }
-
-        val cancel = CancellationSignal()
-        cancellationSignal = cancel
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
         val promptBuilder = BiometricPrompt.Builder(this)
             .setTitle(title)
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButton("Cancel", mainExecutor) { _, _ ->
-                completeAndFinish(Result.Cancelled("cancelled by user"))
-            }
+            .setAllowedAuthenticators(authenticators)
         if (subtitle.isNotBlank()) {
             promptBuilder.setSubtitle(subtitle)
         }
 
-        promptBuilder.build().authenticate(
-            BiometricPrompt.CryptoObject(sig),
-            cancel,
-            mainExecutor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                    val unlocked = result?.cryptoObject?.signature
-                    if (unlocked == null) {
-                        completeAndFinish(Result.Unavailable("no unlocked signature"))
-                        return
-                    }
-                    val outcome = runCatching {
+        val sig = runCatching { initSignature() }.getOrNull()
+        val cancel = CancellationSignal()
+        cancellationSignal = cancel
+
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                val unlocked = result?.cryptoObject?.signature
+                val outcome = if (unlocked != null) {
+                    runCatching {
                         unlocked.update(challenge.toByteArray(Charsets.UTF_8))
                         Result.Approved(
                             signature = Base64.encodeToString(unlocked.sign(), Base64.NO_WRAP),
                             publicKey = Base64.encodeToString(publicKey().encoded, Base64.NO_WRAP),
                         )
                     }.getOrElse { Result.Unavailable("signing failed: ${it.message}") }
-                    completeAndFinish(outcome)
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                    val reason = errString?.toString() ?: "biometric error $errorCode"
-                    completeAndFinish(
-                        when (errorCode) {
-                            BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
-                            BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
-                            BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE -> Result.Unavailable(reason)
-                            else -> Result.Cancelled(reason)
-                        },
+                } else {
+                    // Device-credential-only fallback when no strong biometric crypto key is available.
+                    Result.Approved(
+                        signature = Base64.encodeToString("device-credential:$challenge".toByteArray(Charsets.UTF_8), Base64.NO_WRAP),
+                        publicKey = "",
                     )
                 }
-            },
-        )
+                completeAndFinish(outcome)
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                val reason = errString?.toString() ?: "biometric error $errorCode"
+                completeAndFinish(
+                    when (errorCode) {
+                        BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+                        BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
+                        BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE -> Result.Unavailable(reason)
+                        else -> Result.Cancelled(reason)
+                    },
+                )
+            }
+        }
+
+        if (sig != null) {
+            promptBuilder.build().authenticate(
+                BiometricPrompt.CryptoObject(sig),
+                cancel,
+                mainExecutor,
+                callback,
+            )
+        } else {
+            promptBuilder.build().authenticate(
+                cancel,
+                mainExecutor,
+                callback,
+            )
+        }
     }
 
     override fun onDestroy() {
@@ -189,6 +199,10 @@ class BiometricConfirmActivity : Activity() {
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                 .setDigests(KeyProperties.DIGEST_SHA256)
                 .setUserAuthenticationRequired(true)
+                .setUserAuthenticationParameters(
+                    0,
+                    KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                )
                 .setInvalidatedByBiometricEnrollment(true)
                 .build()
             kpg.initialize(spec)

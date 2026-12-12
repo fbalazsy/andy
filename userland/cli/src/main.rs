@@ -47,6 +47,7 @@ fn main() -> ExitCode {
         "andyd" | "daemon" => run_andyd_applet(&rest),
         "brightnessctl" | "brightness" => run_brightness_applet(&rest),
         "nmcli" => run_nmcli_applet(&rest),
+        "sudo" => run_sudo_applet(&rest),
         "andy-pam-auth" | "pam-auth" => run_pam_auth_applet(&rest),
         "lock-pin" => run_lock_pin_applet(&rest),
         "torch" => run_torch_applet(&rest),
@@ -2120,8 +2121,375 @@ fn print_applets() {
         env!("CARGO_PKG_VERSION")
     );
     println!(
-        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, call, introspect, status, interfaces (tools), notifications, launch, clipboard, tether, modem, airplane, hardware, biometric, session, dsu, doctor, probe, open, guard, theme, snapshot (andy-snapshot), ota (andy-ota), auth (andy-auth, andy-tee)"
+        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, sudo, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, call, introspect, status, interfaces (tools), notifications, launch, clipboard, tether, modem, airplane, hardware, biometric, session, dsu, doctor, probe, open, guard, theme, snapshot (andy-snapshot), ota (andy-ota), auth (andy-auth, andy-tee)"
     );
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SudoInvocation {
+    program: String,
+    args: Vec<String>,
+    non_interactive: bool,
+    invalidate_cache: bool,
+    preserve_env: bool,
+    validate_only: bool,
+}
+
+fn parse_sudo_args(raw: &[String]) -> Result<Option<SudoInvocation>, (u8, String)> {
+    let mut non_interactive = false;
+    let mut invalidate_cache = false;
+    let mut preserve_env = false;
+    let mut validate_only = false;
+    let mut login_shell = false;
+    let mut run_shell = false;
+    let mut i = 0usize;
+
+    while i < raw.len() {
+        let arg = raw[i].as_str();
+        if arg == "--" {
+            i += 1;
+            break;
+        }
+        if !arg.starts_with('-') || arg == "-" {
+            break;
+        }
+        match arg {
+            "-h" | "--help" => {
+                return Ok(None);
+            }
+            "-V" | "--version" => {
+                println!("sudo (andy {})", env!("CARGO_PKG_VERSION"));
+                return Err((0, String::new()));
+            }
+            "-n" | "--non-interactive" => {
+                non_interactive = true;
+                i += 1;
+            }
+            "-k" | "-K" | "--reset-timestamp" | "--remove-timestamp" => {
+                invalidate_cache = true;
+                i += 1;
+            }
+            "-v" | "--validate" => {
+                validate_only = true;
+                i += 1;
+            }
+            "-E" | "--preserve-env" => {
+                preserve_env = true;
+                i += 1;
+            }
+            "-H" | "--set-home" | "-A" | "-S" | "--stdin" | "--askpass" => {
+                i += 1;
+            }
+            "-i" | "--login" => {
+                login_shell = true;
+                i += 1;
+            }
+            "-s" | "--shell" => {
+                run_shell = true;
+                i += 1;
+            }
+            "-u" | "--user" => {
+                let Some(user) = raw.get(i + 1) else {
+                    return Err((1, "sudo: option requires an argument -- 'u'".into()));
+                };
+                if user != "root" && user != "0" {
+                    return Err((
+                        1,
+                        format!("sudo: unsupported target user '{user}' (only root is supported)"),
+                    ));
+                }
+                i += 2;
+            }
+            "-p" | "--prompt" | "-C" | "-g" | "--group" => {
+                i += 2;
+            }
+            s if s.starts_with("--user=") => {
+                let user = &s["--user=".len()..];
+                if user != "root" && user != "0" {
+                    return Err((
+                        1,
+                        format!("sudo: unsupported target user '{user}' (only root is supported)"),
+                    ));
+                }
+                i += 1;
+            }
+            s if s.starts_with("--preserve-env=") => {
+                preserve_env = true;
+                i += 1;
+            }
+            s if s.starts_with('-') && !s.starts_with("--") && s.len() > 2 => {
+                // Combined short flags like `-nE`, `-kv`, `-ik`.
+                for ch in s[1..].chars() {
+                    match ch {
+                        'n' => non_interactive = true,
+                        'k' | 'K' => invalidate_cache = true,
+                        'v' => validate_only = true,
+                        'E' => preserve_env = true,
+                        'H' | 'A' | 'S' => {}
+                        'i' => login_shell = true,
+                        's' => run_shell = true,
+                        other => {
+                            return Err((1, format!("sudo: invalid option -- '{other}'")));
+                        }
+                    }
+                }
+                i += 1;
+            }
+            other => {
+                return Err((1, format!("sudo: unrecognized option '{other}'")));
+            }
+        }
+    }
+
+    let cmd = &raw[i..];
+    if cmd.is_empty() {
+        if login_shell {
+            return Ok(Some(SudoInvocation {
+                program: "/bin/bash".into(),
+                args: vec!["-l".into()],
+                non_interactive,
+                invalidate_cache: false,
+                preserve_env,
+                validate_only: false,
+            }));
+        }
+        if run_shell {
+            return Ok(Some(SudoInvocation {
+                program: "/bin/bash".into(),
+                args: Vec::new(),
+                non_interactive,
+                invalidate_cache: false,
+                preserve_env,
+                validate_only: false,
+            }));
+        }
+        if invalidate_cache || validate_only {
+            return Ok(Some(SudoInvocation {
+                program: String::new(),
+                args: Vec::new(),
+                non_interactive,
+                invalidate_cache,
+                preserve_env,
+                validate_only,
+            }));
+        }
+        return Ok(None);
+    }
+
+    let (program, args) = if run_shell {
+        let joined = cmd.join(" ");
+        ("/bin/bash".into(), vec!["-c".into(), joined])
+    } else {
+        (cmd[0].clone(), cmd[1..].to_vec())
+    };
+
+    Ok(Some(SudoInvocation {
+        program,
+        args,
+        non_interactive,
+        invalidate_cache: false,
+        preserve_env,
+        validate_only: false,
+    }))
+}
+
+fn supervisor_socket_path() -> PathBuf {
+    if let Ok(explicit) = env::var("ANDY_SUPERVISOR_SOCKET") {
+        if !explicit.is_empty() {
+            return PathBuf::from(explicit);
+        }
+    }
+    let runtime = env::var("ANDY_RUNTIME_DIR").unwrap_or_else(|_| "/run/andy".into());
+    PathBuf::from(runtime).join("org.andy.Supervisor")
+}
+
+fn send_stdio_fds(sock_fd: std::os::unix::io::RawFd) -> std::io::Result<()> {
+    use std::os::unix::io::RawFd;
+    let fds: [RawFd; 3] = [0, 1, 2];
+    let mut data = [b'S'];
+    let mut iov = libc::iovec {
+        iov_base: data.as_mut_ptr().cast::<libc::c_void>(),
+        iov_len: data.len(),
+    };
+    let cmsg_space = unsafe { libc::CMSG_SPACE(std::mem::size_of_val(&fds) as u32) } as usize;
+    let mut cmsg_buf = vec![0u8; cmsg_space];
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cmsg_buf.as_mut_ptr().cast::<libc::c_void>();
+    msg.msg_controllen = cmsg_space as _;
+
+    unsafe {
+        let cmsg = libc::CMSG_FIRSTHDR(&msg);
+        if cmsg.is_null() {
+            return Err(std::io::Error::other("CMSG_FIRSTHDR returned null"));
+        }
+        (*cmsg).cmsg_level = libc::SOL_SOCKET;
+        (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+        (*cmsg).cmsg_len = libc::CMSG_LEN(std::mem::size_of_val(&fds) as u32) as _;
+        std::ptr::copy_nonoverlapping(
+            fds.as_ptr().cast::<u8>(),
+            libc::CMSG_DATA(cmsg),
+            std::mem::size_of_val(&fds),
+        );
+    }
+
+    let rc = unsafe { libc::sendmsg(sock_fd, &msg, 0) };
+    if rc < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn run_sudo_applet(rest: &[String]) -> ExitCode {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    let inv = match parse_sudo_args(rest) {
+        Ok(Some(inv)) => inv,
+        Ok(None) => {
+            eprintln!("usage: sudo [-nkvEHis] [-u root] [--] command [args...]");
+            return ExitCode::from(1);
+        }
+        Err((code, msg)) => {
+            if !msg.is_empty() {
+                eprintln!("{msg}");
+            }
+            return ExitCode::from(code);
+        }
+    };
+
+    let sock_path = supervisor_socket_path();
+    let mut stream = match UnixStream::connect(&sock_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("sudo: unable to connect to {}: {e}", sock_path.display());
+            return ExitCode::from(1);
+        }
+    };
+
+    let mut env_map = serde_json::Map::new();
+    if inv.preserve_env {
+        for (k, v) in env::vars() {
+            if !k.starts_with("LD_") && k != "PATH" {
+                env_map.insert(k, serde_json::Value::String(v));
+            }
+        }
+    } else {
+        for k in ["TERM", "LANG", "LC_ALL", "COLORTERM", "NO_COLOR", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            if let Ok(v) = env::var(k) {
+                env_map.insert(k.to_string(), serde_json::Value::String(v));
+            }
+        }
+    }
+
+    let cwd = env::current_dir()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+
+    let mut params = serde_json::Map::new();
+    params.insert("program".into(), serde_json::Value::String(inv.program.clone()));
+    params.insert(
+        "args".into(),
+        serde_json::Value::Array(
+            inv.args
+                .iter()
+                .cloned()
+                .map(serde_json::Value::String)
+                .collect(),
+        ),
+    );
+    if let Some(dir) = cwd {
+        params.insert("cwd".into(), serde_json::Value::String(dir));
+    }
+    params.insert("env".into(), serde_json::Value::Object(env_map));
+    if inv.non_interactive {
+        params.insert("nonInteractive".into(), serde_json::Value::Bool(true));
+    }
+    if inv.invalidate_cache {
+        params.insert("invalidateCache".into(), serde_json::Value::Bool(true));
+    }
+
+    let want_stdio = !inv.program.is_empty() && !inv.invalidate_cache && !inv.validate_only;
+    let mut req = serde_json::Map::new();
+    req.insert(
+        "method".into(),
+        serde_json::Value::String("org.andy.Supervisor.ExecPrivileged".into()),
+    );
+    req.insert("parameters".into(), serde_json::Value::Object(params));
+    if want_stdio {
+        req.insert("more".into(), serde_json::Value::Bool(true));
+    }
+
+    let mut payload = match serde_json::to_vec(&serde_json::Value::Object(req)) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("sudo: failed to encode request: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    payload.push(0);
+    if let Err(e) = stream.write_all(&payload).and_then(|_| stream.flush()) {
+        eprintln!("sudo: failed to send request: {e}");
+        return ExitCode::from(1);
+    }
+
+    let Ok(read_stream) = stream.try_clone() else {
+        eprintln!("sudo: socket clone failed");
+        return ExitCode::from(1);
+    };
+    let mut reader = BufReader::new(read_stream);
+
+    loop {
+        let mut raw = Vec::new();
+        match reader.read_until(0, &mut raw) {
+            Ok(0) => {
+                eprintln!("sudo: supervisor closed connection unexpectedly");
+                return ExitCode::from(1);
+            }
+            Err(e) => {
+                eprintln!("sudo: failed to read supervisor reply: {e}");
+                return ExitCode::from(1);
+            }
+            Ok(_) => {}
+        }
+        if raw.last() == Some(&0) {
+            raw.pop();
+        }
+        let reply: serde_json::Value = match serde_json::from_slice(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("sudo: invalid supervisor reply: {e}");
+                return ExitCode::from(1);
+            }
+        };
+
+        if let Some(err) = reply.get("error").and_then(|v| v.as_str()) {
+            let reason = reply
+                .get("parameters")
+                .and_then(|p| p.get("reason").or_else(|| p.get("message")))
+                .and_then(|v| v.as_str())
+                .unwrap_or(err);
+            eprintln!("sudo: {reason}");
+            return ExitCode::from(1);
+        }
+
+        if reply.get("continues").and_then(|v| v.as_bool()) == Some(true) {
+            if let Err(e) = send_stdio_fds(stream.as_raw_fd()) {
+                eprintln!("sudo: failed to pass terminal descriptors: {e}");
+                return ExitCode::from(1);
+            }
+            continue;
+        }
+
+        let code = reply
+            .get("parameters")
+            .and_then(|p| p.get("exitCode"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(1);
+        return ExitCode::from((code & 0xff) as u8);
+    }
 }
 
 const DEFAULT_LOCK_PIN: &str = "0000";
@@ -2559,5 +2927,34 @@ mod varlink_client_tests {
         assert_eq!(m2, "org.andy.Display.SetBrightness");
         assert_eq!(p2, serde_json::json!({ "percent": 50 }));
         assert!(parse_batch_line("org.andy.Display.SetBrightness {bad").is_err());
+    }
+
+    #[test]
+    fn parse_sudo_args_handles_standard_flags_and_commands() {
+        let inv = parse_sudo_args(&[
+            "-n".into(),
+            "-E".into(),
+            "pacman".into(),
+            "-Sy".into(),
+            "tailscale".into(),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(inv.program, "pacman");
+        assert_eq!(inv.args, vec!["-Sy", "tailscale"]);
+        assert!(inv.non_interactive);
+        assert!(inv.preserve_env);
+        assert!(!inv.invalidate_cache);
+
+        let inv_k = parse_sudo_args(&["-k".into()]).unwrap().unwrap();
+        assert!(inv_k.invalidate_cache);
+        assert!(inv_k.program.is_empty());
+
+        let inv_i = parse_sudo_args(&["-i".into()]).unwrap().unwrap();
+        assert_eq!(inv_i.program, "/bin/bash");
+        assert_eq!(inv_i.args, vec!["-l"]);
+
+        let inv_u_err = parse_sudo_args(&["-u".into(), "nobody".into(), "id".into()]);
+        assert!(inv_u_err.is_err());
     }
 }

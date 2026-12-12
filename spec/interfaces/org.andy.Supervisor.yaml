@@ -79,6 +79,13 @@ methods:
     authorization: none
     status: implemented
     replaces: shutdown
+  ExecPrivileged:
+    description: Runs a command as uid 0 inside the session mount namespace after verifying user presence via org.andy.Auth.Confirm (biometric or device PIN), forwarding caller stdio over SCM_RIGHTS.
+    parameters: {program: string, args: '[]string', cwd: '?string', env: '[string]string', nonInteractive: '?bool', invalidateCache: '?bool'}
+    returns: {exitCode: int}
+    errors: [RootfsMissing, PermissionDenied]
+    authorization: confirm
+    status: implemented
 errors:
   RootfsMissing:
     description: No root file system and no tarball to create it from.
@@ -86,3 +93,6 @@ errors:
   InvalidDns:
     description: A server is not an IPv4 or IPv6 literal, or a search domain is malformed.
     fields: {value: string}
+  PermissionDenied:
+    description: Caller is not authorized or user confirmation was cancelled or unavailable.
+    fields: {reason: string}

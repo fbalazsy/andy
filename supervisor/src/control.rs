@@ -7,26 +7,31 @@
 //! from uid 0.
 
 use crate::interface::{
-    self, errors, methods, BootstrapParams, LaunchParams, SetDnsParams, SetFocusParams,
-    SetScreenParams,
+    self, errors, methods, BootstrapParams, ExecPrivilegedParams, LaunchParams, SetDnsParams,
+    SetFocusParams, SetScreenParams,
 };
-use crate::net_creds::DnsConfig;
+use crate::mount_ns;
+use crate::net_creds::{DnsConfig, NetCredentials};
 use crate::supervisor::{Supervisor, SupervisorError};
 use crate::varlink::{self, Call, Reply};
 use crate::DaemonConfig;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use std::ffi::CString;
 use std::fs;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::io::{AsRawFd, RawFd};
+use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+const SUDO_CACHE_TTL: Duration = Duration::from_secs(300);
 const PRODUCT: &str = "andy-supervisor";
 const VENDOR: &str = "andy";
 const URL: &str = "https://github.com/fbalazsy/andy";
@@ -131,6 +136,7 @@ fn permitted(method: &str, caller: Caller) -> bool {
     match method {
         methods::SET_FOCUS | methods::SET_SCREEN | methods::SET_DNS => caller != Caller::Session,
         methods::BOOTSTRAP | methods::SHUTDOWN => caller == Caller::Root,
+        methods::EXEC_PRIVILEGED => caller == Caller::Root || caller == Caller::Session,
         _ => true,
     }
 }
@@ -293,6 +299,22 @@ fn call_method(supervisor: &mut Supervisor, caller: Caller, call: &Call) -> Resu
             supervisor.request_shutdown();
             Reply::empty()
         }
+        methods::EXEC_PRIVILEGED => {
+            let p: ExecPrivilegedParams = params(call)?;
+            if p.invalidate_cache == Some(true) {
+                return Ok(Reply::Ok(json!({ "exitCode": 0 })));
+            }
+            if caller != Caller::Root && p.non_interactive == Some(true) {
+                return Ok(Reply::error(
+                    errors::PERMISSION_DENIED,
+                    json!({ "reason": "authentication required" }),
+                ));
+            }
+            Reply::error(
+                errors::SYSTEM_ERROR,
+                json!({ "operation": "exec_privileged", "message": "must be invoked over control socket" }),
+            )
+        }
         other => Reply::error(varlink::errors::METHOD_NOT_FOUND, json!({ "method": other })),
     })
 }
@@ -389,6 +411,7 @@ impl ControlServer {
         };
 
         let policy = PeerPolicy::from_config(supervisor.config());
+        let sudo_cache: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         while !stop_flag.load(Ordering::Acquire) && !supervisor.is_shutdown_requested() {
             supervisor.reap_exited();
 
@@ -419,7 +442,7 @@ impl ControlServer {
                 loop {
                     match self.listener.accept() {
                         Ok((stream, _addr)) => {
-                            handle_connection(stream, supervisor, &policy);
+                            handle_connection(stream, supervisor, &policy, &sudo_cache);
                             if supervisor.is_shutdown_requested() {
                                 break;
                             }
@@ -459,7 +482,12 @@ impl Drop for ControlServer {
     }
 }
 
-fn handle_connection(stream: UnixStream, supervisor: &mut Supervisor, policy: &PeerPolicy) {
+fn handle_connection(
+    stream: UnixStream,
+    supervisor: &mut Supervisor,
+    policy: &PeerPolicy,
+    sudo_cache: &Arc<Mutex<Option<Instant>>>,
+) {
     let Ok(peer) = read_peer_cred(&stream) else {
         return;
     };
@@ -477,6 +505,15 @@ fn handle_connection(stream: UnixStream, supervisor: &mut Supervisor, policy: &P
         let Ok(call) = serde_json::from_slice::<Call>(&msg) else {
             break;
         };
+
+        // Privileged execution runs asynchronously in a detached worker thread so biometric
+        // confirmation or long-running commands (e.g. package installs) never block the
+        // supervisor's main poll loop.
+        if call.method == methods::EXEC_PRIVILEGED {
+            handle_exec_privileged(reader, writer, supervisor, policy, peer, call, sudo_cache);
+            return;
+        }
+
         let reply = dispatch(supervisor, policy, peer, &call);
         let denied = reply.error_name() == Some(varlink::errors::PERMISSION_DENIED);
         if !call.oneway && varlink::write_reply(&mut writer, &reply).is_err() {
@@ -492,6 +529,416 @@ fn handle_connection(stream: UnixStream, supervisor: &mut Supervisor, policy: &P
             let _ = reader.get_ref().set_read_timeout(Some(Duration::from_millis(50)));
         }
     }
+}
+
+fn sudo_cache_valid(cache: &Arc<Mutex<Option<Instant>>>) -> bool {
+    let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    guard.is_some_and(|until| Instant::now() < until)
+}
+
+fn sudo_cache_refresh(cache: &Arc<Mutex<Option<Instant>>>) {
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(Instant::now() + SUDO_CACHE_TTL);
+}
+
+fn sudo_cache_clear(cache: &Arc<Mutex<Option<Instant>>>) {
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = None;
+}
+
+fn handle_exec_privileged(
+    reader: BufReader<UnixStream>,
+    mut writer: UnixStream,
+    supervisor: &Supervisor,
+    policy: &PeerPolicy,
+    peer: PeerIdentity,
+    call: Call,
+    sudo_cache: &Arc<Mutex<Option<Instant>>>,
+) {
+    let Some(caller) = policy.classify(peer.uid) else {
+        let _ = varlink::write_reply(&mut writer, &Reply::permission_denied());
+        return;
+    };
+    if !permitted(&call.method, caller) {
+        let _ = varlink::write_reply(&mut writer, &Reply::permission_denied());
+        return;
+    }
+    let p: ExecPrivilegedParams = match params(&call) {
+        Ok(p) => p,
+        Err(reply) => {
+            let _ = varlink::write_reply(&mut writer, &reply);
+            return;
+        }
+    };
+
+    if p.invalidate_cache == Some(true) {
+        sudo_cache_clear(sudo_cache);
+        let _ = varlink::write_reply(&mut writer, &Reply::Ok(json!({ "exitCode": 0 })));
+        return;
+    }
+
+    if caller != Caller::Root && !sudo_cache_valid(sudo_cache) && p.non_interactive == Some(true) {
+        let _ = varlink::write_reply(
+            &mut writer,
+            &Reply::error(
+                errors::PERMISSION_DENIED,
+                json!({ "reason": "authentication required" }),
+            ),
+        );
+        return;
+    }
+
+    let dry_run = supervisor.config().dry_run;
+    let mnt_ns_fd = match supervisor.dup_mount_ns_fd() {
+        Ok(fd) => fd,
+        Err(e) => {
+            let _ = varlink::write_reply(
+                &mut writer,
+                &supervisor_error(system("dup mount namespace", e)),
+            );
+            return;
+        }
+    };
+    if !dry_run && mnt_ns_fd.is_none() && !p.program.is_empty() {
+        let _ = varlink::write_reply(
+            &mut writer,
+            &Reply::error(
+                errors::ROOTFS_MISSING,
+                json!({ "searched": [supervisor.config().rootfs.display().to_string()] }),
+            ),
+        );
+        return;
+    }
+
+    let expect_stdio = call.more && !p.program.is_empty();
+    if expect_stdio
+        && varlink::write_continues_reply(&mut writer, json!({ "exitCode": -1 })).is_err()
+    {
+        if let Some(fd) = mnt_ns_fd {
+            unsafe {
+                libc::close(fd);
+            }
+        }
+        return;
+    }
+
+    let stream = reader.into_inner();
+    let framework_sock = supervisor.config().run_dir.join("org.andy.Framework");
+    let cache = Arc::clone(sudo_cache);
+    let supplementary_gids: Vec<libc::gid_t> = supervisor
+        .config()
+        .creds
+        .supplementary_gids
+        .iter()
+        .map(|&g| g as libc::gid_t)
+        .collect();
+
+    std::thread::spawn(move || {
+        run_exec_privileged_worker(
+            stream,
+            writer,
+            caller,
+            p,
+            expect_stdio,
+            mnt_ns_fd,
+            framework_sock,
+            cache,
+            dry_run,
+            supplementary_gids,
+        );
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_exec_privileged_worker(
+    stream: UnixStream,
+    mut writer: UnixStream,
+    caller: Caller,
+    p: ExecPrivilegedParams,
+    expect_stdio: bool,
+    mnt_ns_fd: Option<RawFd>,
+    framework_sock: PathBuf,
+    cache: Arc<Mutex<Option<Instant>>>,
+    dry_run: bool,
+    supplementary_gids: Vec<libc::gid_t>,
+) {
+    struct FdGuard(Option<RawFd>);
+    impl Drop for FdGuard {
+        fn drop(&mut self) {
+            if let Some(fd) = self.0.take() {
+                unsafe {
+                    libc::close(fd);
+                }
+            }
+        }
+    }
+    let mut ns_guard = FdGuard(mnt_ns_fd);
+
+    let stdio_fds = if expect_stdio {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        match recv_stdio_fds(stream.as_raw_fd()) {
+            Ok(fds) => Some(fds),
+            Err(e) => {
+                let _ = varlink::write_reply(
+                    &mut writer,
+                    &Reply::error(
+                        errors::SYSTEM_ERROR,
+                        json!({ "operation": "recv_stdio_fds", "message": e.to_string() }),
+                    ),
+                );
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
+    let _ = stream.set_read_timeout(None);
+    let _ = writer.set_write_timeout(None);
+
+    let close_stdio = |fds: Option<[RawFd; 3]>| {
+        if let Some(arr) = fds {
+            for fd in arr {
+                unsafe {
+                    libc::close(fd);
+                }
+            }
+        }
+    };
+
+    if caller != Caller::Root && !sudo_cache_valid(&cache) {
+        if let Err(reason) = confirm_biometric(&framework_sock, &p) {
+            close_stdio(stdio_fds);
+            let _ = varlink::write_reply(
+                &mut writer,
+                &Reply::error(errors::PERMISSION_DENIED, json!({ "reason": reason })),
+            );
+            return;
+        }
+        sudo_cache_refresh(&cache);
+    }
+
+    if p.program.is_empty() {
+        close_stdio(stdio_fds);
+        let _ = varlink::write_reply(&mut writer, &Reply::Ok(json!({ "exitCode": 0 })));
+        return;
+    }
+
+    let mut cmd = if !p.program.contains('/') && ns_guard.0.is_some() {
+        let mut c = Command::new("/usr/bin/env");
+        c.arg("--").arg(&p.program).args(&p.args);
+        c
+    } else {
+        let mut c = Command::new(&p.program);
+        c.args(&p.args);
+        c
+    };
+    cmd.env_clear();
+    cmd.env(
+        "PATH",
+        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    );
+    cmd.env("HOME", "/root");
+    cmd.env("USER", "root");
+    cmd.env("LOGNAME", "root");
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("ANDY_RUNTIME_DIR", "/run/andy");
+    for (k, v) in &p.env {
+        // Never allow untrusted callers to inject dynamic linker preload variables into root.
+        if k.starts_with("LD_") || k == "PATH" {
+            continue;
+        }
+        cmd.env(k, v);
+    }
+
+    if let Some([in_fd, out_fd, err_fd]) = stdio_fds {
+        unsafe {
+            cmd.stdin(Stdio::from_raw_fd(in_fd));
+            cmd.stdout(Stdio::from_raw_fd(out_fd));
+            cmd.stderr(Stdio::from_raw_fd(err_fd));
+        }
+    } else {
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
+
+    let ns_fd_opt = ns_guard.0;
+    let cwd_cstr = p
+        .cwd
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| CString::new(s).ok());
+    unsafe {
+        cmd.pre_exec(move || {
+            NetCredentials::reset_child_process_defaults_noalloc();
+            if let Some(ns_fd) = ns_fd_opt {
+                mount_ns::join_mount_namespace(ns_fd)?;
+            }
+            if let Some(ref cwd) = cwd_cstr {
+                let _ = libc::chdir(cwd.as_ptr());
+            }
+            if !dry_run && !supplementary_gids.is_empty() {
+                let _ = libc::setgroups(supplementary_gids.len() as _, supplementary_gids.as_ptr());
+            }
+            Ok(())
+        });
+    }
+
+    let reply = match cmd.spawn() {
+        Ok(mut child) => {
+            // Close our duplicate of the mount namespace FD as soon as the child has forked.
+            if let Some(fd) = ns_guard.0.take() {
+                unsafe {
+                    libc::close(fd);
+                }
+            }
+            match child.wait() {
+                Ok(status) => {
+                    use std::os::unix::process::ExitStatusExt;
+                    let code = status
+                        .code()
+                        .unwrap_or_else(|| status.signal().map(|s| 128 + s).unwrap_or(1));
+                    Reply::Ok(json!({ "exitCode": code }))
+                }
+                Err(e) => Reply::error(
+                    errors::SYSTEM_ERROR,
+                    json!({ "operation": "wait", "message": e.to_string() }),
+                ),
+            }
+        }
+        Err(e) => Reply::error(
+            errors::SYSTEM_ERROR,
+            json!({ "operation": "spawn", "message": e.to_string() }),
+        ),
+    };
+    let _ = varlink::write_reply(&mut writer, &reply);
+}
+
+/// Receive 3 stdio file descriptors (`[stdin, stdout, stderr]`) over `AF_UNIX` `SCM_RIGHTS`.
+fn recv_stdio_fds(sock_fd: RawFd) -> io::Result<[RawFd; 3]> {
+    let mut data = [0u8; 1];
+    let mut iov = libc::iovec {
+        iov_base: data.as_mut_ptr().cast::<libc::c_void>(),
+        iov_len: data.len(),
+    };
+    let cmsg_space = unsafe { libc::CMSG_SPACE((std::mem::size_of::<RawFd>() * 3) as u32) } as usize;
+    let mut cmsg_buf = vec![0u8; cmsg_space];
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cmsg_buf.as_mut_ptr().cast::<libc::c_void>();
+    msg.msg_controllen = cmsg_space as _;
+
+    let n = unsafe { libc::recvmsg(sock_fd, &mut msg, libc::MSG_CMSG_CLOEXEC) };
+    if n <= 0 {
+        return Err(if n == 0 {
+            io::Error::new(io::ErrorKind::UnexpectedEof, "peer closed before stdio handoff")
+        } else {
+            io::Error::last_os_error()
+        });
+    }
+
+    let mut received: Vec<RawFd> = Vec::with_capacity(3);
+    unsafe {
+        let mut cmsg = libc::CMSG_FIRSTHDR(&msg);
+        while !cmsg.is_null() {
+            if (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
+                let data_ptr = libc::CMSG_DATA(cmsg);
+                let cmsg_len = (*cmsg).cmsg_len as usize;
+                let hdr_len = libc::CMSG_LEN(0) as usize;
+                if cmsg_len > hdr_len {
+                    let count = (cmsg_len - hdr_len) / std::mem::size_of::<RawFd>();
+                    for i in 0..count {
+                        let mut fd: RawFd = -1;
+                        std::ptr::copy_nonoverlapping(
+                            data_ptr.add(i * std::mem::size_of::<RawFd>()),
+                            (&mut fd as *mut RawFd).cast::<u8>(),
+                            std::mem::size_of::<RawFd>(),
+                        );
+                        received.push(fd);
+                    }
+                }
+            }
+            cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
+        }
+    }
+    if received.len() < 3 {
+        for fd in received {
+            unsafe {
+                libc::close(fd);
+            }
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected 3 stdio file descriptors",
+        ));
+    }
+    for &extra in &received[3..] {
+        unsafe {
+            libc::close(extra);
+        }
+    }
+    Ok([received[0], received[1], received[2]])
+}
+
+/// Request interactive biometric / device-credential confirmation from `AndyFramework`.
+fn confirm_biometric(framework_sock: &Path, p: &ExecPrivilegedParams) -> Result<(), String> {
+    let mut stream = UnixStream::connect(framework_sock)
+        .map_err(|e| format!("cannot connect to framework auth socket: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(90)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let mut challenge_bytes = [0u8; 16];
+    if let Ok(mut f) = fs::File::open("/dev/urandom") {
+        let _ = f.read_exact(&mut challenge_bytes);
+    }
+    let challenge: String = challenge_bytes.iter().map(|b| format!("{b:02x}")).collect();
+
+    let subtitle = if p.program.is_empty() {
+        "Validate administrator credentials".to_string()
+    } else if p.args.is_empty() {
+        format!("sudo {}", p.program)
+    } else {
+        let joined = p.args.join(" ");
+        let summary = format!("sudo {} {}", p.program, joined);
+        if summary.len() > 96 {
+            format!("{}...", &summary[..93])
+        } else {
+            summary
+        }
+    };
+
+    let req = json!({
+        "method": "org.andy.Auth.Confirm",
+        "parameters": {
+            "title": "Administrator privileges",
+            "subtitle": subtitle,
+            "challenge": challenge,
+        }
+    });
+    let mut bytes = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
+    bytes.push(0);
+    stream
+        .write_all(&bytes)
+        .and_then(|_| stream.flush())
+        .map_err(|e| format!("failed to send auth request: {e}"))?;
+
+    let mut reader = BufReader::new(stream);
+    let raw = varlink::read_message(&mut reader)
+        .map_err(|e| format!("failed to read auth reply: {e}"))?
+        .ok_or_else(|| "framework closed connection during auth".to_string())?;
+    let val: Value =
+        serde_json::from_slice(&raw).map_err(|e| format!("invalid auth reply JSON: {e}"))?;
+    if let Some(err) = val.get("error").and_then(Value::as_str) {
+        let detail = val
+            .get("parameters")
+            .and_then(|p| p.get("reason").or_else(|| p.get("message")))
+            .and_then(Value::as_str)
+            .unwrap_or(err);
+        return Err(detail.to_string());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -524,5 +971,8 @@ mod tests {
         assert!(permitted(methods::SET_DNS, Caller::Android));
         assert!(permitted(methods::GET_STATUS, Caller::Session));
         assert!(permitted(methods::ENSURE_SESSION, Caller::Android));
+        assert!(permitted(methods::EXEC_PRIVILEGED, Caller::Root));
+        assert!(permitted(methods::EXEC_PRIVILEGED, Caller::Session));
+        assert!(!permitted(methods::EXEC_PRIVILEGED, Caller::Android));
     }
 }

@@ -97,6 +97,18 @@ impl Supervisor {
         &self.cfg
     }
 
+    /// Return a `CLOEXEC` duplicate of the persistent container mount-namespace FD, if active.
+    pub fn dup_mount_ns_fd(&self) -> io::Result<Option<RawFd>> {
+        let Some(fd) = self.container_mnt_ns_fd else {
+            return Ok(None);
+        };
+        let dup = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+        if dup < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Some(dup))
+    }
+
     pub fn is_shutdown_requested(&self) -> bool {
         self.shutdown_requested
     }
@@ -515,7 +527,7 @@ impl Supervisor {
             )?;
         }
         if rootfs.join("usr/local/bin/andy").is_file() {
-            for link_name in ["andyd", "brightnessctl", "nmcli", "andy-pam-auth"] {
+            for link_name in ["andyd", "brightnessctl", "nmcli", "andy-pam-auth", "sudo"] {
                 let dst = rootfs.join("usr/local/bin").join(link_name);
                 if dst.symlink_metadata().is_err() {
                     let _ = unix_fs::symlink("andy", dst);
@@ -874,7 +886,7 @@ impl Supervisor {
                 }
             }
             if self.cfg.rootfs.join("usr/local/bin/andy").is_file() {
-                for link_name in ["andyd", "brightnessctl", "nmcli", "andy-pam-auth"] {
+                for link_name in ["andyd", "brightnessctl", "nmcli", "andy-pam-auth", "sudo"] {
                     let dst = self.cfg.rootfs.join("usr/local/bin").join(link_name);
                     if dst.symlink_metadata().is_err() {
                         let _ = unix_fs::symlink("andy", dst);

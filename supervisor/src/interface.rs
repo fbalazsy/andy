@@ -27,8 +27,9 @@ pub mod methods {
     pub const ENSURE_SESSION: &str = "org.andy.Supervisor.EnsureSession";
     pub const BOOTSTRAP: &str = "org.andy.Supervisor.Bootstrap";
     pub const SHUTDOWN: &str = "org.andy.Supervisor.Shutdown";
+    pub const EXEC_PRIVILEGED: &str = "org.andy.Supervisor.ExecPrivileged";
 
-    pub const ALL: [&str; 8] = [
+    pub const ALL: [&str; 9] = [
         GET_STATUS,
         SET_FOCUS,
         SET_SCREEN,
@@ -37,6 +38,7 @@ pub mod methods {
         ENSURE_SESSION,
         BOOTSTRAP,
         SHUTDOWN,
+        EXEC_PRIVILEGED,
     ];
 }
 
@@ -44,6 +46,7 @@ pub mod methods {
 pub mod errors {
     pub const ROOTFS_MISSING: &str = "org.andy.Supervisor.RootfsMissing";
     pub const INVALID_DNS: &str = "org.andy.Supervisor.InvalidDns";
+    pub const PERMISSION_DENIED: &str = "org.andy.Supervisor.PermissionDenied";
     pub const SYSTEM_ERROR: &str = "org.andy.Supervisor.SystemError";
 }
 
@@ -116,4 +119,19 @@ pub struct LaunchParams {
 pub struct BootstrapParams {
     #[serde(default)]
     pub tarball: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExecPrivilegedParams {
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(rename = "nonInteractive", default)]
+    pub non_interactive: Option<bool>,
+    #[serde(rename = "invalidateCache", default)]
+    pub invalidate_cache: Option<bool>,
 }
