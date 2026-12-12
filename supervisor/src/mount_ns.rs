@@ -402,6 +402,45 @@ pub fn enter_mount_namespace(cfg: &MountConfig) -> io::Result<MountReport> {
     }
     let _ = create_symlink_if_missing("/run/andy/wayland-0", &user_run_dir.join("wayland-0"));
 
+    // 8d. Android mounts /data with superblock-level SB_NOSUID, so setuid binaries living
+    //     on /data cannot elevate even when the bind mount clears MNT_NOSUID. Mirror /usr/bin/sudo
+    //     into a small suid-enabled tmpfs and bind-mount it back over /usr/bin/sudo so standard
+    //     `sudo` works natively inside the container.
+    let container_sudo = cfg.rootfs.join("usr/bin/sudo");
+    if container_sudo.is_file() {
+        let suid_dir = run_root.join("andy-suid");
+        if fs::create_dir_all(&suid_dir).is_ok()
+            && mount_raw(
+                Some(Path::new("tmpfs")),
+                &suid_dir,
+                Some("tmpfs"),
+                libc::MS_NODEV as libc::c_ulong,
+                Some("mode=0755,size=4m"),
+            )
+            .is_ok()
+        {
+            let staged_sudo = suid_dir.join("sudo");
+            if fs::copy(&container_sudo, &staged_sudo).is_ok() {
+                if let Ok(c_staged) = path_to_cstring(&staged_sudo) {
+                    unsafe {
+                        let _ = libc::chown(c_staged.as_ptr(), 0, 0);
+                    }
+                }
+                let _ = fs::set_permissions(
+                    &staged_sudo,
+                    std::os::unix::fs::PermissionsExt::from_mode(0o4755),
+                );
+                let _ = mount_raw(
+                    Some(&staged_sudo),
+                    &container_sudo,
+                    None,
+                    libc::MS_BIND as libc::c_ulong,
+                    None,
+                );
+            }
+        }
+    }
+
     // 8c. Bind-mount the runtime directory (/data/andy/run) at /run/andy, ~/Phone
     //     (/data/media/0), and the Mesa shader cache.
     let mut bind_mounts = Vec::new();
