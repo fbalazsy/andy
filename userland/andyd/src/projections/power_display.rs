@@ -514,3 +514,124 @@ impl Login1SessionBacklight {
         Ok(())
     }
 }
+
+pub(crate) struct Login1Manager {
+    pub(crate) fw: Framework,
+}
+
+#[interface(name = "org.freedesktop.login1.Manager")]
+impl Login1Manager {
+    pub(crate) async fn power_off(&self, _interactive: bool) -> zbus::fdo::Result<()> {
+        let mut conn = self.fw.connect().await.map_err(dbus_error)?;
+        power::Power::new(&mut conn)
+            .power_off(power::PowerOffParams {})
+            .await
+            .map_err(dbus_error)?;
+        Ok(())
+    }
+
+    pub(crate) async fn reboot(&self, _interactive: bool) -> zbus::fdo::Result<()> {
+        let mut conn = self.fw.connect().await.map_err(dbus_error)?;
+        power::Power::new(&mut conn)
+            .reboot(power::RebootParams {})
+            .await
+            .map_err(dbus_error)?;
+        Ok(())
+    }
+
+    pub(crate) async fn suspend(&self, _interactive: bool) -> zbus::fdo::Result<()> {
+        let mut conn = self.fw.connect().await.map_err(dbus_error)?;
+        let _ = display::Display::new(&mut conn)
+            .set_power_state(display::SetPowerStateParams {
+                state: display::PowerState::Off,
+            })
+            .await;
+        Ok(())
+    }
+
+    pub(crate) async fn can_power_off(&self) -> &'static str {
+        "yes"
+    }
+
+    pub(crate) async fn can_reboot(&self) -> &'static str {
+        "yes"
+    }
+
+    pub(crate) async fn can_suspend(&self) -> &'static str {
+        "yes"
+    }
+
+    pub(crate) async fn can_hibernate(&self) -> &'static str {
+        "no"
+    }
+
+    pub(crate) async fn inhibit(
+        &self,
+        _what: String,
+        who: String,
+        why: String,
+        _mode: String,
+    ) -> zbus::fdo::Result<zbus::zvariant::OwnedFd> {
+        let mut conn = self.fw.connect().await.map_err(dbus_error)?;
+        let reply = power::Power::new(&mut conn)
+            .inhibit(power::InhibitParams { who, why })
+            .await
+            .map_err(dbus_error)?;
+        let cookie = reply.cookie;
+        let (rx, tx) = tokio::net::UnixStream::pair()
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        let std_tx = tx
+            .into_std()
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        let fw = self.fw.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 1];
+            let _ = tokio::io::AsyncReadExt::read(&mut { rx }, &mut buf).await;
+            if let Ok(mut c) = fw.connect().await {
+                let _ = power::Power::new(&mut c)
+                    .uninhibit(power::UninhibitParams { cookie })
+                    .await;
+            }
+        });
+        Ok(zbus::zvariant::OwnedFd::from(std::os::fd::OwnedFd::from(std_tx)))
+    }
+}
+
+pub(crate) struct HadessSensorProxyCompass {
+    pub(crate) fw: Framework,
+}
+
+#[interface(name = "net.hadess.SensorProxy.Compass")]
+impl HadessSensorProxyCompass {
+    #[zbus(property)]
+    pub(crate) async fn has_compass(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    pub(crate) async fn compass_heading(&self) -> f64 {
+        0.0
+    }
+
+    pub(crate) async fn claim_compass(&self) -> zbus::fdo::Result<()> {
+        if let Ok(mut conn) = self.fw.connect().await {
+            let _ = sensors::Sensors::new(&mut conn)
+                .claim(sensors::ClaimParams {
+                    sensor: sensors::Sensor::Compass,
+                })
+                .await;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn release_compass(&self) -> zbus::fdo::Result<()> {
+        if let Ok(mut conn) = self.fw.connect().await {
+            let _ = sensors::Sensors::new(&mut conn)
+                .release(sensors::ReleaseParams {
+                    sensor: sensors::Sensor::Compass,
+                })
+                .await;
+        }
+        Ok(())
+    }
+}

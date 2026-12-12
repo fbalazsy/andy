@@ -21,12 +21,14 @@ pub const PATH_BLUEZ_ROOT: &str = "/";
 pub const PATH_BLUEZ_ADAPTER: &str = "/org/bluez/hci0";
 pub const PATH_NOTIFICATIONS: &str = "/org/freedesktop/Notifications";
 pub const PATH_DISPLAY: &str = "/org/andy/Display";
+pub const PATH_LOGIN1: &str = "/org/freedesktop/login1";
 pub const PATH_LOGIN1_SESSION: &str = "/org/freedesktop/login1/session/auto";
 pub const PATH_MM: &str = "/org/freedesktop/ModemManager1";
 pub const PATH_MM_MODEM: &str = "/org/freedesktop/ModemManager1/Modem/0";
 pub const PATH_MM_SIM: &str = "/org/freedesktop/ModemManager1/SIM/0";
 pub const PATH_CALL_AUDIO: &str = "/org/mobian_project/CallAudio";
 pub const PATH_SENSOR_PROXY: &str = "/net/hadess/SensorProxy";
+pub const PATH_SENSOR_PROXY_COMPASS: &str = "/net/hadess/SensorProxy/Compass";
 
 /// Sender identity of notifications posted by session programs (spec/naming.yaml).
 pub const SESSION_APP: &str = "org.andy.Session";

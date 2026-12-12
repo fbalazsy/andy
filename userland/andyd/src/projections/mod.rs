@@ -109,6 +109,7 @@ impl ProjectionHandle {
         .map_err(|e| e.to_string())?;
         obj.at(PATH_NOTIFICATIONS, AndyNotificationsExt { state: state.clone() }).await.map_err(|e| e.to_string())?;
         obj.at(PATH_DISPLAY, AndyDisplay { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_LOGIN1, Login1Manager { fw: fw.clone() }).await.map_err(|e| e.to_string())?;
         obj.at(PATH_LOGIN1_SESSION, Login1SessionBacklight { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
         obj.at(PATH_MM, ObjectManager).await.map_err(|e| e.to_string())?;
         obj.at(PATH_MM, MmRoot).await.map_err(|e| e.to_string())?;
@@ -120,6 +121,7 @@ impl ProjectionHandle {
         obj.at(PATH_MM_SIM, MmSim { state: state.clone() }).await.map_err(|e| e.to_string())?;
         obj.at(PATH_CALL_AUDIO, CallAudioDaemon { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
         obj.at(PATH_SENSOR_PROXY, HadessSensorProxy { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
+        obj.at(PATH_SENSOR_PROXY_COMPASS, HadessSensorProxyCompass { fw: fw.clone() }).await.map_err(|e| e.to_string())?;
 
         if claim_names {
             for name in [
