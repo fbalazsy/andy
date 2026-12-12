@@ -896,10 +896,25 @@ impl Supervisor {
                 let _ = fs::write(&pam_path, pam_stanza);
                 let _ = fs::set_permissions(&pam_path, fs::Permissions::from_mode(0o644));
             }
-            // Sync optional adapter profiles (`/system_ext/etc/andy/profiles/<name>/` -> `<rootfs>/etc/andy/profiles/<name>/`).
+            // Sync optional adapter profiles (`/system_ext/etc/andy/profiles/<name>/` -> `<rootfs>/etc/andy/profiles/<name>/`)
+            // and prune any stale profile directories that are no longer shipped in `/system_ext/etc/andy/profiles/`.
             let sys_profiles = Path::new("/system_ext/etc/andy/profiles");
             if sys_profiles.is_dir() {
-                copy_dir_recursive(sys_profiles, &self.cfg.rootfs.join("etc/andy/profiles"));
+                let dst_profiles = self.cfg.rootfs.join("etc/andy/profiles");
+                if let Ok(entries) = fs::read_dir(&dst_profiles) {
+                    for ent in entries.flatten() {
+                        let name = ent.file_name();
+                        if !sys_profiles.join(&name).exists() {
+                            let path = ent.path();
+                            if path.is_dir() {
+                                let _ = fs::remove_dir_all(&path);
+                            } else {
+                                let _ = fs::remove_file(&path);
+                            }
+                        }
+                    }
+                }
+                copy_dir_recursive(sys_profiles, &dst_profiles);
             }
             active_profile = spec
                 .env
