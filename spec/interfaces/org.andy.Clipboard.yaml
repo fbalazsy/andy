@@ -30,3 +30,11 @@ methods:
     authorization: none
     status: implemented
     replaces: phone.clipboard.set
+  Monitor:
+    description: Streams primary clipboard text changes from Android (skipping EXTRA_IS_SENSITIVE items).
+    streaming: true
+    returns: {text: '?string', mimeType: '?string'}
+    android:
+      api: [android.content.ClipboardManager#addPrimaryClipChangedListener]
+    authorization: none
+    status: implemented

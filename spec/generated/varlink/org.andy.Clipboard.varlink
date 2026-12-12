@@ -11,3 +11,7 @@ method Get() -> (text: ?string, mimeType: ?string)
 
 # Replaces the clip.
 method Set(text: string, mimeType: ?string) -> ()
+
+# Streams primary clipboard text changes from Android (skipping EXTRA_IS_SENSITIVE items).
+# Call with more=true.
+method Monitor() -> (text: ?string, mimeType: ?string)

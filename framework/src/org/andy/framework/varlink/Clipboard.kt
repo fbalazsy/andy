@@ -61,6 +61,31 @@ object ClipboardIdl {
         }
     }
 
+    class MonitorParams {
+        fun toJson(): JSONObject = JSONObject()
+
+        companion object {
+            fun fromJson(o: JSONObject): MonitorParams = MonitorParams()
+        }
+    }
+
+    data class MonitorReply(
+        val text: String? = null,
+        val mimeType: String? = null,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            text?.let { put("text", it) }
+            mimeType?.let { put("mimeType", it) }
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): MonitorReply = MonitorReply(
+                text = if (o.has("text") && !o.isNull("text")) o.getString("text") else null,
+                mimeType = if (o.has("mimeType") && !o.isNull("mimeType")) o.getString("mimeType") else null,
+            )
+        }
+    }
+
 }
 
 /** Implemented by the framework component; one method per `org.andy.Clipboard` method. */
@@ -69,12 +94,14 @@ interface ClipboardService {
     fun get(params: ClipboardIdl.GetParams, call: CallContext): ClipboardIdl.GetReply
     /** Replaces the clip. */
     fun set(params: ClipboardIdl.SetParams, call: CallContext): ClipboardIdl.SetReply
+    /** Streams primary clipboard text changes from Android (skipping EXTRA_IS_SENSITIVE items). */
+    fun monitor(params: ClipboardIdl.MonitorParams, call: CallContext, emit: (ClipboardIdl.MonitorReply) -> Boolean): Unit
 }
 
 internal class ClipboardDispatcher(private val impl: ClipboardService) : InterfaceDispatcher {
     override val name = "org.andy.Clipboard"
     override val version = 1
-    override val methods = mapOf<String, String>("Get" to "implemented", "Set" to "implemented")
+    override val methods = mapOf<String, String>("Get" to "implemented", "Set" to "implemented", "Monitor" to "implemented")
     override val confirm = setOf<String>()
     override val description = ClipboardDescription.TEXT
 
@@ -83,6 +110,7 @@ internal class ClipboardDispatcher(private val impl: ClipboardService) : Interfa
         when (method) {
             "Get" -> reply(impl.get(ClipboardIdl.GetParams.fromJson(params), call).toJson(), false)
             "Set" -> reply(impl.set(ClipboardIdl.SetParams.fromJson(params), call).toJson(), false)
+            "Monitor" -> impl.monitor(ClipboardIdl.MonitorParams.fromJson(params), call) { r -> reply(r.toJson(), true) }
             else -> throw VarlinkError("org.varlink.service.MethodNotFound", JSONObject().put("method", "$name.$method"))
         }
     }
@@ -102,5 +130,9 @@ method Get() -> (text: ?string, mimeType: ?string)
 
 # Replaces the clip.
 method Set(text: string, mimeType: ?string) -> ()
+
+# Streams primary clipboard text changes from Android (skipping EXTRA_IS_SENSITIVE items).
+# Call with more=true.
+method Monitor() -> (text: ?string, mimeType: ?string)
 """
 }

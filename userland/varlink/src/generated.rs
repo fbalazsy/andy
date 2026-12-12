@@ -1422,6 +1422,7 @@ pub mod clipboard {
     pub mod methods {
         pub const GET: &str = "org.andy.Clipboard.Get";
         pub const SET: &str = "org.andy.Clipboard.Set";
+        pub const MONITOR: &str = "org.andy.Clipboard.Monitor";
     }
 
     /// Parameters of `org.andy.Clipboard.Get`.
@@ -1452,6 +1453,20 @@ pub mod clipboard {
     pub struct SetReply {
     }
 
+    /// Parameters of `org.andy.Clipboard.Monitor`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct MonitorParams {
+    }
+
+    /// Reply of `org.andy.Clipboard.Monitor`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct MonitorReply {
+        #[serde(rename = "text", default, skip_serializing_if = "Option::is_none")]
+        pub text: Option<String>,
+        #[serde(rename = "mimeType", default, skip_serializing_if = "Option::is_none")]
+        pub mime_type: Option<String>,
+    }
+
     /// Client for `org.andy.Clipboard`.
     pub struct Clipboard<'a> {
         conn: &'a mut Connection,
@@ -1472,6 +1487,11 @@ pub mod clipboard {
         pub async fn set(&mut self, params: SetParams) -> Result<SetReply, Error> {
             let r: Reply<SetReply> = self.conn.call("org.andy.Clipboard.Set", &params).await?;
             Ok(r.parameters)
+        }
+
+        /// Streams primary clipboard text changes from Android (skipping EXTRA_IS_SENSITIVE items).
+        pub async fn monitor(&mut self, params: MonitorParams) -> Result<crate::Stream<'_, MonitorReply>, Error> {
+            self.conn.call_more("org.andy.Clipboard.Monitor", &params).await
         }
 
     }
