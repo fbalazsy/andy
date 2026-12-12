@@ -467,6 +467,26 @@ int main() {
     CHECK(wl_display_roundtrip(display) >= 0);
     CHECK(st.frame_done_count == 2);
 
+    // 6b. Verify unclaimed VSYNC catch-up: when a VSYNC tick fires while the client is rendering
+    //     (before commit), the subsequent commit claims that VSYNC immediately once, while a second
+    //     commit inside the same VSYNC interval stays gated until the next VSYNC tick.
+    server.on_vsync(41'666'666ULL);
+    CHECK(wl_display_roundtrip(display) >= 0);
+    wl_callback* late_cb1 = wl_surface_frame(surf);
+    wl_callback_add_listener(late_cb1, &kFrameListener, &st);
+    wl_surface_commit(surf);
+    CHECK(wl_display_roundtrip(display) >= 0);
+    CHECK(st.frame_done_count == 3);
+
+    wl_callback* late_cb2 = wl_surface_frame(surf);
+    wl_callback_add_listener(late_cb2, &kFrameListener, &st);
+    wl_surface_commit(surf);
+    CHECK(wl_display_roundtrip(display) >= 0);
+    CHECK(st.frame_done_count == 3);
+    server.on_vsync(50'000'000ULL);
+    CHECK(wl_display_roundtrip(display) >= 0);
+    CHECK(st.frame_done_count == 4);
+
     // 7. Verify zero-GC 240 Hz touch batch injection & hardware key forwarding.
     TouchSample batch[3] = {
         {TouchEventType::Down, 0, 100, 540.0f, 1206.0f},
@@ -494,7 +514,7 @@ int main() {
     CHECK(stats.presentation.dmabuf_frames == 1);
     CHECK(stats.presentation.direct_passthrough_frames == 1);
     CHECK(stats.presentation.buffers_released == 1);
-    CHECK(stats.frame_callbacks_fired == 2);
+    CHECK(stats.frame_callbacks_fired == 4);
     CHECK(stats.touch_events_dispatched == 3);
     CHECK(stats.key_events_dispatched == 2);
 

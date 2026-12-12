@@ -459,6 +459,8 @@ struct WaylandHostServer::Impl {
     std::vector<int32_t>                  active_touch_ids;
     uint32_t                              mods_depressed    = 0;
     uint32_t                              mods_locked       = 0;
+    uint64_t                              last_vsync_ns     = 0;
+    uint64_t                              last_fired_vsync_ns = 0;
 
     std::atomic<bool>                     active{true};
     std::atomic<bool>                     running{false};
@@ -645,11 +647,13 @@ struct WaylandHostServer::Impl {
 
     bool process_vsync_on_loop(uint64_t frame_time_ns) {
         vsync_ticks.fetch_add(1, std::memory_order_relaxed);
+        last_vsync_ns = frame_time_ns;
         if (!active.load(std::memory_order_acquire)) {
             return false;
         }
 
         const uint32_t time_ms = static_cast<uint32_t>(frame_time_ns / 1000000ULL);
+        bool fired_any = false;
         for (auto* s : surfaces) {
             if (s->active_callbacks.empty()) {
                 continue;
@@ -666,7 +670,11 @@ struct WaylandHostServer::Impl {
                 wl_resource_destroy(entry->resource);
                 delete entry;
                 frame_callbacks_fired.fetch_add(1, std::memory_order_relaxed);
+                fired_any = true;
             }
+        }
+        if (fired_any) {
+            last_fired_vsync_ns = frame_time_ns;
         }
 
         recompute_pending_callbacks();
@@ -1237,14 +1245,44 @@ void surface_commit(wl_client* /*client*/, wl_resource* resource) {
     s->buffer_scale = std::max(1, s->pending_scale);
     bool frame_requested = false;
 
-    // Move pending frame callbacks to active VSYNC-gated list (never fired here).
+    // Move pending frame callbacks to active VSYNC-gated list, or fire immediately if a VSYNC
+    // tick just elapsed while the nested compositor was finishing this frame (eliminating the
+    // 1-VSYNC phase-beat drop where commits landing slightly past Choreographer.doFrame would
+    // otherwise wait an extra full refresh period).
     if (!s->pending_callbacks.empty()) {
-        for (auto* cb : s->pending_callbacks) {
-            s->active_callbacks.push_back(cb);
+        const bool catchup_unclaimed_vsync =
+            host->active.load(std::memory_order_acquire) &&
+            host->last_vsync_ns > 0 &&
+            host->last_vsync_ns != host->last_fired_vsync_ns;
+        if (catchup_unclaimed_vsync) {
+            const uint32_t time_ms = static_cast<uint32_t>(host->last_vsync_ns / 1000000ULL);
+            auto callbacks = std::move(s->pending_callbacks);
+            s->pending_callbacks.clear();
+            for (auto* entry : callbacks) {
+                if (!entry || !entry->resource) {
+                    continue;
+                }
+                wl_list_remove(&entry->destroy_listener.link);
+                wl_callback_send_done(entry->resource, time_ms);
+                wl_resource_set_user_data(entry->resource, nullptr);
+                wl_resource_destroy(entry->resource);
+                delete entry;
+                host->frame_callbacks_fired.fetch_add(1, std::memory_order_relaxed);
+            }
+            host->last_fired_vsync_ns = host->last_vsync_ns;
+            host->recompute_pending_callbacks();
+            if (host->display) {
+                wl_display_flush_clients(host->display);
+            }
+            frame_requested = true;
+        } else {
+            for (auto* cb : s->pending_callbacks) {
+                s->active_callbacks.push_back(cb);
+            }
+            s->pending_callbacks.clear();
+            host->recompute_pending_callbacks();
+            frame_requested = true;
         }
-        s->pending_callbacks.clear();
-        host->recompute_pending_callbacks();
-        frame_requested = true;
     }
 
     // Initial xdg_toplevel commit (before first configure, no non-null buffer attached;
