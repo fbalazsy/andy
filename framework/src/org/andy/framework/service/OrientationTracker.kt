@@ -43,7 +43,10 @@ class OrientationTracker(
     companion object {
         private const val TAG = "AndyOrientation"
         @Volatile var activeInstance: OrientationTracker? = null
-        // Standard iio-sensor-proxy hysteresis thresholds (degrees)
+        // Android CDD standard on-change hardware orientation sensor (REPORTING_MODE_ON_CHANGE).
+        // Offloaded to the sensor hub DSP: delivers zero events and zero AP wakeups while stationary.
+        private const val TYPE_DEVICE_ORIENTATION = 27
+        // Standard iio-sensor-proxy hysteresis thresholds (degrees) for continuous fallback sensors.
         private const val THRESHOLD_DEG = 35
         private const val SAME_AXIS_LIMIT_DEG = 50
         private const val DEBOUNCE_MS = 220L
@@ -134,8 +137,17 @@ class OrientationTracker(
     }
 
     private val sensorManager: SensorManager? = context.getSystemService(SensorManager::class.java)
-    private val gravitySensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
-        ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val deviceOrientationSensor: Sensor? =
+        sensorManager?.getDefaultSensor(TYPE_DEVICE_ORIENTATION)
+            ?.takeIf { it.reportingMode == Sensor.REPORTING_MODE_ON_CHANGE }
+    private val gravitySensor: Sensor? = if (deviceOrientationSensor != null) {
+        null
+    } else {
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    }
+    private val activeSensor: Sensor? = deviceOrientationSensor ?: gravitySensor
+    private val isOnChangeOrientation: Boolean = deviceOrientationSensor != null
     private val isRawAccel: Boolean =
         gravitySensor != null && gravitySensor.type == Sensor.TYPE_ACCELEROMETER
 
@@ -169,7 +181,7 @@ class OrientationTracker(
     private val taskListenerRegistered = AtomicBoolean(false)
 
     val hasAccelerometer: Boolean
-        get() = gravitySensor != null
+        get() = activeSensor != null
 
     val orientation: String get() = currentOrientation
     val tilt: String get() = currentTilt
@@ -248,15 +260,19 @@ class OrientationTracker(
 
     private fun updateSensorRegistration() {
         val sm = sensorManager ?: return
-        val sensor = gravitySensor ?: return
+        val sensor = activeSensor ?: return
         val shouldRun = screenAwake.get() && claims.isNotEmpty()
         if (shouldRun && sensorRegistered.compareAndSet(false, true)) {
             lpfInit = false
             runCatching {
-                // 333 ms sampling period with 1 s hardware FIFO batching: minimizes AP wakeups
-                // while keeping orientation switches responsive.
-                sm.registerListener(this, sensor, 333_000, 1_000_000, mainHandler)
-                Log.i(TAG, "Registered orientation sensor (${sensor.name}, claims=${claims.values.sum()})")
+                if (isOnChangeOrientation) {
+                    // On-change hardware sensor: 0 events / 0 AP wakeups while stationary.
+                    sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, 0, mainHandler)
+                } else {
+                    // Continuous fallback: 333 ms sampling with 1 s hardware FIFO batching.
+                    sm.registerListener(this, sensor, 333_000, 1_000_000, mainHandler)
+                }
+                Log.i(TAG, "Registered orientation sensor (${sensor.name}, onChange=$isOnChangeOrientation, claims=${claims.values.sum()})")
             }.onFailure {
                 sensorRegistered.set(false)
                 Log.w(TAG, "Failed to register orientation sensor: ${it.message}")
@@ -277,6 +293,28 @@ class OrientationTracker(
 
     override fun onSensorChanged(event: SensorEvent) {
         val v = event.values
+        if (isOnChangeOrientation) {
+            if (v.isEmpty()) return
+            // Standard TYPE_DEVICE_ORIENTATION values:
+            //   0 = portrait (ROTATION_0)          -> "normal"
+            //   1 = landscape left-down (90 CCW)   -> "right-up"
+            //   2 = upside-down (180)              -> "bottom-up"
+            //   3 = landscape right-down (270 CCW) -> "left-up"
+            //  -1 = unknown / flat on surface      -> ignore
+            val next = when (v[0].roundToInt()) {
+                0 -> "normal"
+                1 -> "right-up"
+                2 -> "bottom-up"
+                3 -> "left-up"
+                else -> return
+            }
+            if (next != currentOrientation) {
+                currentOrientation = next
+                Log.i(TAG, "Physical orientation changed (on-change) -> $next")
+                onPhysicalOrientationChanged()
+            }
+            return
+        }
         if (v.size < 3) return
         val ax: Float
         val ay: Float
