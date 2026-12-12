@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
-# Device-independent AOSP product fragment for andy. Inherit it from the device
-# product makefile:
+# Device-independent AOSP product fragment for andy. Inherit it at the END of
+# the device product makefile so the AOSP GUI package filter-out strips bloat
+# pulled in by base/device makefiles:
 #   $(call inherit-product, vendor/andy/build/andy.mk)
 #
 # Component names follow spec/naming.yaml.
@@ -30,9 +31,19 @@ BOARD_PLAT_PRIVATE_SEPOLICY_DIR += \
 
 # Strip duplicate AOSP GUI sample apps and unused background daemons so Android
 # runs lean as a headless hardware backend on every target device.
+# Core system packages (SystemUI, Settings, PackageInstaller, PermissionController,
+# DocumentsUI, WebView, Telephony/Telecom) are intentionally preserved.
 PRODUCT_PACKAGES := $(filter-out \
     BasicDreams \
     Browser2 \
+    WebViewShell \
+    Dialer \
+    messaging \
+    Launcher3 \
+    Launcher3QuickStep \
+    TrebuchetQuickStep \
+    SetupWizard \
+    LineageSetupWizard \
     EasterEgg \
     Gallery2 \
     LiveWallpapersPicker \
@@ -42,6 +53,8 @@ PRODUCT_PACKAGES := $(filter-out \
     Camera2 \
     LatinIME \
     Contacts \
+    Calendar \
+    ExactCalculator \
     MusicFX \
     PrintSpooler \
     PrintRecommendationService \
