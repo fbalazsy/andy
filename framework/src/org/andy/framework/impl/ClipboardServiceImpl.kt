@@ -52,7 +52,7 @@ class ClipboardServiceImpl(private val svc: AndyFrameworkService) : ClipboardSer
     override fun monitor(
         params: ClipboardIdl.MonitorParams,
         call: CallContext,
-        reply: (ClipboardIdl.MonitorReply, Boolean) -> Boolean,
+        emit: (ClipboardIdl.MonitorReply) -> Boolean,
     ) {
         val cm = svc.getSystemService(ClipboardManager::class.java)
             ?: throw VarlinkError.unavailable("clipboard")
@@ -73,13 +73,13 @@ class ClipboardServiceImpl(private val svc: AndyFrameworkService) : ClipboardSer
         try {
             val initial = runCatching { readCurrent(cm) }.getOrNull()
             if (initial != null && !initial.first.isNullOrEmpty()) {
-                if (!reply(ClipboardIdl.MonitorReply(text = initial.first, mimeType = initial.second), true)) {
+                if (!emit(ClipboardIdl.MonitorReply(text = initial.first, mimeType = initial.second))) {
                     return
                 }
             }
             while (!Thread.currentThread().isInterrupted) {
                 val item = queue.take()
-                if (!reply(ClipboardIdl.MonitorReply(text = item.first, mimeType = item.second), true)) {
+                if (!emit(ClipboardIdl.MonitorReply(text = item.first, mimeType = item.second))) {
                     return
                 }
             }
