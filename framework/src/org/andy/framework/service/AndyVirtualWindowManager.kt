@@ -17,6 +17,8 @@ import android.net.LocalSocket
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.system.Os
 import android.text.InputType
@@ -198,6 +200,69 @@ object AndyVirtualWindowManager {
         runCatching { vt.javaClass.getMethod("close").invoke(vt) }
     }
 
+    private val vTouchReflect by lazy {
+        runCatching {
+            val evBuilderCls = Class.forName("android.hardware.input.VirtualTouchEvent\$Builder")
+            val evCls = Class.forName("android.hardware.input.VirtualTouchEvent")
+            VTouchReflect(
+                evCls = evCls,
+                builderCtor = evBuilderCls.getConstructor(),
+                setPtr = evBuilderCls.getMethod("setPointerId", Int::class.javaPrimitiveType),
+                setTool = evBuilderCls.getMethod("setToolType", Int::class.javaPrimitiveType),
+                setAct = evBuilderCls.getMethod("setAction", Int::class.javaPrimitiveType),
+                setX = evBuilderCls.getMethod("setX", Float::class.javaPrimitiveType),
+                setY = evBuilderCls.getMethod("setY", Float::class.javaPrimitiveType),
+                setPressure = evBuilderCls.getMethod("setPressure", Float::class.javaPrimitiveType),
+                setMajor = evBuilderCls.getMethod("setMajorAxisSize", Float::class.javaPrimitiveType),
+                build = evBuilderCls.getMethod("build"),
+            )
+        }.getOrNull()
+    }
+
+    private data class VTouchReflect(
+        val evCls: Class<*>,
+        val builderCtor: java.lang.reflect.Constructor<*>,
+        val setPtr: java.lang.reflect.Method,
+        val setTool: java.lang.reflect.Method,
+        val setAct: java.lang.reflect.Method,
+        val setX: java.lang.reflect.Method,
+        val setY: java.lang.reflect.Method,
+        val setPressure: java.lang.reflect.Method,
+        val setMajor: java.lang.reflect.Method,
+        val build: java.lang.reflect.Method,
+    )
+
+    @Volatile
+    private var cachedSendTouchMethod: java.lang.reflect.Method? = null
+
+    private val powerHintMethod by lazy {
+        runCatching {
+            PowerManager::class.java.getMethod(
+                "powerHint",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+    }
+
+    private const val POWER_HINT_INTERACTION = 2
+    private const val POWER_HINT_LAUNCH = 8
+    @Volatile
+    private var lastInteractionBoostMs: Long = 0L
+
+    private fun sendPowerHint(pm: PowerManager?, hintId: Int, data: Int) {
+        if (pm == null) return
+        val m = powerHintMethod ?: return
+        runCatching { m.invoke(pm, hintId, data) }
+    }
+
+    private fun boostInteraction(pm: PowerManager?, durationMs: Int = 250) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastInteractionBoostMs < 120L) return
+        lastInteractionBoostMs = now
+        sendPowerHint(pm, POWER_HINT_INTERACTION, durationMs)
+    }
+
     private fun sendVirtualTouch(
         vt: Any,
         action: Int,
@@ -210,33 +275,25 @@ object AndyVirtualWindowManager {
         tsH: Int,
         pointers: LinkedHashMap<Int, Pair<Float, Float>>,
     ): Boolean {
+        val r = vTouchReflect ?: return false
         return runCatching {
             val scaleX = if (curW > 0 && tsW > 0) tsW.toFloat() / curW.toFloat() else 1f
             val scaleY = if (curH > 0 && tsH > 0) tsH.toFloat() / curH.toFloat() else 1f
             val sx = (x * scaleX).coerceIn(0f, (tsW - 1).coerceAtLeast(1).toFloat())
             val sy = (y * scaleY).coerceIn(0f, (tsH - 1).coerceAtLeast(1).toFloat())
-            val evBuilderCls = Class.forName("android.hardware.input.VirtualTouchEvent\$Builder")
-            val evCls = Class.forName("android.hardware.input.VirtualTouchEvent")
-            val sendMethod = vt.javaClass.getMethod("sendTouchEvent", evCls)
-            val setPtr = evBuilderCls.getMethod("setPointerId", Int::class.javaPrimitiveType)
-            val setTool = evBuilderCls.getMethod("setToolType", Int::class.javaPrimitiveType)
-            val setAct = evBuilderCls.getMethod("setAction", Int::class.javaPrimitiveType)
-            val setX = evBuilderCls.getMethod("setX", Float::class.javaPrimitiveType)
-            val setY = evBuilderCls.getMethod("setY", Float::class.javaPrimitiveType)
-            val setPressure = evBuilderCls.getMethod("setPressure", Float::class.javaPrimitiveType)
-            val setMajor = evBuilderCls.getMethod("setMajorAxisSize", Float::class.javaPrimitiveType)
-            val build = evBuilderCls.getMethod("build")
+            val sendMethod = cachedSendTouchMethod
+                ?: vt.javaClass.getMethod("sendTouchEvent", r.evCls).also { cachedSendTouchMethod = it }
 
             fun emitOne(pid: Int, vAction: Int, toolType: Int, px: Float, py: Float, pressure: Float) {
-                val b = evBuilderCls.getConstructor().newInstance()
-                setPtr.invoke(b, pid.coerceIn(0, 15))
-                setTool.invoke(b, toolType)
-                setAct.invoke(b, vAction)
-                setX.invoke(b, px)
-                setY.invoke(b, py)
-                setPressure.invoke(b, pressure)
-                setMajor.invoke(b, 52f)
-                val ev = build.invoke(b)
+                val b = r.builderCtor.newInstance()
+                r.setPtr.invoke(b, pid.coerceIn(0, 15))
+                r.setTool.invoke(b, toolType)
+                r.setAct.invoke(b, vAction)
+                r.setX.invoke(b, px)
+                r.setY.invoke(b, py)
+                r.setPressure.invoke(b, pressure)
+                r.setMajor.invoke(b, 52f)
+                val ev = r.build.invoke(b)
                 sendMethod.invoke(vt, ev)
             }
 
@@ -357,20 +414,24 @@ object AndyVirtualWindowManager {
 
         val dm = context.getSystemService(DisplayManager::class.java)
         val im = context.getSystemService(InputManager::class.java)
+        val pm = context.getSystemService(PowerManager::class.java)
         if (dm == null) {
             writeJsonLine(rawOut, JSONObject().put("ok", false).put("error", "DisplayManager unavailable"))
             return
         }
+        sendPowerHint(pm, POWER_HINT_LAUNCH, 1500)
 
-        // Match Display 0's native physical resolution & densityDpi by default (1080p @ 420 dpi on reference hardware)
-        // so embedded Android apps render at 1:1 native OLED sharpness and identical Resources.getSystem()
-        // density (preventing React Native / Compose / Flutter font-metric vs layout-dp truncation).
+        // Match Display 0's native physical resolution, refresh rate & densityDpi by default
+        // so embedded Android apps and 3D games render at 1:1 native OLED sharpness and full
+        // native refresh rate (e.g. 120 Hz) with identical Resources.getSystem() density.
+        val defaultDisplay = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)
         val defaultMetrics = android.util.DisplayMetrics()
         @Suppress("DEPRECATION")
-        dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.getRealMetrics(defaultMetrics)
+        defaultDisplay?.getRealMetrics(defaultMetrics)
         val nativeW = if (defaultMetrics.widthPixels in 320..MAX_VD_WIDTH) defaultMetrics.widthPixels else 1080
         val nativeH = if (defaultMetrics.heightPixels in 320..MAX_VD_HEIGHT) defaultMetrics.heightPixels else 2412
         val nativeDpi = if (defaultMetrics.densityDpi in 120..640) defaultMetrics.densityDpi else 420
+        val nativeRefreshHz = defaultDisplay?.refreshRate?.takeIf { it in 30f..240f } ?: 120f
 
         var curW = params.optInt("width", nativeW).coerceIn(320, MAX_VD_WIDTH)
         var curH = params.optInt("height", nativeH).coerceIn(320, MAX_VD_HEIGHT)
@@ -389,7 +450,7 @@ object AndyVirtualWindowManager {
         )
         val shmTotalBytes = shmSlotBytes * 2
 
-        val handlerThread = HandlerThread("andy-vd-$pkg").apply { start() }
+        val handlerThread = HandlerThread("andy-vd-$pkg", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
         val handler = Handler(handlerThread.looper)
 
         var reader: ImageReader? = null
@@ -630,14 +691,15 @@ object AndyVirtualWindowManager {
 
         fun createReader(w: Int, h: Int): ImageReader {
             val ir = if (useDmabuf.get()) {
+                // Pure GPU-only DMA-BUF usage (no CPU_READ_RARELY) allows GPU bandwidth compression
+                // and avoids CPU cache coherency overhead; 4 slots = triple-buffer + 1 displayed (~10.6 MiB saved/app).
                 ImageReader.newInstance(
                     w,
                     h,
                     PixelFormat.RGBA_8888,
-                    5,
+                    4,
                     HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
-                        HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
-                        HardwareBuffer.USAGE_CPU_READ_RARELY,
+                        HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
                 )
             } else {
                 ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
@@ -645,6 +707,18 @@ object AndyVirtualWindowManager {
             return ir.apply {
                 setOnImageAvailableListener({ r -> drainLatestImage(r) }, handler)
             }
+        }
+
+        fun buildVdConfig(flags: Int): VirtualDisplayConfig {
+            val b = VirtualDisplayConfig.Builder("andy-win-$pkg", curW, curH, dpi)
+                .setSurface(reader!!.surface)
+                .setFlags(flags)
+            runCatching {
+                VirtualDisplayConfig.Builder::class.java
+                    .getMethod("setRequestedRefreshRate", Float::class.javaPrimitiveType)
+                    .invoke(b, nativeRefreshHz)
+            }
+            return b.build()
         }
 
         try {
@@ -663,10 +737,7 @@ object AndyVirtualWindowManager {
             if (vdev != null) {
                 for (flags in candidateFlags) {
                     created = runCatching {
-                        val cfg = VirtualDisplayConfig.Builder("andy-win-$pkg", curW, curH, dpi)
-                            .setSurface(reader!!.surface)
-                            .setFlags(flags)
-                            .build()
+                        val cfg = buildVdConfig(flags)
                         val createVdMethod = vdev.javaClass.getMethod(
                             "createVirtualDisplay",
                             VirtualDisplayConfig::class.java,
@@ -677,7 +748,7 @@ object AndyVirtualWindowManager {
                     }.onFailure { lastErr = it.cause ?: it }.getOrNull()
                     if (created != null) {
                         vdevRef = vdev
-                        Log.i(TAG, "Created VirtualDevice display id=${created.display.displayId} for $pkg (${curW}x${curH}@${dpi}dpi flags=0x${flags.toString(16)} shm=$useShm)")
+                        Log.i(TAG, "Created VirtualDevice display id=${created.display.displayId} for $pkg (${curW}x${curH}@${nativeRefreshHz}Hz ${dpi}dpi flags=0x${flags.toString(16)} dmabuf=${useDmabuf.get()})")
                         break
                     }
                 }
@@ -685,6 +756,8 @@ object AndyVirtualWindowManager {
             if (created == null) {
                 for (flags in candidateFlags) {
                     created = runCatching {
+                        dm.createVirtualDisplay(buildVdConfig(flags), handler, null)
+                    }.recoverCatching {
                         dm.createVirtualDisplay(
                             "andy-win-$pkg",
                             curW,
@@ -697,7 +770,7 @@ object AndyVirtualWindowManager {
                         )
                     }.onFailure { lastErr = it }.getOrNull()
                     if (created != null) {
-                        Log.i(TAG, "Created VirtualDisplay id=${created.display.displayId} for $pkg (${curW}x${curH}@${dpi}dpi flags=0x${flags.toString(16)} shm=$useShm)")
+                        Log.i(TAG, "Created VirtualDisplay id=${created.display.displayId} for $pkg (${curW}x${curH}@${nativeRefreshHz}Hz ${dpi}dpi flags=0x${flags.toString(16)} dmabuf=${useDmabuf.get()})")
                         break
                     }
                 }
@@ -853,6 +926,9 @@ object AndyVirtualWindowManager {
                         }
                     }
                     KIND_TOUCH -> {
+                        if (a == TOUCH_DOWN || a == TOUCH_MOVE) {
+                            boostInteraction(pm, 250)
+                        }
                         val handledByUinput = synchronized(vTouchLock) {
                             val vt = vTouchRef
                             vt != null && sendVirtualTouch(vt, a, b, x, y, curW, curH, vTouchW, vTouchH, pointers)
