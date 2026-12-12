@@ -180,10 +180,15 @@ class BluetoothServiceImpl(private val svc: AndyFrameworkService) : BluetoothSer
 
     private fun toggleProfile(adapter: BluetoothAdapter, device: BluetoothDevice, profileId: Int, connect: Boolean) {
         val latch = CountDownLatch(1)
-        var proxyRef: BluetoothProfile? = null
+        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        val proxyRef = java.util.concurrent.atomic.AtomicReference<BluetoothProfile?>(null)
         val listener = object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-                proxyRef = proxy
+                if (timedOut.get()) {
+                    runCatching { adapter.closeProfileProxy(profileId, proxy) }
+                    return
+                }
+                proxyRef.set(proxy)
                 latch.countDown()
             }
 
@@ -192,14 +197,18 @@ class BluetoothServiceImpl(private val svc: AndyFrameworkService) : BluetoothSer
         val bound = runCatching { adapter.getProfileProxy(svc, listener, profileId) }.getOrDefault(false)
         if (!bound) return
         try {
-            if (!latch.await(PROFILE_PROXY_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return
-            val proxy = proxyRef ?: return
+            if (!latch.await(PROFILE_PROXY_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                timedOut.set(true)
+                return
+            }
+            val proxy = proxyRef.get() ?: return
             val methodName = if (connect) "connect" else "disconnect"
             runCatching {
                 proxy.javaClass.getMethod(methodName, BluetoothDevice::class.java).invoke(proxy, device)
             }
         } finally {
-            proxyRef?.let { runCatching { adapter.closeProfileProxy(profileId, it) } }
+            timedOut.set(true)
+            proxyRef.getAndSet(null)?.let { runCatching { adapter.closeProfileProxy(profileId, it) } }
         }
     }
 

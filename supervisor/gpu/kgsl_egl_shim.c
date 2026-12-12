@@ -1114,9 +1114,68 @@ static pthread_mutex_t      gKgslFreeMutex   = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t      gKgslSubmitMutex = PTHREAD_MUTEX_INITIALIZER;
 static AndyKgslCtxTs        gActiveKgslCtxs[ANDY_MAX_TRACKED_KGSL_CTXS];
 static AndyDeferredKgslFree gDeferredKgslFrees[ANDY_DEFERRED_KGSL_FREE_RING];
+static volatile int         gDeferredFreeCount = 0;
 static __thread int          tLastKgslFd     = -1;
 static __thread unsigned int tLastKgslCtxId  = 0;
 static __thread unsigned int tLastKgslTs     = 0;
+
+#define ANDY_QUARANTINED_CTXT_RING 64
+static unsigned int gQuarantinedCtxIds[ANDY_QUARANTINED_CTXT_RING];
+static int          gQuarantinedCtxFds[ANDY_QUARANTINED_CTXT_RING];
+static int          gQuarantinedCtxHead = 0;
+
+static int kgsl_debug_enabled(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char* env = getenv("ANDY_KGSL_DEBUG");
+        cached = (env && env[0] == '1') ? 1 : 0;
+    }
+    return cached;
+}
+
+static int kgsl_defer_free_enabled(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char* env = getenv("ANDY_KGSL_DEFER_FREE");
+        cached = (env && env[0] == '1') ? 1 : 0;
+    }
+    return cached;
+}
+
+static int kgsl_ctx_quarantine_disabled(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char* env = getenv("ANDY_NO_CTX_QUARANTINE");
+        cached = (env && env[0] == '1') ? 1 : 0;
+    }
+    return cached;
+}
+
+static void kgsl_invalidate_closed_fd(int fd) {
+    if (fd < 0) return;
+    if (tLastKgslFd == fd) {
+        tLastKgslFd    = -1;
+        tLastKgslCtxId = 0;
+        tLastKgslTs    = 0;
+    }
+    // Fast-path check without locking: only lock if fd could be in the quarantine ring.
+    int found = 0;
+    for (int i = 0; i < ANDY_QUARANTINED_CTXT_RING; ++i) {
+        if (__atomic_load_n(&gQuarantinedCtxFds[i], __ATOMIC_RELAXED) == fd) {
+            found = 1;
+            break;
+        }
+    }
+    if (!found) return;
+    pthread_mutex_lock(&gKgslSubmitMutex);
+    for (int i = 0; i < ANDY_QUARANTINED_CTXT_RING; ++i) {
+        if (gQuarantinedCtxFds[i] == fd) {
+            gQuarantinedCtxIds[i] = 0;
+            gQuarantinedCtxFds[i] = -1;
+        }
+    }
+    pthread_mutex_unlock(&gKgslSubmitMutex);
+}
 
 static void record_kgsl_ctx_ts_locked(unsigned int ctx_id, unsigned int ts) {
     if (ctx_id == 0 || ts == 0) return;
@@ -1178,6 +1237,9 @@ static void drain_deferred_kgsl_frees(
     if (!real_ioctl) {
         return;
     }
+    if (!force_all && __atomic_load_n(&gDeferredFreeCount, __ATOMIC_RELAXED) <= 0) {
+        return;
+    }
     (void)filter_ctx;
     const uint64_t now_ns = force_all ? UINT64_MAX : kgsl_monotonic_ns();
     for (;;) {
@@ -1194,6 +1256,7 @@ static void drain_deferred_kgsl_frees(
             if (force_all || age_ns >= 1500000000ULL) {
                 item = gDeferredKgslFrees[i];
                 gDeferredKgslFrees[i].active = 0;
+                __atomic_sub_fetch(&gDeferredFreeCount, 1, __ATOMIC_RELAXED);
                 found = 1;
                 break;
             }
@@ -1269,13 +1332,10 @@ int ioctl(int fd, unsigned long request, ...) {
     }
 
     int kgsl_dbg_this = 0;
-    if (fd >= 0 && ((request >> 8) & 0xff) == 0x09) {
-        const char* dbg = getenv("ANDY_KGSL_DEBUG");
-        if (dbg && dbg[0] == '1') {
-            kgsl_dbg_this = 1;
-            fprintf(stderr, "[kgsl-ioctl] ENTER req=0x%lx\n", request);
-            fflush(stderr);
-        }
+    if (fd >= 0 && ((request >> 8) & 0xff) == 0x09 && kgsl_debug_enabled()) {
+        kgsl_dbg_this = 1;
+        fprintf(stderr, "[kgsl-ioctl] ENTER req=0x%lx\n", request);
+        fflush(stderr);
     }
 
     if (fd >= 0 && request == ANDY_IOCTL_KGSL_GPU_COMMAND && arg != NULL) {
@@ -1301,19 +1361,22 @@ int ioctl(int fd, unsigned long request, ...) {
                 tLastKgslCtxId = ctx_id;
                 tLastKgslTs    = ts;
             }
-            pthread_mutex_lock(&gKgslFreeMutex);
-            record_kgsl_ctx_ts_locked(ctx_id, ts);
-            pthread_mutex_unlock(&gKgslFreeMutex);
+            if (kgsl_defer_free_enabled()) {
+                pthread_mutex_lock(&gKgslFreeMutex);
+                record_kgsl_ctx_ts_locked(ctx_id, ts);
+                pthread_mutex_unlock(&gKgslFreeMutex);
+            }
         }
         pthread_mutex_unlock(&gKgslSubmitMutex);
-        drain_deferred_kgsl_frees(real_ioctl, 0, 0);
+        if (__atomic_load_n(&gDeferredFreeCount, __ATOMIC_RELAXED) > 0) {
+            drain_deferred_kgsl_frees(real_ioctl, 0, 0);
+        }
         return rc;
     }
 
     if (fd >= 0 && arg != NULL &&
         (request == ANDY_IOCTL_KGSL_GPUOBJ_FREE || request == ANDY_IOCTL_KGSL_GPUMEM_FREE_ID)) {
-        const char* defer_env = getenv("ANDY_KGSL_DEFER_FREE");
-        if (!defer_env || defer_env[0] != '1') {
+        if (!kgsl_defer_free_enabled()) {
             pthread_mutex_lock(&gKgslSubmitMutex);
             int rc = real_ioctl(fd, request, arg);
             pthread_mutex_unlock(&gKgslSubmitMutex);
@@ -1350,6 +1413,8 @@ int ioctl(int fd, unsigned long request, ...) {
             evicted = gDeferredKgslFrees[oldest];
             has_evicted = 1;
             slot = oldest;
+        } else {
+            __atomic_add_fetch(&gDeferredFreeCount, 1, __ATOMIC_RELAXED);
         }
         gDeferredKgslFrees[slot].active   = 1;
         gDeferredKgslFrees[slot].fd       = fd;
@@ -1367,15 +1432,9 @@ int ioctl(int fd, unsigned long request, ...) {
         return 0;
     }
 
-#define ANDY_QUARANTINED_CTXT_RING 64
-static unsigned int gQuarantinedCtxIds[ANDY_QUARANTINED_CTXT_RING];
-static int          gQuarantinedCtxFds[ANDY_QUARANTINED_CTXT_RING];
-static int          gQuarantinedCtxHead = 0;
-
     if (fd >= 0 && request == ANDY_IOCTL_KGSL_DRAWCTXT_CREATE) {
         int rc = real_ioctl(fd, request, arg);
-        const char* dbg = getenv("ANDY_KGSL_DEBUG");
-        if (dbg && dbg[0] == '1') {
+        if (kgsl_debug_enabled()) {
             unsigned int cid = arg ? ((const unsigned int*)arg)[1] : 0;
             fprintf(stderr, "[kgsl-dbg] DRAWCTXT_CREATE rc=%d cid=%u\n", rc, cid);
             fflush(stderr);
@@ -1385,8 +1444,11 @@ static int          gQuarantinedCtxHead = 0;
 
     if (fd >= 0 && request == ANDY_IOCTL_KGSL_DRAWCTXT_DESTROY && arg != NULL) {
         unsigned int ctx_id = *(const unsigned int*)arg;
-        const char* no_q = getenv("ANDY_NO_CTX_QUARANTINE");
-        if (!no_q || no_q[0] != '1') {
+        if (tLastKgslFd == fd && tLastKgslCtxId == ctx_id) {
+            tLastKgslCtxId = 0;
+            tLastKgslTs    = 0;
+        }
+        if (!kgsl_ctx_quarantine_disabled()) {
             pthread_mutex_lock(&gKgslSubmitMutex);
             unsigned int evict_ctx = gQuarantinedCtxIds[gQuarantinedCtxHead];
             int          evict_fd  = gQuarantinedCtxFds[gQuarantinedCtxHead];
@@ -1406,12 +1468,16 @@ static int          gQuarantinedCtxHead = 0;
     }
 
     // Serialize non-blocking KGSL pagetable & draw-context mutations across sibling QSGRenderThreads
-    // sharing the same /dev/kgsl-3d0 VkInstance fd (never wrap WAITTIMESTAMP_CTXTID 0x07, which blocks).
-    if (fd >= 0 && ((request >> 8) & 0xff) == 0x09 && (request & 0xff) != 0x07) {
-        pthread_mutex_lock(&gKgslSubmitMutex);
-        int rc = real_ioctl(fd, request, arg);
-        pthread_mutex_unlock(&gKgslSubmitMutex);
-        return rc;
+    // sharing the same /dev/kgsl-3d0 VkInstance fd (never wrap blocking wait ioctls:
+    // 0x06 WAITTIMESTAMP, 0x07 WAITTIMESTAMP_CTXTID, 0x5c TIMELINE_WAIT).
+    if (fd >= 0 && ((request >> 8) & 0xff) == 0x09) {
+        const unsigned int nr = (unsigned int)(request & 0xff);
+        if (nr != 0x06 && nr != 0x07 && nr != 0x5c) {
+            pthread_mutex_lock(&gKgslSubmitMutex);
+            int rc = real_ioctl(fd, request, arg);
+            pthread_mutex_unlock(&gKgslSubmitMutex);
+            return rc;
+        }
     }
 
     int rc = real_ioctl(fd, request, arg);
@@ -1838,7 +1904,9 @@ static VkResult andy_vkQueuePresentKHR_sync_only(void* queue, const void* pPrese
             wreq.context_id = tLastKgslCtxId;
             wreq.timestamp  = tLastKgslTs;
             wreq.timeout    = 50;
-            (void)real_ioctl_fn(tLastKgslFd, ANDY_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wreq);
+            if (real_ioctl_fn(tLastKgslFd, ANDY_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wreq) == 0) {
+                tLastKgslTs = 0;
+            }
         }
     }
     return gRealVkQueuePresentKHR ? gRealVkQueuePresentKHR(queue, pPresentInfo) : -3;
@@ -2723,6 +2791,7 @@ int close(int fd) {
     if (!gZygoteServerMode && gTlsCap.active) {
         return 0;
     }
+    kgsl_invalidate_closed_fd(fd);
     return gRealCloseFn ? gRealCloseFn(fd) : -1;
 }
 

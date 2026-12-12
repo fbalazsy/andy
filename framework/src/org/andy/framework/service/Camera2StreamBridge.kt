@@ -319,8 +319,27 @@ object Camera2StreamBridge {
                 set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
                 set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
             }
-            session!!.setRepeatingRequest(prevReq.build(), null, handler)
-            Thread.sleep(380)
+            val convergeLatch = CountDownLatch(1)
+            val prevCallback = object : CameraCaptureSession.CaptureCallback() {
+                private var frames = 0
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    result: android.hardware.camera2.TotalCaptureResult,
+                ) {
+                    frames++
+                    val ae = result.get(android.hardware.camera2.CaptureResult.CONTROL_AE_STATE)
+                    val converged = ae == null ||
+                        ae == CameraMetadata.CONTROL_AE_STATE_CONVERGED ||
+                        ae == CameraMetadata.CONTROL_AE_STATE_FLASH_REQUIRED ||
+                        ae == CameraMetadata.CONTROL_AE_STATE_LOCKED
+                    if (frames >= 3 && converged) {
+                        convergeLatch.countDown()
+                    }
+                }
+            }
+            session!!.setRepeatingRequest(prevReq.build(), prevCallback, handler)
+            convergeLatch.await(380L, TimeUnit.MILLISECONDS)
 
             val stillReq = cam.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(jpgReader.surface)

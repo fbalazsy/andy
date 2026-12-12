@@ -9,6 +9,9 @@ import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -16,7 +19,10 @@ import android.system.StructPollfd
 import android.util.Log
 import java.io.File
 import java.io.FileDescriptor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * On-demand PCM FIFOs between the session's PipeWire (`libpipewire-module-pipe-tunnel`) and
@@ -52,16 +58,37 @@ class AudioFifoBridge(private val context: Context) {
 
     private val running = AtomicBoolean(false)
     private val trackLock = Any()
+    private val sourceStateLock = ReentrantLock()
+    private val sourceStateCond = sourceStateLock.newCondition()
     @Volatile private var preempted = false
     @Volatile private var ducked = false
     @Volatile private var activeTrack: AudioTrack? = null
     @Volatile private var activeRecordSessionId: Int = -1
     @Volatile private var otherAndroidAppRecording = false
+    @Volatile private var voiceCallActive = false
     @Volatile private var wakePipeRead: FileDescriptor? = null
     @Volatile private var wakePipeWrite: FileDescriptor? = null
     private var sinkThread: Thread? = null
     private var sourceThread: Thread? = null
+    private var callbackThread: HandlerThread? = null
+    private var callbackHandler: Handler? = null
     private var recordingCallback: AudioManager.AudioRecordingCallback? = null
+    private var modeChangedListener: AudioManager.OnModeChangedListener? = null
+
+    private fun signalSourceStateChanged() {
+        sourceStateLock.withLock { sourceStateCond.signalAll() }
+    }
+
+    private fun awaitSourceStateChange(timeoutMs: Long = 0L) {
+        sourceStateLock.withLock {
+            if (!running.get()) return
+            if (timeoutMs > 0L) {
+                sourceStateCond.await(timeoutMs, TimeUnit.MILLISECONDS)
+            } else {
+                sourceStateCond.await()
+            }
+        }
+    }
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -77,21 +104,36 @@ class AudioFifoBridge(private val context: Context) {
             Log.w(TAG, "Failed to create self-pipe for audio bridge wake: ${it.message}")
         }
 
+        val cbThread = HandlerThread("andy-aaudio-cb").apply { start() }
+        callbackThread = cbThread
+        val cbHandler = Handler(cbThread.looper)
+        callbackHandler = cbHandler
+
         val am = context.getSystemService(AudioManager::class.java)
         if (am != null) {
+            voiceCallActive = isVoiceCallMode(am.mode)
             val cb = object : AudioManager.AudioRecordingCallback() {
                 override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
                     val mySession = activeRecordSessionId
                     otherAndroidAppRecording = configs.any { cfg ->
                         mySession <= 0 || cfg.clientAudioSessionId != mySession
                     }
+                    signalSourceStateChanged()
                 }
             }
             recordingCallback = cb
             runCatching {
-                am.registerAudioRecordingCallback(cb, null)
+                am.registerAudioRecordingCallback(cb, cbHandler)
                 val initial = am.activeRecordingConfigurations
                 otherAndroidAppRecording = initial.isNotEmpty()
+            }
+            val modeCb = AudioManager.OnModeChangedListener { mode ->
+                voiceCallActive = isVoiceCallMode(mode)
+                signalSourceStateChanged()
+            }
+            modeChangedListener = modeCb
+            runCatching {
+                am.addOnModeChangedListener({ r -> cbHandler.post(r) }, modeCb)
             }
         }
 
@@ -113,9 +155,17 @@ class AudioFifoBridge(private val context: Context) {
             runCatching { am?.unregisterAudioRecordingCallback(cb) }
         }
         recordingCallback = null
+        modeChangedListener?.let { cb ->
+            runCatching { am?.removeOnModeChangedListener(cb) }
+        }
+        modeChangedListener = null
+        signalSourceStateChanged()
         wakePipeWrite?.let { w ->
             runCatching { Os.write(w, byteArrayOf(1), 0, 1) }
         }
+        // Unblock any thread parked in kernel fifo_open().
+        runCatching { Os.close(Os.open(SINK_FIFO_PATH, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK, 0)) }
+        runCatching { Os.close(Os.open(SOURCE_FIFO_PATH, OsConstants.O_RDONLY or OsConstants.O_NONBLOCK, 0)) }
         val st = sinkThread
         val src = sourceThread
         st?.interrupt()
@@ -124,6 +174,9 @@ class AudioFifoBridge(private val context: Context) {
         runCatching { src?.join(1500L) }
         sinkThread = null
         sourceThread = null
+        runCatching { callbackThread?.quitSafely() }
+        callbackThread = null
+        callbackHandler = null
         wakePipeRead?.let { runCatching { Os.close(it) } }
         wakePipeWrite?.let { runCatching { Os.close(it) } }
         wakePipeRead = null
@@ -151,12 +204,13 @@ class AudioFifoBridge(private val context: Context) {
         }
     }
 
-    private fun isVoiceCallActive(am: AudioManager?): Boolean {
-        val mode = am?.mode ?: AudioManager.MODE_NORMAL
-        return mode == AudioManager.MODE_IN_CALL ||
+    private fun isVoiceCallMode(mode: Int): Boolean =
+        mode == AudioManager.MODE_IN_CALL ||
             mode == AudioManager.MODE_IN_COMMUNICATION ||
             mode == AudioManager.MODE_RINGTONE
-    }
+
+    private fun isVoiceCallActive(am: AudioManager?): Boolean =
+        voiceCallActive || isVoiceCallMode(am?.mode ?: AudioManager.MODE_NORMAL)
 
     private fun pollSingle(fd: FileDescriptor, events: Int, timeoutMs: Int): Int {
         val wakeFd = wakePipeRead
@@ -184,6 +238,7 @@ class AudioFifoBridge(private val context: Context) {
     }
 
     private fun runSinkLoop() {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val audioManager = context.getSystemService(AudioManager::class.java)
         val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
             synchronized(trackLock) {
@@ -218,11 +273,16 @@ class AudioFifoBridge(private val context: Context) {
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
 
-        val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        val focusReqBuilder = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(attrs)
             .setWillPauseWhenDucked(false)
-            .setOnAudioFocusChangeListener(focusListener)
-            .build()
+        val focusHandler = callbackHandler
+        if (focusHandler != null) {
+            focusReqBuilder.setOnAudioFocusChangeListener(focusListener, focusHandler)
+        } else {
+            focusReqBuilder.setOnAudioFocusChangeListener(focusListener)
+        }
+        val focusReq = focusReqBuilder.build()
 
         val buf = ByteArray(SINK_CHUNK_BYTES)
 
@@ -331,7 +391,7 @@ class AudioFifoBridge(private val context: Context) {
             } catch (e: Exception) {
                 if (running.get()) {
                     Log.w(TAG, "Audio sink stream reset: ${e.message}")
-                    runCatching { Thread.sleep(250) }
+                    runCatching { awaitSourceStateChange(250L) }
                 }
             } finally {
                 releaseTrack()
@@ -342,6 +402,7 @@ class AudioFifoBridge(private val context: Context) {
 
     @Suppress("MissingPermission")
     private fun runSourceLoop() {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val audioManager = context.getSystemService(AudioManager::class.java)
         val buf = ByteArray(SOURCE_CHUNK_BYTES)
 
@@ -379,7 +440,11 @@ class AudioFifoBridge(private val context: Context) {
                             Log.i(TAG, "Releasing Linux mic capture so Android VoIP/app owns microphone")
                             releaseRecord()
                         }
-                        Thread.sleep(100)
+                        sourceStateLock.withLock {
+                            while (running.get() && (isVoiceCallActive(audioManager) || otherAndroidAppRecording)) {
+                                sourceStateCond.await()
+                            }
+                        }
                         continue
                     }
 
@@ -404,7 +469,7 @@ class AudioFifoBridge(private val context: Context) {
                         val activeCfgs = runCatching { audioManager?.activeRecordingConfigurations }.getOrNull().orEmpty()
                         if (activeCfgs.isNotEmpty() || isVoiceCallActive(audioManager)) {
                             otherAndroidAppRecording = activeCfgs.isNotEmpty()
-                            Thread.sleep(100)
+                            awaitSourceStateChange()
                             continue
                         }
                         val candidate = AudioRecord.Builder()
@@ -425,7 +490,7 @@ class AudioFifoBridge(private val context: Context) {
                             Log.i(TAG, "Opened on-demand Android AudioRecord (session=${candidate.audioSessionId}) for active Linux consumer")
                         } else {
                             candidate.release()
-                            Thread.sleep(100)
+                            awaitSourceStateChange(500L)
                             continue
                         }
                     }
@@ -441,8 +506,9 @@ class AudioFifoBridge(private val context: Context) {
                             }
                             throw e
                         }
-                    } else {
-                        Thread.sleep(5)
+                    } else if (r < 0) {
+                        releaseRecord()
+                        awaitSourceStateChange(250L)
                     }
                 }
             } catch (_: InterruptedException) {
@@ -450,11 +516,11 @@ class AudioFifoBridge(private val context: Context) {
             } catch (e: SecurityException) {
                 Log.w(TAG, "AudioRecord permission missing; backing off: ${e.message}")
                 if (running.get()) {
-                    runCatching { Thread.sleep(2000) }
+                    runCatching { awaitSourceStateChange(2000L) }
                 }
             } catch (_: Exception) {
                 if (running.get()) {
-                    runCatching { Thread.sleep(100) }
+                    runCatching { awaitSourceStateChange(250L) }
                 }
             } finally {
                 releaseRecord()

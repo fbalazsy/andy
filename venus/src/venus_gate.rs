@@ -9,16 +9,18 @@
 //! - **Full multi-FD `SCM_RIGHTS` forwarding** (`memfd`, `dma-buf`, `sync_file` fences)
 
 use std::collections::HashSet;
+use std::ffi::CString;
 use std::fs;
 use std::io;
 use std::mem;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -211,6 +213,7 @@ struct BackendProcess {
 pub struct VenusGateState {
     cfg: VenusGateConfig,
     backend: Mutex<BackendProcess>,
+    reap_cond: Condvar,
     active_clients: AtomicUsize,
     rejected_clients: AtomicUsize,
     spawn_count: AtomicUsize,
@@ -225,6 +228,7 @@ impl VenusGateState {
                 child: None,
                 last_active: Instant::now(),
             }),
+            reap_cond: Condvar::new(),
             active_clients: AtomicUsize::new(0),
             rejected_clients: AtomicUsize::new(0),
             spawn_count: AtomicUsize::new(0),
@@ -257,6 +261,7 @@ impl VenusGateState {
 
     pub fn request_stop(&self) {
         self.stop.store(true, Ordering::Release);
+        self.reap_cond.notify_all();
         let _ = UnixStream::connect(&self.cfg.public_socket);
         self.reap_backend_now();
     }
@@ -299,31 +304,76 @@ impl VenusGateState {
             if let Some(icd) = &self.cfg.host_vk_icd {
                 cmd.env("VK_ICD_FILENAMES", icd);
             }
+            // Watch private_dir BEFORE spawning so socket creation cannot race past inotify.
+            let inotify_fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+            if inotify_fd >= 0 {
+                if let Ok(cdir) = CString::new(self.cfg.private_dir.as_os_str().as_bytes()) {
+                    unsafe {
+                        libc::inotify_add_watch(
+                            inotify_fd,
+                            cdir.as_ptr(),
+                            libc::IN_CREATE | libc::IN_MOVED_TO | libc::IN_ATTRIB,
+                        );
+                    }
+                }
+            }
+
             let mut child = cmd.spawn()?;
             self.spawn_count.fetch_add(1, Ordering::AcqRel);
+            let pidfd = unsafe {
+                libc::syscall(libc::SYS_pidfd_open, child.id() as libc::pid_t, 0 as libc::c_uint)
+            } as libc::c_int;
 
             let deadline = Instant::now() + Duration::from_secs(4);
-            while Instant::now() < deadline {
+            let mut ev_buf = [0u8; 512];
+            let result: io::Result<UnixStream> = loop {
                 if internal_sock.exists() {
                     if let Ok(stream) = UnixStream::connect(&internal_sock) {
                         guard.child = Some(child);
                         guard.last_active = Instant::now();
-                        return Ok(stream);
+                        self.reap_cond.notify_all();
+                        break Ok(stream);
                     }
                 }
                 if let Ok(Some(status)) = child.try_wait() {
-                    return Err(io::Error::other(format!(
+                    break Err(io::Error::other(format!(
                         "virgl_test_server exited immediately: {status}"
                     )));
                 }
-                thread::sleep(Duration::from_millis(15));
+                let now = Instant::now();
+                if now >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "timed out waiting for internal virgl_test_server Venus socket",
+                    ));
+                }
+                let rem_ms = (deadline - now).as_millis().min(200) as libc::c_int;
+                let mut pfds = [
+                    libc::pollfd { fd: inotify_fd, events: libc::POLLIN, revents: 0 },
+                    libc::pollfd { fd: pidfd, events: libc::POLLIN, revents: 0 },
+                ];
+                let nfds = if inotify_fd >= 0 && pidfd >= 0 { 2 } else if inotify_fd >= 0 { 1 } else { 0 };
+                if nfds > 0 {
+                    let _ = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, rem_ms) };
+                    if inotify_fd >= 0 && (pfds[0].revents & libc::POLLIN) != 0 {
+                        while unsafe {
+                            libc::read(inotify_fd, ev_buf.as_mut_ptr() as *mut libc::c_void, ev_buf.len())
+                        } > 0
+                        {}
+                    }
+                } else {
+                    let _ = unsafe { libc::poll(std::ptr::null_mut(), 0, rem_ms.min(15)) };
+                }
+            };
+            if inotify_fd >= 0 {
+                unsafe { libc::close(inotify_fd) };
             }
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "timed out waiting for internal virgl_test_server Venus socket",
-            ));
+            if pidfd >= 0 {
+                unsafe { libc::close(pidfd) };
+            }
+            return result;
         }
 
         guard.last_active = Instant::now();
@@ -388,6 +438,30 @@ pub fn run_venus_gate(state: Arc<VenusGateState>) -> io::Result<()> {
     let listener = UnixListener::bind(&state.cfg.public_socket)?;
     let _ = fs::set_permissions(&state.cfg.public_socket, fs::Permissions::from_mode(0o666));
 
+    // Single condvar-driven idle reaper: zero threads spawned per disconnect, zero polling.
+    let reaper_state = Arc::clone(&state);
+    let reaper_handle = thread::spawn(move || {
+        let mut guard = reaper_state.backend.lock().unwrap();
+        while !reaper_state.stop.load(Ordering::Acquire) {
+            if reaper_state.active_clients.load(Ordering::Acquire) > 0 || guard.child.is_none() {
+                guard = reaper_state.reap_cond.wait(guard).unwrap();
+                continue;
+            }
+            let elapsed = guard.last_active.elapsed();
+            if elapsed >= reaper_state.cfg.idle_reap_timeout {
+                if let Some(mut child) = guard.child.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                let _ = fs::remove_file(reaper_state.cfg.internal_socket_path());
+                continue;
+            }
+            let rem = reaper_state.cfg.idle_reap_timeout - elapsed;
+            let (g, _) = reaper_state.reap_cond.wait_timeout(guard, rem).unwrap();
+            guard = g;
+        }
+    });
+
     while !state.stop.load(Ordering::Acquire) {
         let (client, _) = match listener.accept() {
             Ok(pair) => pair,
@@ -441,20 +515,17 @@ pub fn run_venus_gate(state: Arc<VenusGateState>) -> io::Result<()> {
                 guard.last_active = Instant::now();
             }
             if prev == 1 {
-                let wait = state_clone.cfg.idle_reap_timeout;
-                if wait.is_zero() {
+                if state_clone.cfg.idle_reap_timeout.is_zero() {
                     state_clone.maybe_reap_idle();
                 } else {
-                    let reaper_state = Arc::clone(&state_clone);
-                    thread::spawn(move || {
-                        thread::sleep(wait + Duration::from_millis(25));
-                        reaper_state.maybe_reap_idle();
-                    });
+                    state_clone.reap_cond.notify_all();
                 }
             }
         });
     }
 
+    state.reap_cond.notify_all();
+    let _ = reaper_handle.join();
     state.reap_backend_now();
     let _ = fs::remove_file(&state.cfg.public_socket);
     Ok(())

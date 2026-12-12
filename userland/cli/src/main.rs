@@ -1963,16 +1963,8 @@ fn run_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                                 .stderr(std::process::Stdio::null())
                                 .spawn();
                         }
-                        let rdir = std::env::var("XDG_RUNTIME_DIR")
-                            .unwrap_or_else(|_| "/run/user/10500".into());
-                        let lock_file =
-                            std::path::PathBuf::from(rdir).join(format!("andy-win-{effective_pkg}.stat"));
-                        for _ in 0..40 {
-                            if lock_file.exists() {
-                                break;
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(50));
-                        }
+                        // `org.andy.Notifications.Activate` waits event-driven on `VirtualWindowManager`
+                        // for the newly spawned window to register its VirtualDisplay (zero polling).
                     }
                     (
                         "org.andy.Notifications.Activate",

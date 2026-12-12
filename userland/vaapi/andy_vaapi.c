@@ -435,13 +435,22 @@ static VAStatus andy_CreateContext(VADriverContextP ctx, VAConfigID config_id, i
         pthread_mutex_unlock(&drv->mu);
         return VA_STATUS_ERROR_ALLOCATION_FAILED;
     }
+    // Reserve slot and copy sock_path under lock, then perform blocking IPC outside drv->mu.
+    char sock_copy[sizeof(drv->sock_path)];
+    snprintf(sock_copy, sizeof(sock_copy), "%s", drv->sock_path);
+    drv->contexts[slot].used = true;
+    drv->contexts[slot].stream_fd = -1;
+    pthread_mutex_unlock(&drv->mu);
+
     bool dmabuf = false;
-    int sfd = open_decode_session(drv->sock_path, mime, (uint32_t)picture_width, (uint32_t)picture_height, &dmabuf);
+    int sfd = open_decode_session(sock_copy, mime, (uint32_t)picture_width, (uint32_t)picture_height, &dmabuf);
+
+    pthread_mutex_lock(&drv->mu);
     if (sfd < 0) {
+        drv->contexts[slot].used = false;
         pthread_mutex_unlock(&drv->mu);
         return VA_STATUS_ERROR_OPERATION_FAILED;
     }
-    drv->contexts[slot].used = true;
     drv->contexts[slot].config_id = config_id;
     drv->contexts[slot].width = (uint32_t)picture_width;
     drv->contexts[slot].height = (uint32_t)picture_height;

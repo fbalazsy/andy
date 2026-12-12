@@ -41,8 +41,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -111,9 +115,13 @@ object VirtualWindowManager {
     private const val TOUCH_CANCEL = 3
 
     private val activePackages = ConcurrentHashMap<String, Int>()
+    private val windowWaiters = ConcurrentHashMap<String, CopyOnWriteArrayList<CompletableFuture<Int>>>()
     private val activeImeNotifiers = ConcurrentHashMap<String, (Boolean, Int) -> Unit>()
     private val activeTaskCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
     private val pendingLaunchIntents = ConcurrentHashMap<String, Intent>()
+    private val housekeepingExecutor = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "andy-vwin-housekeeping").apply { isDaemon = true }
+    }
 
     @Volatile
     var lastFocusedPackage: String? = null
@@ -121,6 +129,38 @@ object VirtualWindowManager {
     fun hasActiveSession(pkg: String): Boolean = activePackages.containsKey(pkg)
 
     fun activeDisplayId(pkg: String): Int? = activePackages[pkg]
+
+    /** Event-driven wait for a newly started session window (zero polling). */
+    fun awaitActiveDisplayId(pkg: String, timeoutMs: Long): Int? {
+        activePackages[pkg]?.takeIf { it > 0 }?.let { return it }
+        val future = CompletableFuture<Int>()
+        val list = windowWaiters.computeIfAbsent(pkg) { CopyOnWriteArrayList() }
+        list.add(future)
+        // Re-check after registering to close the put/subscribe race.
+        activePackages[pkg]?.takeIf { it > 0 }?.let {
+            list.remove(future)
+            return it
+        }
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS).takeIf { it > 0 }
+        } catch (_: Exception) {
+            null
+        } finally {
+            list.remove(future)
+            if (list.isEmpty()) windowWaiters.remove(pkg, list)
+        }
+    }
+
+    fun scheduleKeepPackageTasksOnDisplay(context: Context, pkg: String, displayId: Int) {
+        if (pkg.isEmpty()) return
+        for (delayMs in longArrayOf(80L, 250L, 600L)) {
+            housekeepingExecutor.schedule(
+                { keepPackageTasksOnDisplay(context, pkg, displayId) },
+                delayMs,
+                TimeUnit.MILLISECONDS,
+            )
+        }
+    }
 
     fun queuePendingIntent(pkg: String, intent: Intent) {
         pendingLaunchIntents[pkg] = Intent(intent)
@@ -559,7 +599,8 @@ object VirtualWindowManager {
                 // Client Wayland surface is awaiting compositor VSYNC or minimized/off-screen (Home!):
                 // mark dirty and do ZERO pixel readback / ZERO socket I/O until KIND_ACK_FRAME arrives!
                 pendingDirty.set(true)
-                return
+                if (frameCredits.get() <= 0) return
+                pendingDirty.set(false)
             }
             val img = runCatching { ir.acquireLatestImage() }.getOrNull() ?: return
             var keepImage = false
@@ -829,6 +870,7 @@ object VirtualWindowManager {
                 }
             }
             activePackages[pkg] = displayId
+            windowWaiters.remove(pkg)?.forEach { it.complete(displayId) }
             lastFocusedPackage = pkg
             enableLocalImeOnDisplay(displayId)
             OrientationTracker.activeInstance?.notifySessionStarted(pkg, initRawOrient)
@@ -896,16 +938,25 @@ object VirtualWindowManager {
 
             // Guard multi-Activity splash -> main transitions: ensure tasks belonging to `pkg`
             // never escape onto Display 0 (keeping Linux desktop 100% focused on Display 0).
+            // Runs on the background housekeeping executor so it never stalls the URGENT_DISPLAY
+            // ImageReader frame pump.
             for (delayMs in longArrayOf(80L, 250L, 600L, 1200L, 2500L)) {
-                handler.postDelayed({
-                    keepPackageTasksOnDisplay(context, pkg, displayId)
-                    OrientationTracker.activeInstance?.refreshTaskOrientation(pkg, displayId)
-                }, delayMs)
+                housekeepingExecutor.schedule(
+                    {
+                        if (!alive.get()) return@schedule
+                        keepPackageTasksOnDisplay(context, pkg, displayId)
+                        OrientationTracker.activeInstance?.refreshTaskOrientation(pkg, displayId)
+                    },
+                    delayMs,
+                    TimeUnit.MILLISECONDS,
+                )
             }
 
             // Event-driven liveness & display-pinning: triggered strictly by TaskStackListener
             // (onTaskMovedToFront / onTaskRemoved) and KIND_BACK — ZERO periodic polling!
             val emptyTaskStrikes = AtomicInteger(0)
+            var pendingLiveness: ScheduledFuture<*>? = null
+            val livenessLock = Any()
             val livenessChecker = object : Runnable {
                 override fun run() {
                     if (!alive.get()) return
@@ -919,14 +970,22 @@ object VirtualWindowManager {
                         runCatching { Os.shutdown(sock.fileDescriptor, android.system.OsConstants.SHUT_RDWR) }
                         runCatching { sock.close() }
                     } else {
-                        handler.postDelayed(this, 350L)
+                        synchronized(livenessLock) {
+                            pendingLiveness = housekeepingExecutor.schedule(this, 350L, TimeUnit.MILLISECONDS)
+                        }
                     }
                 }
             }
             val taskCallback: (Boolean) -> Unit = { removed ->
                 if (alive.get()) {
-                    handler.removeCallbacks(livenessChecker)
-                    handler.postDelayed(livenessChecker, if (removed) 150L else 50L)
+                    synchronized(livenessLock) {
+                        pendingLiveness?.cancel(false)
+                        pendingLiveness = housekeepingExecutor.schedule(
+                            livenessChecker,
+                            if (removed) 150L else 50L,
+                            TimeUnit.MILLISECONDS,
+                        )
+                    }
                 }
             }
             sessionTaskCallback = taskCallback
@@ -937,6 +996,7 @@ object VirtualWindowManager {
             val pktBuf = ByteBuffer.wrap(pkt).order(ByteOrder.LITTLE_ENDIAN)
             val pointers = LinkedHashMap<Int, Pair<Float, Float>>()
             val touchDeviceId = resolveTouchDeviceId()
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY) }
             var downTimeMs = 0L
 
             while (alive.get()) {
@@ -981,8 +1041,7 @@ object VirtualWindowManager {
                         } else {
                             releaseRetainedDmabuf(1)
                         }
-                        val c = frameCredits.incrementAndGet()
-                        if (c > 2) frameCredits.set(2)
+                        frameCredits.updateAndGet { minOf(it + 1, 2) }
                         if (pendingDirty.getAndSet(false)) {
                             val ir = reader
                             if (ir != null) {

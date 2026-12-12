@@ -165,6 +165,9 @@ impl Supervisor {
         self.reap_exited();
         let gui_pids = self.live_gui_pids();
         if screen_off {
+            if self.cgroup.is_frozen(&self.cgroup.gui_dir()) {
+                return Ok(());
+            }
             if !self.cfg.dry_run && !gui_pids.is_empty() && self.container_mnt_ns_fd.is_some() {
                 self.run_screen_hook("lock", Duration::from_millis(800));
             }
@@ -653,6 +656,52 @@ impl Supervisor {
         }
     }
 
+    /// Event-driven wait via `pidfd_open` + `poll` until every target PID exits or `deadline` elapses.
+    fn wait_pids_exit(&mut self, pids: &[libc::pid_t], deadline: Instant) {
+        let mut fds: Vec<libc::pollfd> = pids
+            .iter()
+            .filter_map(|&pid| {
+                let pfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0 as libc::c_uint) } as libc::c_int;
+                if pfd >= 0 {
+                    Some(libc::pollfd {
+                        fd: pfd,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        while !fds.is_empty() {
+            self.reap_exited();
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let rem_ms = (deadline - now).as_millis().min(i32::MAX as u128) as libc::c_int;
+            let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, rem_ms) };
+            if rc <= 0 {
+                if rc < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                break;
+            }
+            fds.retain(|p| {
+                if p.revents != 0 {
+                    unsafe { libc::close(p.fd) };
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        for p in fds {
+            unsafe { libc::close(p.fd) };
+        }
+        self.reap_exited();
+    }
+
     /// Terminate every live child called `name` together with its process group.
     fn terminate_named(&mut self, name: &str) {
         if self.cgroup.is_gui_frozen() {
@@ -673,14 +722,7 @@ impl Supervisor {
                 let _ = libc::kill(pid, libc::SIGTERM);
             }
         }
-        let deadline = Instant::now() + Duration::from_millis(200);
-        while Instant::now() < deadline {
-            self.reap_exited();
-            if !self.children.iter().any(|c| c.alive && c.name == name) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        self.wait_pids_exit(&targets, Instant::now() + Duration::from_millis(200));
         // SIGKILL the whole group even when the leader exited on SIGTERM, so descendants
         // that block SIGTERM (compositors, dbus-daemon) do not survive as orphans.
         for &pid in &targets {
@@ -1038,23 +1080,21 @@ impl Supervisor {
             let _ = self.cgroup.set_screen_off(false, &[]);
         }
 
-        for entry in &self.children {
-            if entry.alive {
-                let pid = entry.pid as libc::pid_t;
-                unsafe {
-                    let _ = libc::kill(-pid, libc::SIGTERM);
-                    let _ = libc::kill(pid, libc::SIGTERM);
-                }
+        let targets: Vec<libc::pid_t> = self
+            .children
+            .iter()
+            .filter(|c| c.alive)
+            .map(|c| c.pid as libc::pid_t)
+            .collect();
+        for &pid in &targets {
+            unsafe {
+                let _ = libc::kill(-pid, libc::SIGTERM);
+                let _ = libc::kill(pid, libc::SIGTERM);
             }
         }
 
-        let deadline = Instant::now() + grace;
-        while Instant::now() < deadline {
-            self.reap_exited();
-            if self.children.iter().all(|c| !c.alive) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
+        if !targets.is_empty() && !grace.is_zero() {
+            self.wait_pids_exit(&targets, Instant::now() + grace);
         }
 
         // Escalate remaining live children (and their process groups) to SIGKILL and wait synchronously.
@@ -1299,26 +1339,61 @@ fn validate_program(program: &str) -> Result<(), SupervisorError> {
     Ok(())
 }
 
+fn wait_pidfd_exit(pid: libc::pid_t, timeout: Duration) -> bool {
+    let pfd_raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0 as libc::c_uint) };
+    if pfd_raw < 0 {
+        return false;
+    }
+    let pfd = pfd_raw as RawFd;
+    let deadline = Instant::now() + timeout;
+    let exited = loop {
+        let now = Instant::now();
+        if now >= deadline {
+            break false;
+        }
+        let rem_ms = deadline
+            .saturating_duration_since(now)
+            .as_millis()
+            .min(i32::MAX as u128) as libc::c_int;
+        let mut pollfd = libc::pollfd {
+            fd: pfd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut pollfd, 1, rem_ms) };
+        if rc > 0 {
+            break true;
+        }
+        if rc == 0 {
+            break false;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            break false;
+        }
+    };
+    unsafe {
+        libc::close(pfd);
+    }
+    exited
+}
+
 fn run_bounded_child(mut cmd: Command, timeout: Duration) {
     let Ok(mut child) = cmd.spawn() else {
         return;
     };
     let pid = child.id() as libc::pid_t;
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => return,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    unsafe {
-                        let _ = libc::kill(-pid, libc::SIGKILL);
-                        let _ = libc::kill(pid, libc::SIGKILL);
-                    }
-                    let _ = child.wait();
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(15));
+    if wait_pidfd_exit(pid, timeout) {
+        let _ = child.wait();
+        return;
+    }
+    match child.try_wait() {
+        Ok(Some(_)) | Err(_) => (),
+        Ok(None) => {
+            unsafe {
+                let _ = libc::kill(-pid, libc::SIGKILL);
+                let _ = libc::kill(pid, libc::SIGKILL);
             }
+            let _ = child.wait();
         }
     }
 }

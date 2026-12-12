@@ -29,6 +29,7 @@ import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
@@ -146,9 +147,8 @@ class AndyFrameworkService : Service() {
             }
             val s = svc ?: return
             s.executor.execute {
-                // Background session processes are frozen while the panel is off; wake them so
-                // the message reaches the session now rather than at the next screen-on.
-                s.supervisor.setScreen(true)
+                // `andy/background` (hosting `andyd`) stays unfrozen during screen-off; publish
+                // directly without thawing `andy/gui` or waking the panel in-pocket.
                 s.telephony.publishSms(sms)
             }
         }
@@ -168,6 +168,7 @@ class AndyFrameworkService : Service() {
     internal val supervisor = SupervisorClient()
 
     internal lateinit var apps: AppsServiceImpl
+    internal lateinit var audio: AudioServiceImpl
     internal lateinit var bluetooth: BluetoothServiceImpl
     internal lateinit var camera: CameraServiceImpl
     internal lateinit var display: DisplayServiceImpl
@@ -175,9 +176,21 @@ class AndyFrameworkService : Service() {
     internal lateinit var nfc: NfcServiceImpl
     internal lateinit var notifications: NotificationsServiceImpl
     internal lateinit var power: PowerServiceImpl
+    internal lateinit var sensors: SensorsServiceImpl
     internal lateinit var telephony: TelephonyServiceImpl
     internal lateinit var usb: UsbServiceImpl
     private lateinit var server: VarlinkServer
+    private lateinit var eventThread: HandlerThread
+    private lateinit var eventHandler: Handler
+
+    private fun postEvent(task: () -> Unit) {
+        if (!running) return
+        if (::eventHandler.isInitialized) {
+            eventHandler.post {
+                if (running) runCatching(task).onFailure { Log.w(TAG, "Event handler error: ${it.message}") }
+            }
+        }
+    }
 
     @Volatile private var running = false
     private var listener: LocalServerSocket? = null
@@ -261,9 +274,12 @@ class AndyFrameworkService : Service() {
         startForegroundNotice()
         running = true
 
+        eventThread = HandlerThread("andy-framework-events").apply { start() }
+        eventHandler = Handler(eventThread.looper)
+
         val services = Services(
             apps = AppsServiceImpl(this).also { apps = it },
-            audio = AudioServiceImpl(this),
+            audio = AudioServiceImpl(this).also { audio = it },
             auth = AuthServiceImpl(this),
             bluetooth = BluetoothServiceImpl(this).also { bluetooth = it },
             calendar = CalendarServiceImpl(this),
@@ -281,7 +297,7 @@ class AndyFrameworkService : Service() {
             nfc = NfcServiceImpl(this).also { nfc = it },
             notifications = NotificationsServiceImpl(this).also { notifications = it },
             power = PowerServiceImpl(this).also { power = it },
-            sensors = SensorsServiceImpl(this),
+            sensors = SensorsServiceImpl(this).also { sensors = it },
             settings = SettingsServiceImpl(this),
             storage = StorageServiceImpl(),
             system = SystemServiceImpl(this),
@@ -297,13 +313,13 @@ class AndyFrameworkService : Service() {
         Thread({ serve() }, "andy-framework-accept").apply { isDaemon = true }.start()
         Log.i(TAG, "Serving org.andy interfaces on $SOCKET_PATH")
 
-        AndyNotificationListenerService.onChanged = { removedKey -> if (running) executor.execute { notifications.changed(removedKey) } }
-        AndyInCallService.stateChangeListener = { if (running) executor.execute { telephony.modemChanged() } }
+        AndyNotificationListenerService.onChanged = { removedKey -> postEvent { notifications.changed(removedKey) } }
+        AndyInCallService.stateChangeListener = { postEvent { telephony.modemChanged() } }
         audioBridge = AudioFifoBridge(this).also { it.start() }
         orientationBridge = OrientationTracker(
             context = this,
-            onPhysicalOrientationChanged = { if (running) executor.execute { display.orientationChanged() } },
-            onAppOrientationChanged = { pkg, hint -> if (running) executor.execute { display.appOrientationChanged(pkg, hint) } },
+            onPhysicalOrientationChanged = { postEvent { display.orientationChanged() } },
+            onAppOrientationChanged = { pkg, hint -> postEvent { display.appOrientationChanged(pkg, hint) } },
         ).also { it.start() }
         registerObservers()
 
@@ -649,10 +665,13 @@ class AndyFrameworkService : Service() {
         runCatching { listener?.close() }
         File(SOCKET_PATH).delete()
         runCatching { camera.close() }
-        for (hub in listOf(apps.hub, bluetooth.hub, camera.hub, display.hub, network.hub, nfc.hub, notifications.hub, power.hub, telephony.hub, usb.hub)) {
+        runCatching { sensors.close() }
+        runCatching { power.close() }
+        for (hub in listOf(apps.hub, audio.hub, bluetooth.hub, camera.hub, display.hub, network.hub, nfc.hub, notifications.hub, power.hub, telephony.hub, usb.hub)) {
             hub.close()
         }
         runCatching { server.shutdown() }
+        runCatching { if (::eventThread.isInitialized) eventThread.quitSafely() }
         executor.shutdownNow()
         super.onDestroy()
     }
@@ -668,10 +687,16 @@ class AndyFrameworkService : Service() {
         val sysReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 val action = intent?.action ?: return
-                executor.execute {
+                postEvent {
                     when (action) {
-                        Intent.ACTION_SCREEN_OFF -> orientationBridge?.setScreenAwake(false)
-                        Intent.ACTION_SCREEN_ON -> orientationBridge?.setScreenAwake(true)
+                        Intent.ACTION_SCREEN_OFF -> {
+                            orientationBridge?.setScreenAwake(false)
+                            sensors.setScreenAwake(false)
+                        }
+                        Intent.ACTION_SCREEN_ON -> {
+                            orientationBridge?.setScreenAwake(true)
+                            sensors.setScreenAwake(true)
+                        }
                         Intent.ACTION_BATTERY_CHANGED -> power.batteryChanged(intent)
                         WifiManager.WIFI_STATE_CHANGED_ACTION,
                         WifiManager.NETWORK_STATE_CHANGED_ACTION,
@@ -732,7 +757,7 @@ class AndyFrameworkService : Service() {
 
         val pkgReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                executor.execute { apps.changed() }
+                postEvent { apps.changed() }
             }
         }
         val pkgFilter = IntentFilter().apply {
@@ -743,19 +768,18 @@ class AndyFrameworkService : Service() {
         }
         runCatching { registerReceiver(pkgReceiver, pkgFilter, RECEIVER_NOT_EXPORTED) }.onSuccess { packageReceiver = pkgReceiver }
 
-        val main = Handler(Looper.getMainLooper())
-        val brightnessObs = object : ContentObserver(main) {
+        val brightnessObs = object : ContentObserver(eventHandler) {
             override fun onChange(selfChange: Boolean) {
-                executor.execute { display.brightnessChanged() }
+                postEvent { display.brightnessChanged() }
             }
         }
         runCatching {
             contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, brightnessObs)
         }.onSuccess { brightnessObserver = brightnessObs }
 
-        val inboxObs = object : ContentObserver(main) {
+        val inboxObs = object : ContentObserver(eventHandler) {
             override fun onChange(selfChange: Boolean) {
-                executor.execute { replayUnreadInbox() }
+                postEvent { replayUnreadInbox() }
             }
         }
         runCatching { contentResolver.registerContentObserver(Telephony.Sms.Inbox.CONTENT_URI, true, inboxObs) }
@@ -764,7 +788,7 @@ class AndyFrameworkService : Service() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val defaultCb = object : ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                executor.execute {
+                postEvent {
                     forwardDns(linkProperties)
                     this@AndyFrameworkService.network.dnsChanged(linkProperties)
                     this@AndyFrameworkService.network.wifiChanged()
@@ -776,14 +800,14 @@ class AndyFrameworkService : Service() {
                     activeWifiNetwork = network
                     (caps.transportInfo as? WifiInfo)?.let { lastWifiInfo = it }
                 }
-                executor.execute {
+                postEvent {
                     this@AndyFrameworkService.network.wifiChanged()
                     telephony.modemChanged()
                 }
             }
 
             override fun onAvailable(network: Network) {
-                executor.execute {
+                postEvent {
                     this@AndyFrameworkService.network.wifiChanged()
                     telephony.modemChanged()
                 }
@@ -791,7 +815,7 @@ class AndyFrameworkService : Service() {
 
             override fun onLost(network: Network) {
                 forgetWifiNetwork(network)
-                executor.execute {
+                postEvent {
                     this@AndyFrameworkService.network.wifiChanged()
                     telephony.modemChanged()
                     forwardDns(null)
@@ -804,13 +828,13 @@ class AndyFrameworkService : Service() {
         val wifiCb = object : ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
             override fun onAvailable(network: Network) {
                 activeWifiNetwork = network
-                executor.execute { this@AndyFrameworkService.network.wifiChanged() }
+                postEvent { this@AndyFrameworkService.network.wifiChanged() }
             }
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 activeWifiNetwork = network
                 (caps.transportInfo as? WifiInfo)?.let { lastWifiInfo = it }
-                executor.execute { this@AndyFrameworkService.network.wifiChanged() }
+                postEvent { this@AndyFrameworkService.network.wifiChanged() }
             }
 
             override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
@@ -818,12 +842,12 @@ class AndyFrameworkService : Service() {
                 lastWifiIp = lp.linkAddresses
                     .firstOrNull { !it.address.isLoopbackAddress && it.address is java.net.Inet4Address }
                     ?.address?.hostAddress ?: ""
-                executor.execute { this@AndyFrameworkService.network.wifiChanged() }
+                postEvent { this@AndyFrameworkService.network.wifiChanged() }
             }
 
             override fun onLost(network: Network) {
                 forgetWifiNetwork(network)
-                executor.execute { this@AndyFrameworkService.network.wifiChanged() }
+                postEvent { this@AndyFrameworkService.network.wifiChanged() }
             }
         }
         runCatching {
@@ -832,7 +856,7 @@ class AndyFrameworkService : Service() {
 
         registerTelephonyCallback()
         registerTorchCallback()
-        executor.execute { forwardDns(null) }
+        postEvent { forwardDns(null) }
     }
 
     private fun forgetWifiNetwork(network: Network) {

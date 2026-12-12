@@ -5,8 +5,6 @@ import android.app.ActivityOptions
 import android.app.Notification
 import android.content.Context
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.util.concurrent.ConcurrentHashMap
@@ -38,7 +36,6 @@ class AndyNotificationListenerService : NotificationListenerService() {
             "USB debugging", "Charging this device via USB", "Wireless debugging", "USB file transfer", "USB tethering",
         )
         private val live = ConcurrentHashMap<String, StatusBarNotification>()
-        private val mainHandler = Handler(Looper.getMainLooper())
         @Volatile private var instance: AndyNotificationListenerService? = null
         @Volatile var onChanged: ((removedKey: String?) -> Unit)? = null
 
@@ -117,13 +114,8 @@ class AndyNotificationListenerService : NotificationListenerService() {
         }
 
         /** The window of an app opened for this notification may still be starting. */
-        private fun waitForWindow(pkg: String): Int? {
-            repeat(9) { i ->
-                VirtualWindowManager.listActiveWindows()[pkg]?.takeIf { it > 0 }?.let { return it }
-                if (i < 8) Thread.sleep(50L)
-            }
-            return null
-        }
+        private fun waitForWindow(pkg: String): Int? =
+            VirtualWindowManager.awaitActiveDisplayId(pkg, 2_000L)
 
         private fun launchOptions(displayId: Int?): Bundle = ActivityOptions.makeBasic().apply {
             if (displayId != null) launchDisplayId = displayId
@@ -136,10 +128,7 @@ class AndyNotificationListenerService : NotificationListenerService() {
 
         /** Pulls tasks the intent started on display 0 back to [displayId] while they appear. */
         private fun keepOnDisplay(context: Context, pkg: String, displayId: Int) {
-            if (pkg.isEmpty()) return
-            for (delayMs in longArrayOf(80L, 250L, 600L)) {
-                mainHandler.postDelayed({ VirtualWindowManager.keepPackageTasksOnDisplay(context, pkg, displayId) }, delayMs)
-            }
+            VirtualWindowManager.scheduleKeepPackageTasksOnDisplay(context, pkg, displayId)
         }
 
         private fun toPosted(sbn: StatusBarNotification): Posted {

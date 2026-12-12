@@ -43,6 +43,13 @@ class PowerServiceImpl(private val svc: AndyFrameworkService) : PowerService {
     private val nextCookie = AtomicLong(1L)
     private val wakeLocks = ConcurrentHashMap<Long, PowerManager.WakeLock>()
 
+    fun close() {
+        for (wl in wakeLocks.values) {
+            runCatching { if (wl.isHeld) wl.release() }
+        }
+        wakeLocks.clear()
+    }
+
     fun batteryChanged(intent: Intent? = null) {
         hub.publish { PowerIdl.MonitorReply(PowerIdl.Event(battery = svc.battery(intent))) }
     }

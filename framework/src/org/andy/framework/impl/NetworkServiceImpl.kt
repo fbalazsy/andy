@@ -7,6 +7,7 @@ import android.net.LinkProperties
 import android.net.TetheringManager
 import android.net.wifi.WifiManager
 import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.andy.framework.service.AndyFrameworkService
@@ -30,7 +31,18 @@ class NetworkServiceImpl(private val svc: AndyFrameworkService) : NetworkService
     @Volatile
     private var lastDns: Pair<List<String>, List<String>>? = null
 
+    private val wifiStateWaiters = CopyOnWriteArrayList<Pair<Boolean, CountDownLatch>>()
+
     fun wifiChanged() {
+        val wm = svc.getSystemService(WifiManager::class.java)
+        val enabled = wm?.isWifiEnabled
+        if (enabled != null && wifiStateWaiters.isNotEmpty()) {
+            for (entry in wifiStateWaiters) {
+                if (entry.first == enabled) {
+                    entry.second.countDown()
+                }
+            }
+        }
         hub.publish { NetworkIdl.MonitorReply(NetworkIdl.Event(wifi = svc.wifiState())) }
     }
 
@@ -47,12 +59,16 @@ class NetworkServiceImpl(private val svc: AndyFrameworkService) : NetworkService
     override fun setWifiEnabled(params: NetworkIdl.SetWifiEnabledParams, call: CallContext): NetworkIdl.SetWifiEnabledReply {
         val wm = svc.getSystemService(WifiManager::class.java)
             ?: throw VarlinkError.unavailable("wifi")
-        @Suppress("DEPRECATION")
-        wm.setWifiEnabled(params.enabled)
-        var waitedMs = 0
-        while (wm.isWifiEnabled != params.enabled && waitedMs < 600) {
-            runCatching { Thread.sleep(50L) }
-            waitedMs += 50
+        val waiter = params.enabled to CountDownLatch(1)
+        wifiStateWaiters.add(waiter)
+        try {
+            @Suppress("DEPRECATION")
+            wm.setWifiEnabled(params.enabled)
+            if (wm.isWifiEnabled != params.enabled) {
+                runCatching { waiter.second.await(600L, TimeUnit.MILLISECONDS) }
+            }
+        } finally {
+            wifiStateWaiters.remove(waiter)
         }
         wifiChanged()
         return NetworkIdl.SetWifiEnabledReply()

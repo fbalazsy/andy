@@ -436,13 +436,6 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
 
         loop {
-            let lock_sleep = async {
-                if current_transform != 0 && is_locked_cmd.is_some() {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            };
             let retry_sleep = async {
                 if let Some(when) = next_sock_retry {
                     tokio::time::sleep_until(when).await;
@@ -487,7 +480,21 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                                 let hdr = msg.header();
                                 let path = hdr.path().map(|p| p.as_str()).unwrap_or("");
                                 let member = hdr.member().map(|m| m.as_str()).unwrap_or("");
-                                if path == SENSOR_PATH || member == "NameOwnerChanged" {
+                                if path == SENSOR_PATH && member == "PropertiesChanged" {
+                                    if let Ok((_iface, changed_props, _invalidated)) =
+                                        msg.body().deserialize::<(String, HashMap<String, zbus::zvariant::OwnedValue>, Vec<String>)>()
+                                    {
+                                        if let Some(val) = changed_props.get("AccelerometerOrientation") {
+                                            if let Ok(s) = <String as TryFrom<&zbus::zvariant::Value<'_>>>::try_from(&**val) {
+                                                sensor_orientation = s;
+                                                changed = true;
+                                            }
+                                        }
+                                    } else {
+                                        sensor_orientation = query_sensor_orientation(&conn).await;
+                                        changed = true;
+                                    }
+                                } else if path == SENSOR_PATH || member == "NameOwnerChanged" {
                                     sensor_orientation = query_sensor_orientation(&conn).await;
                                     changed = true;
                                 }
@@ -519,12 +526,15 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                             next_sock_retry = Some(Instant::now() + Duration::from_secs(2));
                         }
                         Ok(_) => {
-                            if let Some(rest) = line_buf.trim().strip_prefix("activewindow>>") {
+                            let trimmed = line_buf.trim();
+                            if let Some(rest) = trimmed.strip_prefix("activewindow>>") {
                                 let cls = rest.split(',').next().unwrap_or("").trim();
                                 if cls != active_class {
                                     active_class = cls.to_string();
                                     changed = true;
                                 }
+                            } else if trimmed.starts_with("openlayer>>") || trimmed.starts_with("closelayer>>") {
+                                changed = true;
                             }
                         }
                     }
@@ -538,9 +548,6 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                             next_sock_retry = Some(Instant::now() + Duration::from_secs(2));
                         }
                     }
-                }
-                _ = lock_sleep => {
-                    changed = true;
                 }
                 _ = tokio::signal::ctrl_c() => break,
                 _ = sigterm_fut => break,

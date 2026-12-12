@@ -207,11 +207,33 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     private var refreshRateMhz: Int = 120_000
     private var peakRefreshHz: Float = 120f
     @Volatile private var displayInIdleRefresh: Boolean = false
-    private val idleRefreshDropRunnable = Runnable {
-        if (isResumed && peakRefreshHz > 65f && !displayInIdleRefresh) {
-            displayInIdleRefresh = true
-            applySurfaceRefreshRate(surfaceView.holder.surface, IDLE_REFRESH_HZ)
+    @Volatile private var idleDropDeadlineMs: Long = 0L
+    private val idleDropArmed = AtomicBoolean(false)
+    private val wakeVsyncPosted = AtomicBoolean(false)
+    private val idleRefreshDropRunnable: Runnable = object : Runnable {
+        override fun run() {
+            idleDropArmed.set(false)
+            if (!isResumed || peakRefreshHz <= 65f) return
+            val remaining = idleDropDeadlineMs - android.os.SystemClock.uptimeMillis()
+            if (remaining > 16L) {
+                if (idleDropArmed.compareAndSet(false, true)) {
+                    mainHandler.postDelayed(this, remaining)
+                }
+                return
+            }
+            if (!displayInIdleRefresh) {
+                displayInIdleRefresh = true
+                applySurfaceRefreshRate(surfaceView.holder.surface, IDLE_REFRESH_HZ)
+            }
         }
+    }
+    private val wakeVsyncRunnable = Runnable {
+        wakeVsyncPosted.set(false)
+        if (isResumed) {
+            boostDisplayRefresh()
+            scheduleIdleRefreshDrop()
+        }
+        scheduleVsyncIfNeeded()
     }
     private var logicalScale: Float = 2.25f
     private var cutoutTopPx: Int = 0
@@ -345,6 +367,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         super.onResume()
         isResumed = true
         displayInIdleRefresh = false
+        idleDropArmed.set(false)
         mainHandler.removeCallbacks(idleRefreshDropRunnable)
         screenStateSeq.incrementAndGet()
         screenOffLocking.set(false)
@@ -390,7 +413,10 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         }
         closeAdpfSession()
         setFocus(false)
+        idleDropArmed.set(false)
+        wakeVsyncPosted.set(false)
         mainHandler.removeCallbacks(idleRefreshDropRunnable)
+        mainHandler.removeCallbacks(wakeVsyncRunnable)
         super.onPause()
     }
 
@@ -472,10 +498,6 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         val workStart = System.nanoTime()
         lastFrameStartNanos = workStart
         val needsMoreFrames = nativeOnVsync(nativeHandle, frameTimeNanos)
-        val actualDuration = System.nanoTime() - workStart
-        if (actualDuration > 0L) {
-            adpfSession?.reportActualWorkDuration(actualDuration)
-        }
 
         // Keep Choreographer continuously armed at 120 Hz during active touch/scroll/flings
         // (eliminating per-frame disarm/runOnUiThread jitter), then drop cleanly to 1 Hz LTPO once static.
@@ -507,14 +529,8 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
             }
         }
         if (isResumed || screenOffLocking.get()) {
-            if (displayInIdleRefresh || !vsyncScheduled.get()) {
-                runOnUiThread {
-                    if (isResumed) {
-                        boostDisplayRefresh()
-                        scheduleIdleRefreshDrop()
-                    }
-                    scheduleVsyncIfNeeded()
-                }
+            if ((displayInIdleRefresh || !vsyncScheduled.get()) && wakeVsyncPosted.compareAndSet(false, true)) {
+                mainHandler.post(wakeVsyncRunnable)
             }
         }
     }
@@ -833,7 +849,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     }
 
     private fun boostDisplayRefresh() {
-        mainHandler.removeCallbacks(idleRefreshDropRunnable)
+        idleDropDeadlineMs = android.os.SystemClock.uptimeMillis() + IDLE_REFRESH_DROP_MS
         if (displayInIdleRefresh) {
             displayInIdleRefresh = false
             if (::surfaceView.isInitialized) {
@@ -844,8 +860,10 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
 
     private fun scheduleIdleRefreshDrop() {
         if (peakRefreshHz <= 65f) return
-        mainHandler.removeCallbacks(idleRefreshDropRunnable)
-        mainHandler.postDelayed(idleRefreshDropRunnable, IDLE_REFRESH_DROP_MS)
+        idleDropDeadlineMs = android.os.SystemClock.uptimeMillis() + IDLE_REFRESH_DROP_MS
+        if (idleDropArmed.compareAndSet(false, true)) {
+            mainHandler.postDelayed(idleRefreshDropRunnable, IDLE_REFRESH_DROP_MS)
+        }
     }
 
     private fun applyHighRefreshSurfaceRate(surface: Surface) {

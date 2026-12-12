@@ -460,6 +460,7 @@ struct WaylandHostServer::Impl {
     uint32_t                              mods_depressed    = 0;
     uint32_t                              mods_locked       = 0;
     uint64_t                              last_vsync_ns     = 0;
+    uint64_t                              last_vsync_mono_ns = 0;
     uint64_t                              last_fired_vsync_ns = 0;
 
     std::atomic<bool>                     active{true};
@@ -648,6 +649,11 @@ struct WaylandHostServer::Impl {
     bool process_vsync_on_loop(uint64_t frame_time_ns) {
         vsync_ticks.fetch_add(1, std::memory_order_relaxed);
         last_vsync_ns = frame_time_ns;
+        {
+            struct timespec ts {};
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            last_vsync_mono_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
+        }
         if (!active.load(std::memory_order_acquire)) {
             return false;
         }
@@ -1260,10 +1266,23 @@ void surface_commit(wl_client* /*client*/, wl_resource* resource) {
     // 1-VSYNC phase-beat drop where commits landing slightly past Choreographer.doFrame would
     // otherwise wait an extra full refresh period).
     if (!s->pending_callbacks.empty()) {
+        uint64_t mono_now_ns = 0;
+        {
+            struct timespec ts {};
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            mono_now_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
+        }
+        const uint64_t refresh_mhz = host->config.refresh_rate_mhz > 0 ? host->config.refresh_rate_mhz : 120000ULL;
+        const uint64_t period_ns   = 1000000000000ULL / refresh_mhz;
+        const bool vsync_is_fresh  =
+            host->last_vsync_mono_ns > 0 &&
+            mono_now_ns >= host->last_vsync_mono_ns &&
+            (mono_now_ns - host->last_vsync_mono_ns) < period_ns;
         const bool catchup_unclaimed_vsync =
             host->active.load(std::memory_order_acquire) &&
             host->last_vsync_ns > 0 &&
-            host->last_vsync_ns != host->last_fired_vsync_ns;
+            host->last_vsync_ns != host->last_fired_vsync_ns &&
+            vsync_is_fresh;
         if (catchup_unclaimed_vsync) {
             const uint32_t time_ms = static_cast<uint32_t>(host->last_vsync_ns / 1000000ULL);
             auto callbacks = std::move(s->pending_callbacks);

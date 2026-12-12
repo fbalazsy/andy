@@ -28,8 +28,62 @@ class SensorsServiceImpl(private val svc: AndyFrameworkService) : SensorsService
     private var proximityNear: Boolean? = null
 
     private val lock = Any()
+    private var screenAwake = true
     private var lightRegistered = false
     private var proximityRegistered = false
+
+    /** Unregisters claimed light/proximity listeners during screen-off to avoid waking the sensor hub. */
+    fun setScreenAwake(awake: Boolean) {
+        synchronized(lock) {
+            if (screenAwake == awake) return
+            screenAwake = awake
+            val sm = svc.getSystemService(SensorManager::class.java) ?: return
+            if (!awake) {
+                if (lightRegistered) {
+                    runCatching { sm.unregisterListener(lightListener) }
+                    lightRegistered = false
+                }
+                if (proximityRegistered) {
+                    runCatching { sm.unregisterListener(proximityListener) }
+                    proximityRegistered = false
+                }
+            } else {
+                if (lightClaims.isNotEmpty() && !lightRegistered) {
+                    sm.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { s ->
+                        runCatching {
+                            sm.registerListener(lightListener, s, SensorManager.SENSOR_DELAY_NORMAL)
+                            lightRegistered = true
+                        }
+                    }
+                }
+                if (proximityClaims.isNotEmpty() && !proximityRegistered) {
+                    sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let { s ->
+                        runCatching {
+                            sm.registerListener(proximityListener, s, SensorManager.SENSOR_DELAY_NORMAL)
+                            proximityRegistered = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun close() {
+        synchronized(lock) {
+            val sm = svc.getSystemService(SensorManager::class.java)
+            if (lightRegistered) {
+                runCatching { sm?.unregisterListener(lightListener) }
+                lightRegistered = false
+            }
+            if (proximityRegistered) {
+                runCatching { sm?.unregisterListener(proximityListener) }
+                proximityRegistered = false
+            }
+            lightClaims.clear()
+            proximityClaims.clear()
+            compassClaims.clear()
+        }
+    }
 
     private val lightListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -88,7 +142,7 @@ class SensorsServiceImpl(private val svc: AndyFrameworkService) : SensorsService
                     ?: throw VarlinkError.unavailable("light")
                 synchronized(lock) {
                     lightClaims.merge(caller, 1, Int::plus)
-                    if (!lightRegistered) {
+                    if (screenAwake && !lightRegistered) {
                         runCatching {
                             sm.registerListener(lightListener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
                             lightRegistered = true
@@ -106,7 +160,7 @@ class SensorsServiceImpl(private val svc: AndyFrameworkService) : SensorsService
                     ?: throw VarlinkError.unavailable("proximity")
                 synchronized(lock) {
                     proximityClaims.merge(caller, 1, Int::plus)
-                    if (!proximityRegistered) {
+                    if (screenAwake && !proximityRegistered) {
                         runCatching {
                             sm.registerListener(proximityListener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
                             proximityRegistered = true

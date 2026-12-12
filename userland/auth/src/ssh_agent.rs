@@ -110,10 +110,23 @@ pub fn encode_ssh_string(bytes: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(bytes);
 }
 
+pub struct SshAgentStopHandle {
+    flag: Arc<AtomicBool>,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl SshAgentStopHandle {
+    pub fn stop(&self) {
+        self.flag.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+}
+
 pub struct SshAgentProxy {
     config: SshAgentProxyConfig,
     authenticator: Arc<PamPolkitAuthenticator>,
     stop_flag: Arc<AtomicBool>,
+    stop_notify: Arc<tokio::sync::Notify>,
     nonce_counter: Arc<AtomicU64>,
 }
 
@@ -123,12 +136,16 @@ impl SshAgentProxy {
             config,
             authenticator,
             stop_flag: Arc::new(AtomicBool::new(false)),
+            stop_notify: Arc::new(tokio::sync::Notify::new()),
             nonce_counter: Arc::new(AtomicU64::new(1)),
         }
     }
 
-    pub fn stop_handle(&self) -> Arc<AtomicBool> {
-        self.stop_flag.clone()
+    pub fn stop_handle(&self) -> SshAgentStopHandle {
+        SshAgentStopHandle {
+            flag: self.stop_flag.clone(),
+            notify: self.stop_notify.clone(),
+        }
     }
 
     pub fn run(&self) -> io::Result<()> {
@@ -141,25 +158,52 @@ impl SshAgentProxy {
         let listener = UnixListener::bind(&self.config.listen_socket)?;
         listener.set_nonblocking(true)?;
 
-        while !self.stop_flag.load(Ordering::Relaxed) {
-            match listener.accept() {
-                Ok((client, _)) => {
-                    let upstream_path = self.config.upstream_socket.clone();
-                    let user = self.config.user.clone();
-                    let auth = self.authenticator.clone();
-                    let counter = self.nonce_counter.clone();
-                    thread::spawn(move || {
-                        let _ = handle_client(client, &upstream_path, &user, &auth, &counter);
-                    });
+        // Event-driven accept via tokio::net::UnixListener + Notify (epoll, 0 idle wakeups/sec)
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()?;
+        let stop_flag = self.stop_flag.clone();
+        let stop_notify = self.stop_notify.clone();
+        let upstream_base = self.config.upstream_socket.clone();
+        let user_base = self.config.user.clone();
+        let auth_base = self.authenticator.clone();
+        let counter_base = self.nonce_counter.clone();
+        let res = rt.block_on(async move {
+            let async_listener = tokio::net::UnixListener::from_std(listener)?;
+            while !stop_flag.load(Ordering::Acquire) {
+                let notified = stop_notify.notified();
+                if stop_flag.load(Ordering::Acquire) {
+                    break;
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(10));
+                tokio::select! {
+                    biased;
+                    _ = notified => break,
+                    acc = async_listener.accept() => {
+                        match acc {
+                            Ok((stream, _)) => {
+                                if stop_flag.load(Ordering::Acquire) {
+                                    break;
+                                }
+                                if let Ok(client) = stream.into_std() {
+                                    let _ = client.set_nonblocking(false);
+                                    let upstream_path = upstream_base.clone();
+                                    let user = user_base.clone();
+                                    let auth = auth_base.clone();
+                                    let counter = counter_base.clone();
+                                    thread::spawn(move || {
+                                        let _ = handle_client(client, &upstream_path, &user, &auth, &counter);
+                                    });
+                                }
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    }
                 }
-                Err(e) => return Err(e),
             }
-        }
+            Ok(())
+        });
         let _ = std::fs::remove_file(&self.config.listen_socket);
-        Ok(())
+        res
     }
 }
 

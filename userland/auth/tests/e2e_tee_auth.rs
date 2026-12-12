@@ -253,7 +253,7 @@ fn ssh_agent_proxy_gates_sign_requests_on_confirmation() {
     assert_eq!(sig_resp[0], SSH_AGENT_SIGN_RESPONSE);
 
     drop(client);
-    proxy_stop.store(true, Ordering::Relaxed);
+    proxy_stop.stop();
     proxy_h.join().unwrap();
     fw_stop.store(true, Ordering::Relaxed);
     fw_h.join().unwrap();
@@ -289,7 +289,7 @@ fn ssh_agent_proxy_gates_sign_requests_on_confirmation() {
     assert_eq!(deny_resp, vec![SSH_AGENT_FAILURE]);
 
     drop(client2);
-    proxy_stop2.store(true, Ordering::Relaxed);
+    proxy_stop2.stop();
     proxy_h2.join().unwrap();
     fw_stop2.store(true, Ordering::Relaxed);
     fw_h2.join().unwrap();

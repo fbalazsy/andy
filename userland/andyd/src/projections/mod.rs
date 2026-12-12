@@ -865,15 +865,60 @@ pub async fn run_monitors(
         let last_clip: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let (fw_clip, mut sd_clip) = (fw.clone(), shutdown.clone());
         tasks.push(tokio::spawn(async move {
-            let mut wl_display: Option<String> = None;
-            while !*sd_clip.borrow() {
-                if let Some(d) = discover_compositor_wayland_display() {
-                    wl_display = Some(d);
-                    break;
-                }
-                tokio::select! {
-                    _ = sd_clip.changed() => return,
-                    _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            let mut wl_display: Option<String> = discover_compositor_wayland_display();
+            if wl_display.is_none() {
+                // Event-driven inotify wait on XDG_RUNTIME_DIR (zero polling) until wayland-1+ appears.
+                let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+                let inotify_fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+                if inotify_fd >= 0 {
+                    if let Some(dir) = runtime_dir {
+                        if let Ok(cdir) = std::ffi::CString::new(dir.as_encoded_bytes()) {
+                            let _ = unsafe {
+                                libc::inotify_add_watch(
+                                    inotify_fd,
+                                    cdir.as_ptr(),
+                                    libc::IN_CREATE | libc::IN_MOVED_TO,
+                                )
+                            };
+                        }
+                    }
+                    // Re-check after adding watch so we never miss a socket created concurrently.
+                    wl_display = discover_compositor_wayland_display();
+                    if wl_display.is_none() {
+                        if let Ok(afd) = tokio::io::unix::AsyncFd::new(inotify_fd) {
+                            let mut evbuf = [0u8; 4096];
+                            while !*sd_clip.borrow() {
+                                let ready = tokio::select! {
+                                    _ = sd_clip.changed() => break,
+                                    r = afd.readable() => r,
+                                };
+                                match ready {
+                                    Ok(mut guard) => {
+                                        loop {
+                                            let n = unsafe {
+                                                libc::read(
+                                                    inotify_fd,
+                                                    evbuf.as_mut_ptr().cast(),
+                                                    evbuf.len(),
+                                                )
+                                            };
+                                            if n <= 0 {
+                                                break;
+                                            }
+                                        }
+                                        guard.clear_ready();
+                                        if let Some(d) = discover_compositor_wayland_display() {
+                                            wl_display = Some(d);
+                                            break;
+                                        }
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                            let _ = afd.into_inner();
+                        }
+                    }
+                    unsafe { libc::close(inotify_fd) };
                 }
             }
             let Some(wl_display) = wl_display else { return };

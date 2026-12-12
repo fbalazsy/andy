@@ -224,10 +224,17 @@ typedef struct {
 } AppWin;
 
 static volatile sig_atomic_t g_stop = 0;
+static volatile int          g_stop_efd = -1;
 
 static void on_sig(int sig) {
     (void)sig;
     g_stop = 1;
+    int efd = g_stop_efd;
+    if (efd >= 0) {
+        uint64_t one = 1;
+        ssize_t ignored = write(efd, &one, sizeof(one));
+        (void)ignored;
+    }
 }
 
 static uint64_t monotonic_ms(void) {
@@ -733,7 +740,9 @@ static void present_staged_frame(AppWin* app) {
     wl_display_flush(app->display);
 
     app->frames_presented++;
-    if (app->frames_presented == 2 || app->frames_presented == 5 || (app->frames_presented % 300) == 0) {
+    const char* stats_env = getenv("ANDY_APP_WIN_STATS");
+    if (stats_env && stats_env[0] == '1' &&
+        (app->frames_presented == 2 || app->frames_presented == 5 || (app->frames_presented % 300) == 0)) {
         write_frame_stat(app, is_shm, stat_px, w, h, stride);
     }
 }
@@ -1608,8 +1617,13 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    signal(SIGINT, on_sig);
-    signal(SIGTERM, on_sig);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_sig;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     AppWin app;
@@ -1804,6 +1818,7 @@ int main(int argc, char** argv) {
     }
 
     app.frame_efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    g_stop_efd = app.frame_efd;
     pthread_t reader_tid;
     pthread_create(&reader_tid, NULL, frame_reader_thread, &app);
 
@@ -1815,14 +1830,17 @@ int main(int argc, char** argv) {
                 break;
             }
         }
-        if (!atomic_load(&app.running)) break;
+        if (!atomic_load(&app.running) || g_stop) {
+            wl_display_cancel_read(app.display);
+            break;
+        }
         wl_display_flush(app.display);
 
         struct pollfd fds[2] = {
             { .fd = wl_fd,         .events = POLLIN },
             { .fd = app.frame_efd, .events = POLLIN },
         };
-        int prc = poll(fds, 2, 100);
+        int prc = poll(fds, 2, -1);
         if (prc < 0) {
             wl_display_cancel_read(app.display);
             if (errno == EINTR) continue;

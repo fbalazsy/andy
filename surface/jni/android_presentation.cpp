@@ -1290,9 +1290,10 @@ struct ZeroCopyVulkanPresenter {
         pi.pImageIndices      = &img_idx;
 
         VkResult pres = vkQueuePresentKHR(queue, &pi);
-        if (pres == VK_ERROR_OUT_OF_DATE_KHR || pres == VK_SUBOPTIMAL_KHR || acq_suboptimal) {
+        if (pres == VK_ERROR_OUT_OF_DATE_KHR) {
             destroy_swapchain_only();
         }
+        (void)acq_suboptimal;
         return pres == VK_SUCCESS || pres == VK_SUBOPTIMAL_KHR || pres == VK_ERROR_OUT_OF_DATE_KHR;
     }
 

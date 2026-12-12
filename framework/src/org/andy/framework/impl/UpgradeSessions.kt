@@ -2,8 +2,10 @@
 package org.andy.framework.impl
 
 import android.net.LocalSocket
+import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructPollfd
 import android.system.StructTimeval
 import android.util.Log
 import java.io.ByteArrayOutputStream
@@ -41,7 +43,18 @@ object UpgradeSessions {
             Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, StructTimeval.fromMillis(PEEK_TIMEOUT_MS))
         }
         try {
-            for (attempt in 0 until 5) {
+            val deadlineMs = SystemClock.elapsedRealtime() + PEEK_TIMEOUT_MS
+            var prevPeekLen = -1
+            val pfd = StructPollfd().apply {
+                this.fd = fd
+                this.events = OsConstants.POLLIN.toShort()
+            }
+            val pfds = arrayOf(pfd)
+            while (true) {
+                val remMs = (deadlineMs - SystemClock.elapsedRealtime()).toInt()
+                if (remMs <= 0) return false
+                val prc = runCatching { Os.poll(pfds, remMs) }.getOrDefault(-1)
+                if (prc <= 0) return false
                 peekLen = runCatching {
                     Os.recvfrom(fd, peekBuf, 0, peekBuf.size, OsConstants.MSG_PEEK, null)
                 }.getOrDefault(-1)
@@ -69,7 +82,8 @@ object UpgradeSessions {
                         return false
                     }
                 }
-                runCatching { Thread.sleep(2L) }
+                if (peekLen == prevPeekLen || peekLen >= peekBuf.size) return false
+                prevPeekLen = peekLen
             }
         } finally {
             runCatching {

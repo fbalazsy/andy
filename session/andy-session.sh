@@ -381,13 +381,19 @@ launch_x11_wm() {
     exec sh -c "$wm_cmd"
 }
 
+run_compositor() {
+    "$@" &
+    COMP_PID=$!
+    wait "$COMP_PID" || true
+}
+
 case "$SESSION" in
     plasma-mobile|kde)
         export XDG_CURRENT_DESKTOP="KDE"
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[dry-run] exec kwin_wayland --wayland-display $WAYLAND_DISPLAY --xwayland -- plasmashell (profile=$ANDY_PROFILE)"
         else
-            exec kwin_wayland --wayland-display "$WAYLAND_DISPLAY" --xwayland -- plasmashell
+            run_compositor kwin_wayland --wayland-display "$WAYLAND_DISPLAY" --xwayland -- plasmashell
         fi
         ;;
     phosh)
@@ -395,7 +401,7 @@ case "$SESSION" in
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[dry-run] exec phosh (WLR_BACKENDS=wayland, profile=$ANDY_PROFILE)"
         else
-            exec phosh
+            run_compositor phosh
         fi
         ;;
     sway)
@@ -403,7 +409,7 @@ case "$SESSION" in
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[dry-run] exec sway (WLR_BACKENDS=wayland, profile=$ANDY_PROFILE)"
         else
-            exec sway
+            run_compositor sway
         fi
         ;;
     niri)
@@ -411,14 +417,14 @@ case "$SESSION" in
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[dry-run] exec niri (profile=$ANDY_PROFILE)"
         else
-            exec niri
+            run_compositor niri
         fi
         ;;
     weston)
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[dry-run] exec weston --backend=wayland (profile=$ANDY_PROFILE)"
         else
-            exec weston --backend=wayland
+            run_compositor weston --backend=wayland
         fi
         ;;
     i3)
@@ -454,14 +460,14 @@ case "$SESSION" in
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[dry-run] exec $ANDY_CUSTOM_CMD (profile=$ANDY_PROFILE)"
         else
-            exec sh -c "$ANDY_CUSTOM_CMD"
+            run_compositor sh -c "$ANDY_CUSTOM_CMD"
         fi
         ;;
     *)
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[dry-run] exec $SESSION (profile=$ANDY_PROFILE)"
         else
-            exec "$SESSION"
+            run_compositor "$SESSION"
         fi
         ;;
 esac

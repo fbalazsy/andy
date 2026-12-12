@@ -17,7 +17,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{fence, AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -418,32 +418,36 @@ pub fn run_tunnel_session(unix: UnixStream, vsock: RawStream) {
 
     let vsock_tx = Arc::new(Mutex::new(vsock_tx_raw));
     let tracked = Arc::new(Mutex::new(Vec::<TrackedOutboundMmap>::new()));
+    let tracked_cv = Arc::new(Condvar::new());
     let alive = Arc::new(AtomicBool::new(true));
     let next_vfd_id = Arc::new(AtomicU32::new(1));
 
-    // Background delta-watcher: sleeps at zero cost until at least 1 shared-memory FD is registered
-    // (e.g. an active `camera.sock` OMCA ring), then streams dirty pages at 2 ms cadence.
+    // Event-driven delta-watcher: parks on `Condvar` (0 wakeups/sec) until at least 1
+    // shared-memory FD is registered (e.g. an active `camera.sock` OMCA ring), then
+    // streams dirty pages and exits immediately when `alive` becomes false.
     let watcher_tracked = Arc::clone(&tracked);
+    let watcher_cv = Arc::clone(&tracked_cv);
     let watcher_tx = Arc::clone(&vsock_tx);
     let watcher_alive = Arc::clone(&alive);
     let watcher_handle = thread::spawn(move || {
-        while watcher_alive.load(Ordering::Acquire) {
-            let has_mmaps = !watcher_tracked.lock().unwrap().is_empty();
-            if has_mmaps {
-                let mut guard = watcher_tracked.lock().unwrap();
-                if sync_dirty_outbound_mmaps(&mut guard, &watcher_tx).is_err() {
-                    break;
-                }
-                drop(guard);
-                thread::sleep(Duration::from_millis(2));
-            } else {
-                thread::sleep(Duration::from_millis(25));
+        loop {
+            let mut guard = watcher_tracked.lock().unwrap();
+            while watcher_alive.load(Ordering::Acquire) && guard.is_empty() {
+                guard = watcher_cv.wait(guard).unwrap();
             }
+            if !watcher_alive.load(Ordering::Acquire) {
+                break;
+            }
+            if sync_dirty_outbound_mmaps(&mut guard, &watcher_tx).is_err() {
+                break;
+            }
+            let _ = watcher_cv.wait_timeout(guard, Duration::from_millis(2)).unwrap();
         }
     });
 
     // Direction A: Local `AF_UNIX` -> `AF_VSOCK`
     let u2v_tracked = Arc::clone(&tracked);
+    let u2v_cv = Arc::clone(&tracked_cv);
     let u2v_tx = Arc::clone(&vsock_tx);
     let u2v_alive = Arc::clone(&alive);
     let u2v_next_id = Arc::clone(&next_vfd_id);
@@ -465,7 +469,10 @@ pub fn run_tunnel_session(unix: UnixStream, vsock: RawStream) {
                     let mut ok = true;
                     for fd in fds {
                         match register_outbound_fd(fd, &u2v_next_id, &u2v_tracked, &u2v_tx) {
-                            Ok(Some(id)) => vfd_ids.push(id),
+                            Ok(Some(id)) => {
+                                vfd_ids.push(id);
+                                u2v_cv.notify_all();
+                            }
                             Ok(None) => {}
                             Err(_) => {
                                 ok = false;
@@ -490,6 +497,7 @@ pub fn run_tunnel_session(unix: UnixStream, vsock: RawStream) {
             guard.shutdown_both();
         }
         u2v_alive.store(false, Ordering::Release);
+        u2v_cv.notify_all();
     });
 
     // Direction B: `AF_VSOCK` -> Local `AF_UNIX`
@@ -637,6 +645,7 @@ pub fn run_tunnel_session(unix: UnixStream, vsock: RawStream) {
     }
 
     alive.store(false, Ordering::Release);
+    tracked_cv.notify_all();
     let _ = unix.shutdown(std::net::Shutdown::Both);
     let _ = u2v_handle.join();
     let _ = watcher_handle.join();

@@ -181,11 +181,12 @@ object MediaCodecBridge {
             )
             Log.i(TAG, "Started HW decode session codec=$resolvedName mime=$mime ${width}x${height} dmabuf=$wantDmabuf")
 
-            // Output drain thread releases decoded buffers to ImageReader.surface (render=true)
+            // Output drain thread releases decoded buffers to ImageReader.surface (render=true).
+            // Blocks cleanly in dequeueOutputBuffer(-1) (zero polling); unblocked by EOS or codec.stop().
             val drainer = Thread({
                 val info = MediaCodec.BufferInfo()
                 while (!closed.get()) {
-                    val outIdx = runCatching { codec.dequeueOutputBuffer(info, 20_000L) }.getOrDefault(-1)
+                    val outIdx = runCatching { codec.dequeueOutputBuffer(info, -1L) }.getOrDefault(-1)
                     if (outIdx >= 0) {
                         val doRender = info.size > 0
                         runCatching { codec.releaseOutputBuffer(outIdx, doRender) }
@@ -205,6 +206,10 @@ object MediaCodecBridge {
                             }
                             break
                         }
+                    } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        if (closed.get()) break
+                    } else if (outIdx < 0 && outIdx != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && outIdx != MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
+                        break
                     }
                 }
             }, "andy-mediacodec-drain").apply { start() }
@@ -237,7 +242,7 @@ object MediaCodecBridge {
                 }
                 var queued = false
                 while (!closed.get() && !queued) {
-                    val inIdx = runCatching { codec.dequeueInputBuffer(20_000L) }.getOrDefault(-1)
+                    val inIdx = runCatching { codec.dequeueInputBuffer(-1L) }.getOrDefault(-1)
                     if (inIdx >= 0) {
                         val ib = codec.getInputBuffer(inIdx)
                         if (len > 0) {
@@ -257,6 +262,8 @@ object MediaCodecBridge {
                         }
                         codec.queueInputBuffer(inIdx, 0, len, ptsUs, flags)
                         queued = true
+                    } else {
+                        break
                     }
                 }
                 if ((flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -267,10 +274,12 @@ object MediaCodecBridge {
 
             if (!sawEos) {
                 closed.set(true)
+                runCatching { codec.stop() }
             }
             runCatching { drainer.join(2000L) }
             if (drainer.isAlive) {
                 closed.set(true)
+                runCatching { codec.stop() }
                 runCatching { drainer.interrupt() }
                 runCatching { drainer.join(500L) }
             }
