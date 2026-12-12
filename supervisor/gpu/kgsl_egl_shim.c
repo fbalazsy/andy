@@ -1538,8 +1538,7 @@ static VkResult andy_vkCreateDevice(
         return -3; // VK_ERROR_INITIALIZATION_FAILED
     }
     pthread_mutex_lock(&gVkMuxMutex);
-    const int share_dev = should_share_vk_device();
-    if (share_dev && gSharedVkDevice != NULL && gSharedPhysDev == physicalDevice) {
+    if (gSharedVkDevice != NULL && gSharedPhysDev == physicalDevice) {
         gSharedVkRefCount++;
         *pDevice = gSharedVkDevice;
         const char* dbg = getenv("ANDY_KGSL_DEBUG");
@@ -1557,14 +1556,12 @@ static VkResult andy_vkCreateDevice(
         fprintf(stderr, "[kgsl-dbg] vkCreateDevice REAL res=%d dev=%p\n", (int)res, dev);
         fflush(stderr);
     }
-    if (res == ANDY_VK_SUCCESS && dev != NULL) {
-        if (share_dev && gSharedVkDevice == NULL) {
-            gSharedPhysDev    = physicalDevice;
-            gSharedVkDevice   = dev;
-            // Pin refcount (+1 sentinel) so transient startup window teardown never triggers
-            // IOCTL_KGSL_DRAWCTXT_DESTROY + immediate context_id reuse on Qualcomm 5.10 a6xx_hwsched.
-            gSharedVkRefCount = 2;
-        }
+    if (res == ANDY_VK_SUCCESS && dev != NULL && gSharedVkDevice == NULL) {
+        gSharedPhysDev    = physicalDevice;
+        gSharedVkDevice   = dev;
+        // Pin refcount (+1 sentinel) so transient startup window teardown never triggers
+        // IOCTL_KGSL_DRAWCTXT_DESTROY + immediate context_id reuse on Qualcomm 5.10 a6xx_hwsched.
+        gSharedVkRefCount = 2;
         if (gRealVkGetInstanceProcAddr && !gRealVkGetDeviceProcAddr && gLastVkInstance != NULL) {
             gRealVkGetDeviceProcAddr =
                 (PFN_andy_vkGetDeviceProcAddr)gRealVkGetInstanceProcAddr(gLastVkInstance, "vkGetDeviceProcAddr");
@@ -1816,11 +1813,57 @@ static PFN_vkVoidFunction wrap_vk_proc(const char* pName, PFN_vkVoidFunction fn)
     return fn;
 }
 
+static VkResult andy_vkQueuePresentKHR_sync_only(void* queue, const void* pPresentInfo) {
+    // Lightweight present-only KGSL retirement when ANDY_VK_SHARE_DEVICE is off
+    // (e.g. QSG_RENDER_LOOP=threaded with independent per-window VkDevices):
+    // wait on the last submitted KGSL timestamp recorded on `/dev/kgsl-3d0` for this
+    // process so client GPU writes retire before Mesa WSI sends `wl_surface.commit`,
+    // without locking global `gVkMuxMutex` or calling `vkQueueWaitIdle` across threads.
+    int kfd = get_kgsl_fd();
+    if (kfd >= 0) {
+        init_real_dlsym();
+        static int (*real_ioctl_fn)(int, unsigned long, void*) = NULL;
+        if (!real_ioctl_fn && gRealLibcDlsym) {
+            real_ioctl_fn = (int (*)(int, unsigned long, void*))gRealLibcDlsym(RTLD_NEXT, "ioctl");
+        }
+        if (real_ioctl_fn) {
+            AndyKgslCtxTs snap[16];
+            pthread_mutex_lock(&gKgslFreeMutex);
+            unsigned int n = snapshot_kgsl_ctx_ts_locked(snap);
+            pthread_mutex_unlock(&gKgslFreeMutex);
+            for (unsigned int i = 0; i < n; ++i) {
+                if (snap[i].context_id != 0 && snap[i].timestamp != 0) {
+                    AndyKgslWaitTimestampCtxtId wreq;
+                    wreq.context_id = snap[i].context_id;
+                    wreq.timestamp  = snap[i].timestamp;
+                    wreq.timeout    = 50;
+                    (void)real_ioctl_fn(kfd, ANDY_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wreq);
+                }
+            }
+        }
+    }
+    return gRealVkQueuePresentKHR ? gRealVkQueuePresentKHR(queue, pPresentInfo) : -3;
+}
+
+static PFN_vkVoidFunction wrap_vk_proc_sync_only(const char* pName, PFN_vkVoidFunction fn) {
+    if (!fn || !pName) return fn;
+    if (strcmp(pName, "vkGetDeviceProcAddr") == 0) {
+        gRealVkGetDeviceProcAddr = (PFN_andy_vkGetDeviceProcAddr)fn;
+        return (PFN_vkVoidFunction)andy_vkGetDeviceProcAddr;
+    }
+    if (strcmp(pName, "vkQueuePresentKHR") == 0) {
+        gRealVkQueuePresentKHR = (PFN_andy_vkQueuePresentKHR)fn;
+        return (PFN_vkVoidFunction)andy_vkQueuePresentKHR_sync_only;
+    }
+    return fn;
+}
+
 static PFN_vkVoidFunction andy_vkGetDeviceProcAddr(void* device, const char* pName) {
     if (!gRealVkGetDeviceProcAddr || !pName) return NULL;
     PFN_vkVoidFunction fn = gRealVkGetDeviceProcAddr(device, pName);
-    if (!should_wrap_vk_procs()) return fn;
-    return wrap_vk_proc(pName, fn);
+    if (should_share_vk_device()) return wrap_vk_proc(pName, fn);
+    if (should_sync_vk_present()) return wrap_vk_proc_sync_only(pName, fn);
+    return fn;
 }
 
 PFN_vkVoidFunction vkGetInstanceProcAddr(void* instance, const char* pName) {
@@ -1839,8 +1882,9 @@ PFN_vkVoidFunction vkGetInstanceProcAddr(void* instance, const char* pName) {
             : (PFN_vkVoidFunction)gRealVkGetInstanceProcAddr;
     }
     PFN_vkVoidFunction fn = gRealVkGetInstanceProcAddr(instance, pName);
-    if (!should_wrap_vk_procs()) return fn;
-    return wrap_vk_proc(pName, fn);
+    if (should_share_vk_device()) return wrap_vk_proc(pName, fn);
+    if (should_sync_vk_present()) return wrap_vk_proc_sync_only(pName, fn);
+    return fn;
 }
 
 #if defined(__GNUC__)
