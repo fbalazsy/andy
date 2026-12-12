@@ -649,7 +649,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -773,7 +773,7 @@ class VarlinkServer(private val policy: ServerPolicy, services: Services) {
         64,
         60L,
         TimeUnit.SECONDS,
-        ArrayBlockingQueue(64),
+        SynchronousQueue(),
         { r -> Thread(r, "varlink").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy(),
     ).apply { allowCoreThreadTimeOut(true) }

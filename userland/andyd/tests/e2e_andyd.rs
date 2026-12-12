@@ -1065,13 +1065,15 @@ fn desktop_sync_and_session_notification_identity() {
         launchable: true,
         system: false,
         version_name: "2.1".into(),
+        schemes: Some(vec!["notesapp".into(), "x-notes".into()]),
     }];
     let rep = sync_android_desktop_entries(dir.path(), &apps).unwrap();
     assert_eq!(rep.written, 1);
     let content =
         std::fs::read_to_string(dir.path().join("andy-android-com.example.notes.desktop")).unwrap();
     assert!(content.contains("AndyFramework"));
-    assert!(content.contains("Exec=andy launch com.example.notes"));
+    assert!(content.contains("Exec=andy launch com.example.notes %u"));
+    assert!(content.contains("MimeType=x-scheme-handler/notesapp;x-scheme-handler/x-notes;"));
     assert_eq!(SESSION_APP, "org.andy.Session");
     let _ = (
         Path::new(PATH_UPOWER),

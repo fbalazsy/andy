@@ -318,6 +318,29 @@ internal fun AndyFrameworkService.apps(): List<AppsIdl.App> {
         pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.ResolveInfoFlags.of(0))
             .mapNotNull { it.activityInfo?.packageName }.toSet()
     }.getOrDefault(emptySet())
+    // Dynamically discover custom browsable URI schemes declared by each installed app's
+    // AndroidManifest `<intent-filter>` so Linux XDG desktop entries route deep links with zero
+    // hardcoded package or scheme lists.
+    val linuxOwnedSchemes = setOf(
+        "http", "https", "file", "content", "mailto",
+        "tel", "sms", "smsto", "mms", "about", "javascript", "data",
+    )
+    val schemesByPkg = HashMap<String, java.util.TreeSet<String>>()
+    runCatching {
+        val viewIntent = Intent(Intent.ACTION_VIEW).addCategory(Intent.CATEGORY_BROWSABLE)
+        val flags = PackageManager.ResolveInfoFlags.of(PackageManager.GET_RESOLVED_FILTER.toLong())
+        for (ri in pm.queryIntentActivities(viewIntent, flags)) {
+            val pkg = ri.activityInfo?.packageName ?: continue
+            val filter = ri.filter ?: continue
+            val it = filter.schemesIterator() ?: continue
+            while (it.hasNext()) {
+                val s = it.next()?.trim()?.lowercase() ?: continue
+                if (s.isEmpty() || s in linuxOwnedSchemes) continue
+                if (!s[0].isLetter() || !s.all { c -> c.isLetterOrDigit() || c == '+' || c == '-' || c == '.' }) continue
+                schemesByPkg.getOrPut(pkg) { java.util.TreeSet() }.add(s)
+            }
+        }
+    }
     return pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
         .sortedBy { it.packageName }
         .map { ai ->
@@ -329,6 +352,7 @@ internal fun AndyFrameworkService.apps(): List<AppsIdl.App> {
                 versionName = runCatching {
                     pm.getPackageInfo(ai.packageName, PackageManager.PackageInfoFlags.of(0)).versionName
                 }.getOrNull() ?: "",
+                schemes = schemesByPkg[ai.packageName]?.toList()?.takeIf { it.isNotEmpty() },
             )
         }
 }

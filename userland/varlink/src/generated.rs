@@ -26,6 +26,8 @@ pub mod apps {
         pub system: bool,
         #[serde(rename = "versionName")]
         pub version_name: String,
+        #[serde(rename = "schemes", default, skip_serializing_if = "Option::is_none")]
+        pub schemes: Option<Vec<String>>,
     }
 
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

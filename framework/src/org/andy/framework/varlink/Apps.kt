@@ -17,6 +17,7 @@ object AppsIdl {
         val launchable: Boolean,
         val system: Boolean,
         val versionName: String,
+        val schemes: List<String>? = null,
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("package", `package`)
@@ -24,6 +25,7 @@ object AppsIdl {
             put("launchable", launchable)
             put("system", system)
             put("versionName", versionName)
+            schemes?.let { put("schemes", JSONArray().apply { it.forEach { put(it) } }) }
         }
 
         companion object {
@@ -33,6 +35,7 @@ object AppsIdl {
                 launchable = o.getBoolean("launchable"),
                 system = o.getBoolean("system"),
                 versionName = o.getString("versionName"),
+                schemes = if (o.has("schemes") && !o.isNull("schemes")) o.getJSONArray("schemes").let { a -> List(a.length()) { i -> a.getString(i) } } else null,
             )
         }
     }
@@ -255,7 +258,7 @@ internal object AppsDescription {
 # in its own Wayland window, URIs are handed to Android activities.
 interface org.andy.Apps
 
-type App (package: string, label: string, launchable: bool, system: bool, versionName: string)
+type App (package: string, label: string, launchable: bool, system: bool, versionName: string, schemes: ?[]string)
 
 type Event (apps: []App)
 

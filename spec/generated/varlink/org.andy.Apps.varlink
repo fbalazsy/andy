@@ -7,7 +7,7 @@
 # in its own Wayland window, URIs are handed to Android activities.
 interface org.andy.Apps
 
-type App (package: string, label: string, launchable: bool, system: bool, versionName: string)
+type App (package: string, label: string, launchable: bool, system: bool, versionName: string, schemes: ?[]string)
 
 type Event (apps: []App)
 

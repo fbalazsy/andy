@@ -17,7 +17,7 @@ linux:
   - {kind: xdg, name: org.freedesktop.portal.OpenURI, standard: xdg-desktop-portal 1.20}
 types:
   App:
-    fields: {package: string, label: string, launchable: bool, system: bool, versionName: string}
+    fields: {package: string, label: string, launchable: bool, system: bool, versionName: string, schemes: '?[]string'}
   Event:
     fields: {apps: '[]App'}
 methods:

@@ -47,7 +47,7 @@ import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 import android.util.Log
 import java.io.File
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -159,7 +159,7 @@ class AndyFrameworkService : Service() {
         64,
         60L,
         TimeUnit.SECONDS,
-        ArrayBlockingQueue(128),
+        SynchronousQueue(),
         { r -> Thread(r, "andy-framework").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy(),
     ).apply { allowCoreThreadTimeOut(true) }

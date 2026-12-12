@@ -1988,17 +1988,28 @@ fn run_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
         "launch" => {
             let mut display0 = std::env::var("ANDY_EMBED_ANDROID").ok().as_deref() == Some("0");
             let mut pkg_opt: Option<String> = None;
+            let mut uri_opt: Option<String> = None;
             for a in args {
                 if a == "--display0" {
                     display0 = true;
                 } else if pkg_opt.is_none() {
                     pkg_opt = Some(a.clone());
+                } else if uri_opt.is_none() && !a.trim().is_empty() {
+                    uri_opt = Some(a.clone());
                 }
             }
             let Some(pkg) = pkg_opt else {
-                eprintln!("Usage: andy launch [--display0] <package>");
+                eprintln!("Usage: andy launch [--display0] <package> [uri]");
                 return ExitCode::from(2);
             };
+            if let Some(uri) = uri_opt {
+                let sock_path = resolve_framework_socket();
+                let _ = varlink_call(
+                    &sock_path,
+                    "org.andy.Apps.OpenUri",
+                    serde_json::json!({ "uri": uri, "package": pkg }),
+                );
+            }
             if !display0 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
                 for bin in ["/usr/local/bin/andy-app-window", "/system_ext/bin/andy-app-window"] {
                     if std::path::Path::new(bin).is_file() {

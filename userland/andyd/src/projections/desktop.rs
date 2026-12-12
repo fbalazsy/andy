@@ -187,15 +187,38 @@ pub fn sync_android_desktop_entries(
             fallback_xdg_icon_for_android_package(&app.package).to_string()
         };
         let wm_class = format!("{MANAGED_PREFIX}{}", app.package);
+        let mime_line = app
+            .schemes
+            .as_deref()
+            .map(|list| {
+                let valid: Vec<String> = list
+                    .iter()
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.as_bytes()[0].is_ascii_alphabetic()
+                            && s.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.')
+                    })
+                    .map(|s| format!("x-scheme-handler/{s}"))
+                    .collect();
+                if valid.is_empty() {
+                    String::new()
+                } else {
+                    format!("MimeType={};\n", valid.join(";"))
+                }
+            })
+            .unwrap_or_default();
         let content = format!(
             "[Desktop Entry]\n\
              Type=Application\n\
              Name={display_name}\n\
              Comment=Android application ({pkg}) via AndyFramework\n\
-             Exec=andy launch {pkg}\n\
+             Exec=andy launch {pkg} %u\n\
              Icon={icon_name}\n\
              Terminal=false\n\
              Categories=Android;Application;\n\
+             {mime_line}\
              StartupNotify=true\n\
              StartupWMClass={wm_class}\n\
              {MANAGED_MARKER}\n\
@@ -233,6 +256,14 @@ pub fn sync_android_desktop_entries(
                 report.removed += 1;
             }
         }
+    }
+    if report.written > 0 || report.removed > 0 {
+        let _ = std::process::Command::new("update-desktop-database")
+            .arg(applications_dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
     }
     Ok(report)
 }
