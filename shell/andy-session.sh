@@ -179,10 +179,10 @@ DBUS_SOCK="$XDG_RUNTIME_DIR/bus"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$DBUS_SOCK"
 export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
 if [[ -S "$DBUS_SOCK" ]] && ! dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
-    run rm -f "$DBUS_SOCK" "$XDG_RUNTIME_DIR/pipewire-0" 2>/dev/null || true
+    run rm -f "$DBUS_SOCK" "$XDG_RUNTIME_DIR/pipewire-0" "$XDG_RUNTIME_DIR/pulse/native" 2>/dev/null || true
 fi
 if [[ ! -S "$DBUS_SOCK" ]]; then
-    run rm -f "$XDG_RUNTIME_DIR/pipewire-0" 2>/dev/null || true
+    run rm -f "$XDG_RUNTIME_DIR/pipewire-0" "$XDG_RUNTIME_DIR/pulse/native" 2>/dev/null || true
     run_bg dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile
     if [[ "$DRY_RUN" -eq 0 ]]; then
         for _ in $(seq 1 100); do
@@ -197,10 +197,11 @@ if [[ ! -x "$ANDY_BIN" && -x /system_ext/bin/andy ]]; then
     ANDY_BIN=/system_ext/bin/andy
 fi
 
-# 2. Zero-Python epoll lazy socket activation for PipeWire -> AAudio (0 idle RAM).
-#    On Qualcomm KGSL kernels, disable PipeWire client module-rt so direct-KGSL
-#    Vulkan clients (e.g. Qt Quick / Quickshell) never trigger a kernel SIGKILL
-#    while preserving full PipeWire audio/volume/stream support.
+# 2. PipeWire + WirePlumber + PipeWire-Pulse -> Android AAudio FIFO bridge.
+#    Firefox and standard Linux apps use PulseAudio ($XDG_RUNTIME_DIR/pulse/native),
+#    so starting pipewire + wireplumber + pipewire-pulse guarantees instant speaker audio.
+#    On Qualcomm KGSL kernels, disable PipeWire client module-rt and unset LD_PRELOAD
+#    for the audio daemons so direct-KGSL Vulkan clients never trigger a kernel SIGKILL.
 if [[ -c /dev/kgsl-3d0 && "$DRY_RUN" -eq 0 ]]; then
     _pw_cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/client.conf.d"
     if [[ ! -f "$_pw_cfg_dir/10-andy-no-rt.conf" ]]; then
@@ -212,7 +213,22 @@ context.properties = {
 PW_EOF
     fi
 fi
-if [[ -x "$ANDY_BIN" ]]; then
+export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+if command -v pipewire >/dev/null 2>&1; then
+    run_bg env -u LD_PRELOAD pipewire
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+        for _ in $(seq 1 40); do
+            [[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]] && break
+            sleep 0.01
+        done
+    fi
+    if command -v wireplumber >/dev/null 2>&1; then
+        run_bg env -u LD_PRELOAD wireplumber
+    fi
+    if command -v pipewire-pulse >/dev/null 2>&1; then
+        run_bg env -u LD_PRELOAD pipewire-pulse
+    fi
+elif [[ -x "$ANDY_BIN" ]]; then
     run_bg "$ANDY_BIN" activate --socket "$XDG_RUNTIME_DIR/pipewire-0" -- pipewire
 fi
 
