@@ -99,7 +99,7 @@ class AndyFrameworkService : Service() {
     companion object {
         internal const val TAG = "AndyFramework"
         const val SOCKET_PATH = "/data/andy/run/org.andy.Framework"
-        private const val SOCKET_MODE = 432 // 0660
+        private const val SOCKET_MODE = 438 // 0666; peer UID enforced by SELinux + SO_PEERCRED
         /** uid of the session user unless `ro.andy.session.uid` says otherwise. */
         const val DEFAULT_SESSION_UID = 10500
         private const val FOREGROUND_ID = 1001
