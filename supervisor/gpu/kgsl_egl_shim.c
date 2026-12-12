@@ -1114,6 +1114,9 @@ static pthread_mutex_t      gKgslFreeMutex   = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t      gKgslSubmitMutex = PTHREAD_MUTEX_INITIALIZER;
 static AndyKgslCtxTs        gActiveKgslCtxs[ANDY_MAX_TRACKED_KGSL_CTXS];
 static AndyDeferredKgslFree gDeferredKgslFrees[ANDY_DEFERRED_KGSL_FREE_RING];
+static __thread int          tLastKgslFd     = -1;
+static __thread unsigned int tLastKgslCtxId  = 0;
+static __thread unsigned int tLastKgslTs     = 0;
 
 static void record_kgsl_ctx_ts_locked(unsigned int ctx_id, unsigned int ts) {
     if (ctx_id == 0 || ts == 0) return;
@@ -1293,6 +1296,11 @@ int ioctl(int fd, unsigned long request, ...) {
             const uint32_t* words = (const uint32_t*)arg;
             uint32_t ctx_id = words[14]; // offset 56: context_id
             uint32_t ts     = words[15]; // offset 60: timestamp
+            if (ctx_id != 0 && ts != 0) {
+                tLastKgslFd    = fd;
+                tLastKgslCtxId = ctx_id;
+                tLastKgslTs    = ts;
+            }
             pthread_mutex_lock(&gKgslFreeMutex);
             record_kgsl_ctx_ts_locked(ctx_id, ts);
             pthread_mutex_unlock(&gKgslFreeMutex);
@@ -1816,30 +1824,21 @@ static PFN_vkVoidFunction wrap_vk_proc(const char* pName, PFN_vkVoidFunction fn)
 static VkResult andy_vkQueuePresentKHR_sync_only(void* queue, const void* pPresentInfo) {
     // Lightweight present-only KGSL retirement when ANDY_VK_SHARE_DEVICE is off
     // (e.g. QSG_RENDER_LOOP=threaded with independent per-window VkDevices):
-    // wait on the last submitted KGSL timestamp recorded on `/dev/kgsl-3d0` for this
-    // process so client GPU writes retire before Mesa WSI sends `wl_surface.commit`,
-    // without locking global `gVkMuxMutex` or calling `vkQueueWaitIdle` across threads.
-    int kfd = get_kgsl_fd();
-    if (kfd >= 0) {
+    // wait ONLY on the calling render thread's last submitted KGSL (fd, context_id, timestamp)
+    // so client GPU writes retire before Mesa WSI sends `wl_surface.commit`, without
+    // stalling on unrelated sibling/destroyed KGSL contexts or global Vulkan mutexes.
+    if (tLastKgslFd >= 0 && tLastKgslCtxId != 0 && tLastKgslTs != 0) {
         init_real_dlsym();
         static int (*real_ioctl_fn)(int, unsigned long, void*) = NULL;
         if (!real_ioctl_fn && gRealLibcDlsym) {
             real_ioctl_fn = (int (*)(int, unsigned long, void*))gRealLibcDlsym(RTLD_NEXT, "ioctl");
         }
         if (real_ioctl_fn) {
-            AndyKgslCtxTs snap[16];
-            pthread_mutex_lock(&gKgslFreeMutex);
-            unsigned int n = snapshot_kgsl_ctx_ts_locked(snap);
-            pthread_mutex_unlock(&gKgslFreeMutex);
-            for (unsigned int i = 0; i < n; ++i) {
-                if (snap[i].context_id != 0 && snap[i].timestamp != 0) {
-                    AndyKgslWaitTimestampCtxtId wreq;
-                    wreq.context_id = snap[i].context_id;
-                    wreq.timestamp  = snap[i].timestamp;
-                    wreq.timeout    = 50;
-                    (void)real_ioctl_fn(kfd, ANDY_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wreq);
-                }
-            }
+            AndyKgslWaitTimestampCtxtId wreq;
+            wreq.context_id = tLastKgslCtxId;
+            wreq.timestamp  = tLastKgslTs;
+            wreq.timeout    = 50;
+            (void)real_ioctl_fn(tLastKgslFd, ANDY_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wreq);
         }
     }
     return gRealVkQueuePresentKHR ? gRealVkQueuePresentKHR(queue, pPresentInfo) : -3;

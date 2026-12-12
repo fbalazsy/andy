@@ -939,10 +939,17 @@ struct WaylandHostServer::Impl {
             std::lock_guard<std::mutex> lock(cmd_mutex);
             local.swap(cmd_queue);
         }
+        // Deliver queued TouchBatch / Key / Geometry / BufferRelease commands BEFORE Vsync
+        // ticks in the same batch so the compositor always receives the latest VSYNC-resampled
+        // touch position before wl_callback.done wakes the next frame render (eliminates
+        // 0 -> 2x dy touch/VSYNC phase jitter when Choreographer.doFrame races InputEvent).
+        uint64_t pending_vsync_ns = 0;
+        bool     has_vsync        = false;
         for (auto& cmd : local) {
             switch (cmd.kind) {
                 case PendingCommand::Kind::Vsync:
-                    (void)process_vsync_on_loop(cmd.frame_time_ns);
+                    pending_vsync_ns = cmd.frame_time_ns;
+                    has_vsync        = true;
                     break;
                 case PendingCommand::Kind::TouchBatch:
                     process_touch_batch_on_loop(cmd.touches.data(), cmd.touches.size());
@@ -962,6 +969,9 @@ struct WaylandHostServer::Impl {
                     running.store(false, std::memory_order_release);
                     break;
             }
+        }
+        if (has_vsync) {
+            (void)process_vsync_on_loop(pending_vsync_ns);
         }
     }
 };

@@ -10,6 +10,8 @@
 #include <array>
 #include <cstdint>
 #include <jni.h>
+#include <sys/resource.h>
+#include <unistd.h>
 #include <linux/input-event-codes.h>
 #include <memory>
 #include <string>
@@ -198,6 +200,9 @@ JNIEXPORT jlong JNICALL Java_org_andy_surface_SurfaceActivity_nativeCreate(
             if (!raw_ctx || !raw_ctx->jvm) {
                 return;
             }
+            // Match Android THREAD_PRIORITY_URGENT_DISPLAY (-8) so the Wayland event + Vulkan
+            // presenter thread is never preempted by background Android services during 120 Hz scroll.
+            (void)setpriority(PRIO_PROCESS, 0, -8);
             JNIEnv* thread_env = nullptr;
             if (raw_ctx->jvm->GetEnv(reinterpret_cast<void**>(&thread_env), JNI_VERSION_1_6) == JNI_EDETACHED) {
                 JavaVMAttachArgs args{};
@@ -211,6 +216,9 @@ JNIEXPORT jlong JNICALL Java_org_andy_surface_SurfaceActivity_nativeCreate(
             if (!raw_ctx || !raw_ctx->jvm) {
                 return;
             }
+            // Match Android THREAD_PRIORITY_URGENT_DISPLAY (-8) so the Wayland event + Vulkan
+            // presenter thread is never preempted by background Android services during 120 Hz scroll.
+            (void)setpriority(PRIO_PROCESS, 0, -8);
             JNIEnv* thread_env = nullptr;
             if (raw_ctx->jvm->GetEnv(reinterpret_cast<void**>(&thread_env), JNI_VERSION_1_6) == JNI_OK) {
                 (void)raw_ctx->jvm->DetachCurrentThread();
