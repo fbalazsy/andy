@@ -171,7 +171,7 @@ struct FrameTelemetry {
 // `ANativeWindow` never mixes Vulkan and EGL APIs.
 // ============================================================================
 struct ZeroCopyVulkanPresenter {
-    static constexpr uint32_t kMaxInFlight     = 2;
+    static constexpr uint32_t kMaxInFlight     = 3;
     static constexpr size_t   kMaxDmabufCache  = 8;
 
     struct CachedDmabuf {

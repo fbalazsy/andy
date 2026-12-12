@@ -480,6 +480,12 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         // Keep Choreographer continuously armed at 120 Hz during active touch/scroll/flings
         // (eliminating per-frame disarm/runOnUiThread jitter), then drop cleanly to 1 Hz LTPO once static.
         val keepTicking = needsMoreFrames || (System.nanoTime() < vsyncCoastUntilNanos)
+        if (needsMoreFrames) {
+            // Postpone the 120->60 Hz idle drop while inertial flings or animations are still rendering
+            // so SurfaceFlinger never initiates a display mode change mid-scroll.
+            boostDisplayRefresh()
+            scheduleIdleRefreshDrop()
+        }
         if (keepTicking && (isResumed || screenOffLocking.get())) {
             scheduleVsyncIfNeeded()
         }
@@ -501,8 +507,14 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
             }
         }
         if (isResumed || screenOffLocking.get()) {
-            if (!vsyncScheduled.get()) {
-                runOnUiThread { scheduleVsyncIfNeeded() }
+            if (displayInIdleRefresh || !vsyncScheduled.get()) {
+                runOnUiThread {
+                    if (isResumed) {
+                        boostDisplayRefresh()
+                        scheduleIdleRefreshDrop()
+                    }
+                    scheduleVsyncIfNeeded()
+                }
             }
         }
     }

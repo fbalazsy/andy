@@ -1044,6 +1044,12 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* procname)
         if (fn) gRealTargetTex = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)fn;
         return (__eglMustCastToProperFunctionPointerType)andy_glEGLImageTargetTexture2DOES;
     }
+    if (strcmp(procname, "glFlush") == 0) {
+        return (__eglMustCastToProperFunctionPointerType)glFlush;
+    }
+    if (strcmp(procname, "glFinish") == 0) {
+        return (__eglMustCastToProperFunctionPointerType)glFinish;
+    }
     return fn;
 }
 
@@ -1505,6 +1511,21 @@ static int should_share_vk_device(void) {
     return get_kgsl_fd() >= 0;
 }
 
+static int should_sync_vk_present(void) {
+    if (is_hyprland_process()) {
+        return 0;
+    }
+    const char* env = getenv("ANDY_KGSL_SYNC_PRESENT");
+    if (env && env[0] == '0') {
+        return 0;
+    }
+    return get_kgsl_fd() >= 0;
+}
+
+static int should_wrap_vk_procs(void) {
+    return should_share_vk_device() || should_sync_vk_present();
+}
+
 static PFN_vkVoidFunction andy_vkGetDeviceProcAddr(void* device, const char* pName);
 
 static VkResult andy_vkCreateDevice(
@@ -1517,7 +1538,8 @@ static VkResult andy_vkCreateDevice(
         return -3; // VK_ERROR_INITIALIZATION_FAILED
     }
     pthread_mutex_lock(&gVkMuxMutex);
-    if (gSharedVkDevice != NULL && gSharedPhysDev == physicalDevice) {
+    const int share_dev = should_share_vk_device();
+    if (share_dev && gSharedVkDevice != NULL && gSharedPhysDev == physicalDevice) {
         gSharedVkRefCount++;
         *pDevice = gSharedVkDevice;
         const char* dbg = getenv("ANDY_KGSL_DEBUG");
@@ -1535,12 +1557,14 @@ static VkResult andy_vkCreateDevice(
         fprintf(stderr, "[kgsl-dbg] vkCreateDevice REAL res=%d dev=%p\n", (int)res, dev);
         fflush(stderr);
     }
-    if (res == ANDY_VK_SUCCESS && dev != NULL && gSharedVkDevice == NULL) {
-        gSharedPhysDev    = physicalDevice;
-        gSharedVkDevice   = dev;
-        // Pin refcount (+1 sentinel) so transient startup window teardown never triggers
-        // IOCTL_KGSL_DRAWCTXT_DESTROY + immediate context_id reuse on Qualcomm 5.10 a6xx_hwsched.
-        gSharedVkRefCount = 2;
+    if (res == ANDY_VK_SUCCESS && dev != NULL) {
+        if (share_dev && gSharedVkDevice == NULL) {
+            gSharedPhysDev    = physicalDevice;
+            gSharedVkDevice   = dev;
+            // Pin refcount (+1 sentinel) so transient startup window teardown never triggers
+            // IOCTL_KGSL_DRAWCTXT_DESTROY + immediate context_id reuse on Qualcomm 5.10 a6xx_hwsched.
+            gSharedVkRefCount = 2;
+        }
         if (gRealVkGetInstanceProcAddr && !gRealVkGetDeviceProcAddr && gLastVkInstance != NULL) {
             gRealVkGetDeviceProcAddr =
                 (PFN_andy_vkGetDeviceProcAddr)gRealVkGetInstanceProcAddr(gLastVkInstance, "vkGetDeviceProcAddr");
@@ -1795,7 +1819,7 @@ static PFN_vkVoidFunction wrap_vk_proc(const char* pName, PFN_vkVoidFunction fn)
 static PFN_vkVoidFunction andy_vkGetDeviceProcAddr(void* device, const char* pName) {
     if (!gRealVkGetDeviceProcAddr || !pName) return NULL;
     PFN_vkVoidFunction fn = gRealVkGetDeviceProcAddr(device, pName);
-    if (!should_share_vk_device()) return fn;
+    if (!should_wrap_vk_procs()) return fn;
     return wrap_vk_proc(pName, fn);
 }
 
@@ -1810,12 +1834,12 @@ PFN_vkVoidFunction vkGetInstanceProcAddr(void* instance, const char* pName) {
     }
     if (!gRealVkGetInstanceProcAddr || !pName) return NULL;
     if (strcmp(pName, "vkGetInstanceProcAddr") == 0) {
-        return should_share_vk_device()
+        return should_wrap_vk_procs()
             ? (PFN_vkVoidFunction)vkGetInstanceProcAddr
             : (PFN_vkVoidFunction)gRealVkGetInstanceProcAddr;
     }
     PFN_vkVoidFunction fn = gRealVkGetInstanceProcAddr(instance, pName);
-    if (!should_share_vk_device()) return fn;
+    if (!should_wrap_vk_procs()) return fn;
     return wrap_vk_proc(pName, fn);
 }
 
@@ -1833,7 +1857,7 @@ void* dlsym(void* handle, const char* symbol) {
         if (res != (void*)vkGetInstanceProcAddr) {
             gRealVkGetInstanceProcAddr = (PFN_andy_vkGetInstanceProcAddr)res;
         }
-        if (should_share_vk_device()) {
+        if (should_wrap_vk_procs()) {
             return (void*)vkGetInstanceProcAddr;
         }
     }
