@@ -115,6 +115,38 @@ run_bg() {
     fi
 }
 
+# Lightweight crash-restarting supervisor for core session daemons (0% idle CPU;
+# blocked in `wait` while the child is alive, capped backoff on unexpected exit).
+supervise_bg() {
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        printf '[dry-run]'
+        printf ' %q' "$@"
+        printf ' &\n'
+        return
+    fi
+    (
+        _child=""
+        trap '[ -n "$_child" ] && kill "$_child" 2>/dev/null || true; exit 0' TERM INT HUP
+        _delay=0.2
+        while :; do
+            _start=$(date +%s 2>/dev/null || echo 0)
+            "$@" &
+            _child=$!
+            wait "$_child" || true
+            _child=""
+            _now=$(date +%s 2>/dev/null || echo 0)
+            if (( _now - _start >= 10 )); then
+                _delay=0.2
+            fi
+            sleep "$_delay"
+            case "$_delay" in
+                0.2) _delay=1 ;;
+                1)   _delay=5 ;;
+            esac
+        done
+    ) &
+}
+
 run mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/applications" "$MESA_SHADER_CACHE_DIR" "$HOME/.local/bin"
 run chmod 0700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 if [[ -S "$ANDY_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
@@ -218,7 +250,7 @@ PW_EOF
 fi
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 if command -v pipewire >/dev/null 2>&1; then
-    run_bg env -u LD_PRELOAD pipewire
+    supervise_bg env -u LD_PRELOAD pipewire
     if [[ "$DRY_RUN" -eq 0 ]]; then
         for _ in $(seq 1 40); do
             [[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]] && break
@@ -226,10 +258,10 @@ if command -v pipewire >/dev/null 2>&1; then
         done
     fi
     if command -v wireplumber >/dev/null 2>&1; then
-        run_bg env -u LD_PRELOAD wireplumber
+        supervise_bg env -u LD_PRELOAD wireplumber
     fi
     if command -v pipewire-pulse >/dev/null 2>&1; then
-        run_bg env -u LD_PRELOAD pipewire-pulse
+        supervise_bg env -u LD_PRELOAD pipewire-pulse
     fi
 elif [[ -x "$ANDY_BIN" ]]; then
     run_bg "$ANDY_BIN" activate --socket "$XDG_RUNTIME_DIR/pipewire-0" -- pipewire
@@ -238,7 +270,7 @@ fi
 # 3. andyd: consumes the org.andy Varlink interfaces (/run/andy/org.andy.Framework) and
 #    projects them onto the freedesktop D-Bus interfaces (spec/projections).
 if [[ -x "$ANDY_BIN" ]]; then
-    run_bg "$ANDY_BIN" daemon \
+    supervise_bg "$ANDY_BIN" daemon \
         --bus "$DBUS_SESSION_BUS_ADDRESS" \
         --applications-dir "$XDG_DATA_HOME/applications"
 fi
