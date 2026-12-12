@@ -1,4 +1,4 @@
-//! CLI & live ARM64 kernel benchmark runner for `omandy-kernel`.
+//! CLI & live ARM64 kernel benchmark runner for `andy-kernel`.
 
 use andy_kernel::hardware::HardwareCapabilities;
 use andy_kernel::kernel_fs::prefetch_cold_start_files;
@@ -25,7 +25,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         _ => {
-            eprintln!("omandy-kernel {} — Phone-agnostic Linux kernel & mesh engine\nUsage:\n  omandy-kernel probe\n  omandy-kernel bench", env!("CARGO_PKG_VERSION"));
+            eprintln!("andy-kernel {} — Phone-agnostic Linux kernel & mesh engine\nUsage:\n  andy-kernel probe\n  andy-kernel bench", env!("CARGO_PKG_VERSION"));
             ExitCode::from(2)
         }
     }
@@ -37,7 +37,7 @@ fn run_kernel_benchmarks() {
     let comp_prof = profile_for_role(ThreadRole::CompositorCritical, &caps.cpu_topology);
     let bg_prof = profile_for_role(ThreadRole::BackgroundBuildOrAgent, &caps.cpu_topology);
 
-    println!("=== OMANDY FUSION KERNEL LAYER BENCHMARK (LIVE ARM64 KERNEL) ===");
+    println!("=== ANDY KERNEL LAYER BENCHMARK (LIVE ARM64 KERNEL) ===");
     println!(
         "Host: arch={}, cores={}, eff={:?}, perf={:?}, prime={:?}, sched_attr_size={}",
         caps.arch,

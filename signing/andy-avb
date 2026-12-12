@@ -244,7 +244,7 @@ def cmd_compose(
 
         # 3. Re-attach every chain partition: keep stock public keys for vendor/recovery,
         #    and substitute our own public key for `vbmeta_system` when provided.
-        #    Rollback-index hygiene (omamobile pattern):
+        #    Rollback-index hygiene:
         #    - Never allocate duplicate rollback_index_locations across chain partitions.
         #    - Never raise top-level vbmeta rollback_index above stock (preserves A/B stock rollback).
         #    - Verify custom vbmeta_system rollback_index >= stock vbmeta_system floor.

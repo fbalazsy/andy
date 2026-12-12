@@ -7,7 +7,7 @@ support_tier = "tier-s"            # tier-s (avb_custom_key relock) | tier-a (un
 
 [profile]
 # `generic` = pure WM/DE-agnostic substrate (~/.config/andy/session.conf: sway, phosh, plasma-mobile, niri, hyprland)
-# External profile packages (such as `omamobile` -> `/etc/andy/profiles/omamobile/`) set their profile name here.
+# External profile packages (`/etc/andy/profiles/<name>/`) set their profile name here.
 andy_profile = "generic"
 
 [apps]

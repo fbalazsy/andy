@@ -21,7 +21,11 @@ android_app {
         "privapp_whitelist_org.andy.surface",
     ],
     optimize: {
-        enabled: false,
+        enabled: true,
+        shrink: true,
+        optimize: true,
+        obfuscate: false,
+        proguard_flags_files: ["proguard.flags"],
     },
 }
 

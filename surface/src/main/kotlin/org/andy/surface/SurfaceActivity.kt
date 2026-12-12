@@ -80,6 +80,8 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         private const val SESSION_PROGRAM = "/usr/local/bin/andy-session"
         private const val DEFAULT_TARGET_FRAME_NS = 8_333_333L // 120 Hz
         private const val VSYNC_COAST_NS = 250_000_000L // Keep 120 Hz Choreographer armed 250 ms across touch/flings, then idle to 1 Hz LTPO
+        private const val IDLE_REFRESH_HZ = 60f
+        private const val IDLE_REFRESH_DROP_MS = 2_500L
         private const val MSG_REGISTER_LAUNCHER = 1
         private const val MSG_LAUNCH_INTENT = 2
         private const val MSG_SET_DISPLAY_TRANSFORM = 3
@@ -202,6 +204,14 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     private var physWidth: Int = 1080
     private var physHeight: Int = 2412
     private var refreshRateMhz: Int = 120_000
+    private var peakRefreshHz: Float = 120f
+    @Volatile private var displayInIdleRefresh: Boolean = false
+    private val idleRefreshDropRunnable = Runnable {
+        if (isResumed && peakRefreshHz > 65f && !displayInIdleRefresh) {
+            displayInIdleRefresh = true
+            applySurfaceRefreshRate(surfaceView.holder.surface, IDLE_REFRESH_HZ)
+        }
+    }
     private var logicalScale: Float = 2.25f
     private var cutoutTopPx: Int = 0
 
@@ -360,7 +370,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         val pm = getSystemService(PowerManager::class.java)
         val turningScreenOff = pm != null && !pm.isInteractive
         if (turningScreenOff) {
-            // Keep VSYNC briefly alive while ACTION_SCREEN_OFF lets omamobile-shell commit its
+            // Keep VSYNC briefly alive while ACTION_SCREEN_OFF lets the session shell commit its
             // ext-session-lock-v1 lockscreen frame before cgroup freeze.
             screenOffLocking.set(true)
         } else {
@@ -374,6 +384,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         }
         closeAdpfSession()
         setFocus(false)
+        mainHandler.removeCallbacks(idleRefreshDropRunnable)
         super.onPause()
     }
 
@@ -623,6 +634,11 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         if (handle == 0L) return
 
         val actionMasked = event.actionMasked
+        if (actionMasked == MotionEvent.ACTION_DOWN || actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            boostDisplayRefresh()
+        } else if (actionMasked == MotionEvent.ACTION_UP || actionMasked == MotionEvent.ACTION_CANCEL) {
+            scheduleIdleRefreshDrop()
+        }
         var count = 0
 
         when (actionMasked) {
@@ -728,7 +744,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
             val sbm = getSystemService("statusbar") ?: return
             // StatusBarManager @SystemApi disable() / disable2() flags hold a persistent IBinder token
             // owned by this privileged platform Activity so SystemUI NEVER pulls down Android's
-            // notification shade or status bar when swiping from the top edge of omamobile.
+            // notification shade or status bar when swiping from the top edge of the Wayland session.
             val flags1 = if (disabled) {
                 0x00010000 or // DISABLE_EXPAND
                     0x00020000 or // DISABLE_NOTIFICATION_ICONS
@@ -795,9 +811,30 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         }
     }
 
+    private fun boostDisplayRefresh() {
+        mainHandler.removeCallbacks(idleRefreshDropRunnable)
+        if (displayInIdleRefresh) {
+            displayInIdleRefresh = false
+            applySurfaceRefreshRate(surfaceView.holder.surface, peakRefreshHz)
+        }
+        scheduleIdleRefreshDrop()
+    }
+
+    private fun scheduleIdleRefreshDrop() {
+        if (peakRefreshHz <= 65f) return
+        mainHandler.removeCallbacks(idleRefreshDropRunnable)
+        mainHandler.postDelayed(idleRefreshDropRunnable, IDLE_REFRESH_DROP_MS)
+    }
+
     private fun applyHighRefreshSurfaceRate(surface: Surface) {
+        displayInIdleRefresh = false
+        applySurfaceRefreshRate(surface, peakRefreshHz)
+        scheduleIdleRefreshDrop()
+    }
+
+    private fun applySurfaceRefreshRate(surface: Surface, hz: Float) {
         if (!surface.isValid) return
-        val targetHz = (refreshRateMhz.toFloat() / 1000f).coerceAtLeast(60f)
+        val targetHz = hz.coerceAtLeast(60f)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 surface.setFrameRate(
@@ -807,6 +844,16 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
                 )
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 surface.setFrameRate(targetHz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
+        }
+        runCatching {
+            val attrs = window.attributes
+            if (attrs.preferredDisplayModeId != 0 || attrs.preferredRefreshRate != targetHz) {
+                // Leave preferredDisplayModeId=0 so DisplayModeDirector allows seamless VRR drops
+                // between peak (e.g. 120 Hz) and idle (60 Hz) without locking the panel permanently.
+                attrs.preferredDisplayModeId = 0
+                attrs.preferredRefreshRate = targetHz
+                window.attributes = attrs
             }
         }
     }
@@ -829,12 +876,14 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
                 ?: displayRef.mode
             val hz = peakMode.refreshRate
             if (hz > 0f) {
+                peakRefreshHz = hz.coerceAtLeast(60f)
                 refreshRateMhz = (hz * 1000f).roundToInt()
             }
+            val targetHz = if (displayInIdleRefresh && peakRefreshHz > 65f) IDLE_REFRESH_HZ else peakRefreshHz
             val attrs = window.attributes
-            if (attrs.preferredDisplayModeId != peakMode.modeId || attrs.preferredRefreshRate != hz) {
-                attrs.preferredDisplayModeId = peakMode.modeId
-                attrs.preferredRefreshRate = hz
+            if (attrs.preferredDisplayModeId != 0 || attrs.preferredRefreshRate != targetHz) {
+                attrs.preferredDisplayModeId = 0
+                attrs.preferredRefreshRate = targetHz
                 window.attributes = attrs
             }
         }
@@ -946,8 +995,10 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
                     socket.connect(LocalSocketAddress(SUPERVISOR_SOCKET_PATH, LocalSocketAddress.Namespace.FILESYSTEM))
                     socket.soTimeout = SUPERVISOR_TIMEOUT_MS
                     val out = socket.outputStream
-                    out.write(JSONObject().put("method", method).put("parameters", parameters).toString().toByteArray(Charsets.UTF_8))
-                    out.write(0)
+                    val payload = JSONObject().put("method", method).put("parameters", parameters).toString().toByteArray(Charsets.UTF_8)
+                    val frame = ByteArray(payload.size + 1)
+                    System.arraycopy(payload, 0, frame, 0, payload.size)
+                    out.write(frame)
                     out.flush()
                     val reply = readVarlinkMessage(socket.inputStream) ?: throw IOException("connection closed")
                     if (reply.has("error")) {
@@ -969,15 +1020,40 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     }
 
     private fun readVarlinkMessage(input: InputStream): JSONObject? {
-        val buf = ByteArrayOutputStream()
+        val chunk = ByteArray(4096)
+        var accum: ByteArrayOutputStream? = null
         while (true) {
-            val b = input.read()
-            if (b < 0) return null
-            if (b == 0) break
-            if (buf.size() >= MAX_REPLY_BYTES) throw IOException("reply exceeds $MAX_REPLY_BYTES bytes")
-            buf.write(b)
+            val n = input.read(chunk)
+            if (n < 0) {
+                if (accum != null && accum.size() > 0) {
+                    throw IOException("truncated reply")
+                }
+                return null
+            }
+            var nul = -1
+            for (i in 0 until n) {
+                if (chunk[i] == 0.toByte()) {
+                    nul = i
+                    break
+                }
+            }
+            if (nul >= 0) {
+                val json = if (accum == null) {
+                    if (nul > MAX_REPLY_BYTES) throw IOException("reply exceeds $MAX_REPLY_BYTES bytes")
+                    String(chunk, 0, nul, Charsets.UTF_8)
+                } else {
+                    if (accum.size() + nul > MAX_REPLY_BYTES) throw IOException("reply exceeds $MAX_REPLY_BYTES bytes")
+                    if (nul > 0) accum.write(chunk, 0, nul)
+                    accum.toString(Charsets.UTF_8.name())
+                }
+                return JSONObject(json)
+            }
+            if (n > 0) {
+                val out = accum ?: ByteArrayOutputStream(minOf(MAX_REPLY_BYTES, maxOf(n * 2, 1024))).also { accum = it }
+                if (out.size() + n > MAX_REPLY_BYTES) throw IOException("reply exceeds $MAX_REPLY_BYTES bytes")
+                out.write(chunk, 0, n)
+            }
         }
-        return JSONObject(buf.toString(Charsets.UTF_8.name()))
     }
 
     // Native JNI interface implemented in jni/surface_jni.cpp

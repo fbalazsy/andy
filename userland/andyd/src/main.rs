@@ -4,8 +4,10 @@ use std::process::ExitCode;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let mut cfg = AndydConfig::default_local("andy-phone");
-    if let Ok(addr) = std::env::var("ANDYD_MESH_BIND") {
-        cfg.mesh_bind_addr = addr;
+    if let Ok(addr) = std::env::var("ANDY_MESH_BIND").or_else(|_| std::env::var("ANDYD_MESH_BIND")) {
+        if !addr.is_empty() {
+            cfg.mesh_bind_addr = Some(addr);
+        }
     }
     if let Ok(sock) = std::env::var("ANDY_FRAMEWORK_SOCKET") {
         cfg.framework_socket = sock.into();
@@ -19,10 +21,14 @@ async fn main() -> ExitCode {
         }
     };
 
+    let mesh_label = handle
+        .mesh_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_else(|| "disabled".into());
     println!(
         "andyd {} running (single-process merged daemon, mesh={})",
         env!("CARGO_PKG_VERSION"),
-        handle.mesh_addr()
+        mesh_label
     );
     let _ = tokio::signal::ctrl_c().await;
     handle.stop().await;

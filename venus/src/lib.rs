@@ -12,7 +12,7 @@
 //!    `virtio-fs` + `AF_VSOCK`) and bridges `/run/andy/{org.andy.Framework,org.andy.Supervisor,camera.sock,wayland-0}`
 //!    across the hypervisor boundary with live 4 KiB page-diffing `MAP_SHARED` `memfd` +
 //!    `SCM_RIGHTS` file-descriptor virtualization so `andyd`, `andy`, `PipeWire`,
-//!    `PipelineHandlerAndy` (`libcamera`), and unmodified `omamobile` (`omacam`, `omamobile-shell`)
+//!    `PipelineHandlerAndy` (`libcamera`), and standard Wayland compositors/clients
 //!    run identically inside pKVM as inside `CLONE_NEWNS`.
 
 #![allow(clippy::undocumented_unsafe_blocks)]

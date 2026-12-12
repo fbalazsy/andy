@@ -33,7 +33,7 @@ index 0000000..9e31ccc
 + * PipelineHandlerAndy — mobile-agnostic Android Camera2 -> libcamera bridge
 + * for `andy` Linux containers (`/run/andy/org.andy.Framework`).
 + *
-+ * Allows unmodified upstream libcamera clients (`omacam`, `pipewire-libcamera`,
++ * Allows unmodified upstream libcamera clients (`pipewire-libcamera`,
 + * `cam`, `qcam`, WebRTC browsers) to enumerate and stream physical phone cameras
 + * (Main, Ultrawide, Telephoto, Front) backed by Android's hardware Camera2 ISP.
 + */
@@ -702,7 +702,7 @@ index 0000000..9e31ccc
 +			cfg.bufferCount = bufCount;
 +			cfg.colorSpace = ColorSpace::Srgb;
 +			config->addConfiguration(cfg);
-+			/* One processed stream per configuration (matches omamobile simple ISP contract). */
++			/* One processed stream per configuration (matches simple ISP contract). */
 +			break;
 +		}
 +
@@ -929,7 +929,7 @@ index 0000000..9e31ccc
 +				}
 +			}
 +
-+			/* Populate standard libcamera properties for omacam & pipewire-libcamera. */
++			/* Populate standard libcamera properties for libcamera clients & pipewire-libcamera. */
 +			data->properties_.set(properties::Model, data->model_);
 +			int32_t loc = properties::CameraLocationBack;
 +			if (data->facing_ == "front")

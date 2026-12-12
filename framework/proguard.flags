@@ -1,0 +1,29 @@
+# R8 optimization & shrinking rules for AndyFramework (obfuscate: false).
+-keepattributes SourceFile,LineNumberTable
+
+# Manifest entrypoints (Activities, Services, BroadcastReceivers, ContentProviders).
+-keep public class * extends android.app.Activity
+-keep public class * extends android.app.Service
+-keep public class * extends android.content.BroadcastReceiver
+-keep public class * extends android.content.ContentProvider
+
+# Explicit manifest component classes.
+-keep class org.andy.framework.service.AndyFrameworkService { *; }
+-keep class org.andy.framework.service.AndyImeBridgeService { *; }
+-keep class org.andy.framework.service.AndyNotificationListenerService { *; }
+-keep class org.andy.framework.service.AndyInCallService { *; }
+-keep class org.andy.framework.service.AndyRespondViaMessageService { *; }
+-keep class org.andy.framework.service.AndyDialerActivity { *; }
+-keep class org.andy.framework.service.AndySmsActivity { *; }
+-keep class org.andy.framework.service.AndySmsDeliverReceiver { *; }
+-keep class org.andy.framework.service.AndyMmsDeliverReceiver { *; }
+-keep class org.andy.framework.service.BootReceiver { *; }
+-keep class org.andy.framework.ui.BiometricConfirmActivity { *; }
+
+# JNI classes and native methods (libandy_vd_dmabuf.so).
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+-keep class org.andy.framework.service.AndyDmabufBridge {
+    *;
+}

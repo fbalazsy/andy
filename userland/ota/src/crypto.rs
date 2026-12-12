@@ -1,4 +1,4 @@
-//! Ed25519 and ECDSA P-256 signing & verification for `omandy` OTA manifests.
+//! Ed25519 and ECDSA P-256 signing & verification for `andy` OTA manifests.
 //! Never references production `keys/` implicitly; callers pass explicit ephemeral/configured keys.
 
 use crate::manifest::{OtaManifest, SignedOtaBundle};
@@ -106,7 +106,7 @@ impl OtaVerifyingKey {
 }
 
 fn signing_payload(manifest: &OtaManifest) -> Vec<u8> {
-    let mut out = b"omandy-ota-v1\n".to_vec();
+    let mut out = b"andy-ota-v1\n".to_vec();
     out.extend_from_slice(&manifest.canonical_bytes());
     out
 }

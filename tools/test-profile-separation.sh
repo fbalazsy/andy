@@ -5,16 +5,25 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# 1. Core `andy` driver files must never hardcode desktop-profile or QML shell hooks
-for core_file in \
-    "$REPO_ROOT/supervisor/src/supervisor.rs" \
-    "$REPO_ROOT/session/andy-session.sh" \
-    "$REPO_ROOT/supervisor/gpu/kgsl_egl_shim.c"; do
-    if grep -n -iE "omamobile|omandy|omarchy-shell|omarchy-lock-password|omarchy-brightness|Launcher\.qml|LockView\.qml|squeekboard" "$core_file"; then
-        echo "FAIL: profile-specific coupling leaked into andy core file: $core_file" >&2
-        exit 1
+# 1. Core `andy` repository code/config files must never hardcode desktop-profile or QML shell hooks
+FORBIDDEN_PATTERN='omamobile|omandy|omarchy-shell|omarchy-lock-password|omarchy-brightness|omacam|Launcher\.qml|LockView\.qml|squeekboard'
+leaks=0
+while IFS= read -r -d '' rel; do
+    case "$rel" in
+        README.md|spec/naming.yaml|docs/spec/naming.rst|tools/test-profile-separation.sh|assets/*|surface/protocols/*)
+            continue
+            ;;
+    esac
+    path="$REPO_ROOT/$rel"
+    [[ -f "$path" ]] || continue
+    if grep -n -I -iE "$FORBIDDEN_PATTERN" "$path"; then
+        echo "FAIL: profile-specific coupling leaked into andy file: $rel" >&2
+        leaks=1
     fi
-done
+done < <(git -C "$REPO_ROOT" ls-files -z)
+if [[ "$leaks" -ne 0 ]]; then
+    exit 1
+fi
 
 # 2. Ensure no desktop profile directory exists inside the `andy` driver repository
 if [[ -d "$REPO_ROOT/profiles" ]]; then

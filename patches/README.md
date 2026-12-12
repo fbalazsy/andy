@@ -10,7 +10,7 @@ kernels:
 - `libcamera/0001-pipeline-andy-camera2-bridge.patch` — adds
   `PipelineHandlerAndy` to `libcamera`, bridging physical Android Camera2
   sensors (`/run/andy/camera.sock` + `MAP_SHARED` `memfd` ring) to standard
-  `libcamera` applications (`omacam`, PipeWire, WebRTC).
+  `libcamera` applications (`cam`, `qcam`, PipeWire, WebRTC).
 - `mesa/0001-venus-wsi-low-latency-vtest.patch` — adds `ANDY_WSI_SAME_GPU`
   override in Wayland WSI (avoiding redundant 10 MB PRIME linear blits on
   vtest/non-DRM hosts where `fd == -1`), caps `vn_relax()` backoff at `50 µs`,

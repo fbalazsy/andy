@@ -3,7 +3,7 @@
 //!
 //! Makes an Android 16/17 AVF / pKVM Linux VM look 100% identical to `CLONE_NEWNS` from
 //! the perspective of `andyd`, `andy`, `PipeWire`, `PipelineHandlerAndy` (`libcamera`),
-//! `omacam`, and Wayland clients/compositors (`wayland-0`).
+//! Wayland compositors (`wayland-0`), and desktop/mobile applications.
 
 use crate::venus_gate::{peer_uid, recv_msg_with_fds, send_all_with_fds};
 use std::collections::{HashMap, HashSet};

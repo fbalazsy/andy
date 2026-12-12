@@ -5,6 +5,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.util.Log
 import java.io.IOException
+import org.andy.framework.varlink.VarlinkReader
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -38,8 +39,8 @@ class SupervisorClient(
                 LocalSocket(LocalSocket.SOCKET_STREAM).use { s ->
                     s.connect(LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM))
                     s.soTimeout = timeoutMillis
-                    VarlinkWire.write(s.outputStream, JSONObject().put("method", method).put("parameters", parameters))
-                    val reply = VarlinkWire.read(s.inputStream) ?: throw IOException("connection closed")
+                    VarlinkReader.write(s.outputStream, JSONObject().put("method", method).put("parameters", parameters))
+                    val reply = VarlinkReader(s.inputStream).read() ?: throw IOException("connection closed")
                     return if (reply.has("error")) {
                         Log.w(TAG, "$method: ${reply.getString("error")} ${reply.optJSONObject("parameters") ?: ""}")
                         false

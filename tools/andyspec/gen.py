@@ -617,12 +617,83 @@ KOTLIN_RUNTIME = r'''// HDR
 package org.andy.framework.varlink
 
 import android.net.LocalSocket
-import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
+
+/**
+ * Chunked Varlink wire framing: NUL-terminated UTF-8 JSON objects over a stream socket.
+ * Reads in 8 KiB chunks and preserves leftover bytes across pipelined/sequential messages.
+ */
+class VarlinkReader(
+    private val input: InputStream,
+    private val maxBytes: Int = MAX_MESSAGE,
+) {
+    private val chunk = ByteArray(8192)
+    private var pos = 0
+    private var limit = 0
+
+    /** Reads one NUL-terminated JSON object; returns null at clean EOF before any bytes. */
+    fun read(): JSONObject? {
+        var accum: ByteArrayOutputStream? = null
+        while (true) {
+            if (pos >= limit) {
+                val n = input.read(chunk)
+                if (n < 0) {
+                    if (accum != null && accum.size() > 0) {
+                        throw IOException("truncated varlink message at EOF")
+                    }
+                    return null
+                }
+                pos = 0
+                limit = n
+            }
+            var nul = -1
+            for (i in pos until limit) {
+                if (chunk[i] == 0.toByte()) {
+                    nul = i
+                    break
+                }
+            }
+            if (nul >= 0) {
+                val segLen = nul - pos
+                val json = if (accum == null) {
+                    if (segLen > maxBytes) throw IOException("varlink message exceeds $maxBytes bytes")
+                    String(chunk, pos, segLen, Charsets.UTF_8)
+                } else {
+                    if (accum.size() + segLen > maxBytes) throw IOException("varlink message exceeds $maxBytes bytes")
+                    if (segLen > 0) accum.write(chunk, pos, segLen)
+                    accum.toString(Charsets.UTF_8.name())
+                }
+                pos = nul + 1
+                return JSONObject(json)
+            }
+            val avail = limit - pos
+            if (avail > 0) {
+                val out = accum ?: ByteArrayOutputStream(minOf(maxBytes, maxOf(avail * 2, 1024))).also { accum = it }
+                if (out.size() + avail > maxBytes) throw IOException("varlink message exceeds $maxBytes bytes")
+                out.write(chunk, pos, avail)
+            }
+            pos = limit
+        }
+    }
+
+    companion object {
+        const val MAX_MESSAGE = 1 shl 20
+
+        fun write(out: OutputStream, msg: JSONObject) {
+            val payload = msg.toString().toByteArray(Charsets.UTF_8)
+            val frame = ByteArray(payload.size + 1)
+            System.arraycopy(payload, 0, frame, 0, payload.size)
+            out.write(frame)
+            out.flush()
+        }
+    }
+}
 
 /** A Varlink error reply. */
 class VarlinkError(val error: String, val parameters: JSONObject = JSONObject()) : Exception(error) {
@@ -672,7 +743,7 @@ class VarlinkServer(private val policy: ServerPolicy, services: Services) {
 
     private fun connection(socket: LocalSocket) = socket.use { s ->
         val cred = s.peerCredentials
-        val input = BufferedInputStream(s.inputStream)
+        val reader = VarlinkReader(s.inputStream)
         val out = s.outputStream
         if (!policy.peerAllowed(cred.uid)) {
             send(out, JSONObject().put("error", "org.andy.Framework.PermissionDenied")
@@ -680,7 +751,13 @@ class VarlinkServer(private val policy: ServerPolicy, services: Services) {
             return@use
         }
         while (true) {
-            val msg = read(input) ?: break
+            val msg = try {
+                reader.read()
+            } catch (_: IOException) {
+                break
+            } catch (_: org.json.JSONException) {
+                break
+            } ?: break
             val method = msg.optString("method")
             val params = msg.optJSONObject("parameters") ?: JSONObject()
             val more = msg.optBoolean("more", false)
@@ -736,24 +813,11 @@ class VarlinkServer(private val policy: ServerPolicy, services: Services) {
         FrameworkIdl.InterfaceInfo(d.name, d.version.toLong(), d.methods.filterValues { it == "implemented" }.keys.sorted())
     }
 
-    private fun read(input: BufferedInputStream): JSONObject? {
-        val buf = ByteArrayOutputStream()
-        while (true) {
-            val b = input.read()
-            if (b < 0) return null
-            if (b == 0) break
-            buf.write(b)
-        }
-        return JSONObject(buf.toString(Charsets.UTF_8.name()))
-    }
-
     @Synchronized
     private fun send(out: OutputStream, msg: JSONObject, ok: Boolean): Boolean = try {
-        out.write(msg.toString().toByteArray(Charsets.UTF_8))
-        out.write(0)
-        out.flush()
+        VarlinkReader.write(out, msg)
         ok
-    } catch (e: java.io.IOException) {
+    } catch (e: IOException) {
         false
     }
 }

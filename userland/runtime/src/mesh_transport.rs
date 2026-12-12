@@ -1,6 +1,6 @@
 //! OPT-H: Live Ed25519-Authenticated Async Mesh Transport (`andy-mesh`).
 //!
-//! Interconnects ANY paired Omarchy desktops/laptops and `andy` phones over low-latency
+//! Interconnects ANY paired Linux desktops/laptops and `andy` phones over low-latency
 //! `TCP_NODELAY`/`TCP_QUICKACK`/`SO_PRIORITY=6` sockets with mutual Ed25519 challenge-response
 //! authentication, live capability sync, vector-clock clipboard gossip (`EXTRA_IS_SENSITIVE`
 //! hard-blocked), and sub-millisecond workload routing.
@@ -317,7 +317,7 @@ async fn handle_peer_conn(
     Ok(())
 }
 
-/// Authenticated persistent low-latency client to any paired `andy` / Omarchy peer.
+/// Authenticated persistent low-latency client to any paired `andy` peer.
 pub struct MeshPeerClient {
     stream: TcpStream,
     pub server_manifest: PeerNodeManifest,

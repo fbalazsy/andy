@@ -36,6 +36,35 @@ impl Challenge {
             self.nonce, self.service, self.payload_sha256, self.expires_at_epoch_sec
         )
     }
+
+    /// Parses an encoded `andy-auth/1|<nonce>|<service>|<payload sha256>|<expiry>` string.
+    pub fn decode(encoded: &str) -> Result<Self, String> {
+        let mut parts = encoded.trim().split('|');
+        let (Some(ver), Some(nonce), Some(service), Some(payload_sha256), Some(exp_s)) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            return Err("invalid challenge format (expected 5 '|'-separated fields)".into());
+        };
+        if parts.next().is_some() {
+            return Err("invalid challenge format (trailing fields)".into());
+        }
+        if ver != CHALLENGE_VERSION {
+            return Err(format!("unsupported challenge version '{ver}'"));
+        }
+        let expires_at_epoch_sec = exp_s
+            .parse::<i64>()
+            .map_err(|e| format!("invalid challenge expiry '{exp_s}': {e}"))?;
+        Ok(Self {
+            nonce: nonce.to_string(),
+            service: service.to_string(),
+            payload_sha256: payload_sha256.to_string(),
+            expires_at_epoch_sec,
+        })
+    }
 }
 
 /// Lower-case hex SHA-256 of UTF-8 input.

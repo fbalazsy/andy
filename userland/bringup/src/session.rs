@@ -19,8 +19,8 @@ pub enum BringupProfile {
     /// Ricing- and WM/DE-agnostic core substrate (`andy` default).
     #[default]
     Generic,
-    /// Optional Omarchy-styled profile (`omandy` ricing layer).
-    Omandy,
+    /// Direct Wayland compositor session profile using `$HOME/.config/andy`.
+    Desktop,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,12 +64,11 @@ impl SessionBringupConfig {
         let mcp_socket = runtime_dir.join("org.andy.Framework");
         let home = std::env::var("HOME").unwrap_or_else(|_| "/home/andy".into());
         let config_dir = match profile {
-            BringupProfile::Generic => PathBuf::from(home).join(".config/andy"),
-            BringupProfile::Omandy => PathBuf::from(home).join(".config/andy"),
+            BringupProfile::Generic | BringupProfile::Desktop => PathBuf::from(home).join(".config/andy"),
         };
         let session_cmd = match profile {
             BringupProfile::Generic => vec!["/usr/local/bin/andy-session".into()],
-            BringupProfile::Omandy => vec![
+            BringupProfile::Desktop => vec![
                 "Hyprland".into(),
                 "-c".into(),
                 config_dir.join("hyprland.conf").display().to_string(),

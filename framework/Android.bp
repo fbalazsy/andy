@@ -12,7 +12,11 @@ android_app {
     compile_multilib: "64",
     certificate: "platform",
     optimize: {
-        enabled: false,
+        enabled: true,
+        shrink: true,
+        optimize: true,
+        obfuscate: false,
+        proguard_flags_files: ["proguard.flags"],
     },
     jni_libs: [
         "libandy_vd_dmabuf",

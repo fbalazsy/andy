@@ -1,0 +1,17 @@
+# R8 optimization & shrinking rules for AndySurface (obfuscate: false).
+-keepattributes SourceFile,LineNumberTable
+
+# Manifest entrypoints.
+-keep public class * extends android.app.Activity
+-keep public class * extends android.app.Service
+-keep public class * extends android.content.BroadcastReceiver
+
+# JNI entrypoint class, native methods, and C++ -> Kotlin callbacks (libandy_surface.so).
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+-keep class org.andy.surface.SurfaceActivity {
+    public void onNativeFrameRequested();
+    public void onNativeAllClientsDisconnected();
+    native <methods>;
+}

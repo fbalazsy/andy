@@ -59,6 +59,10 @@ impl TeeApprovalVerifier {
         Ok(Self { verifying_key, spki_b64: BASE64.encode(der.as_bytes()), consumed: Mutex::new(HashSet::new()) })
     }
 
+    pub fn spki_b64(&self) -> &str {
+        &self.spki_b64
+    }
+
     /// Loads a SubjectPublicKeyInfo P-256 key, PEM or Base64 DER.
     pub fn from_spki_pem_or_b64(input: &str) -> Result<Self, ApprovalError> {
         let trimmed = input.trim();

@@ -60,7 +60,7 @@ fn phone_agnostic_cpu_topology_classifies_any_soc_without_hardcoding() {
     assert_eq!(CpuTopology::format_cpuset(&elite.efficiency_cpus), "0-5");
     assert_eq!(CpuTopology::format_cpuset(&elite.prime_cpus), "6-7");
 
-    // 3. Phone-agnostic display scaling (omamobile-independent)
+    // 3. Phone-agnostic display scaling (compositor-independent)
     let d1 = compute_optimal_display_scale(1080, 2412, 394, false);
     assert_eq!(d1.scale, 2.25);
     let d_4k = compute_optimal_display_scale(3840, 2160, 163, true);
@@ -187,7 +187,7 @@ fn live_linux_syscalls_sched_ioprio_thp_fadvise_netlink_and_tcp_tuning() {
 }
 
 #[test]
-fn seamless_n_device_omarchy_omandy_mesh_and_pocket_pc_usbc_bt_hid() {
+fn seamless_n_device_andy_mesh_and_pocket_pc_usbc_bt_hid() {
     let phone = PeerNodeManifest {
         node_id: "phone-a".into(),
         role: DeviceRole::Phone,
@@ -394,15 +394,15 @@ fn live_kernel_power_sealed_memfd_copy_file_range_so_peercred_and_ricing_agnosti
     let cred = get_unix_peer_cred(s1.as_raw_fd()).expect("live SO_PEERCRED");
     assert_eq!(cred.pid, std::process::id() as i32);
 
-    // 4. Ricing-agnostic ThemeTokens (Omarchy colors.toml adapter + XDG Portal adapter)
-    let omarchy_toml = r##"
+    // 4. Ricing-agnostic ThemeTokens (TOML palette adapter + XDG Portal adapter)
+    let palette_toml = r##"
         background = "#1a1b26"
         foreground = "#c0caf5"
         accent = "#7aa2f7"
         color1 = "#f7768e"
         color2 = "#9ece6a"
     "##;
-    let t_om = ThemeTokens::from_omarchy_colors_toml("tokyo-night", omarchy_toml);
+    let t_om = ThemeTokens::from_omarchy_colors_toml("tokyo-night", palette_toml);
     assert_eq!(t_om.mode, ColorMode::Dark);
     assert_eq!(t_om.accent, "#7aa2f7");
 

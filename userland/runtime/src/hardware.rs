@@ -1,5 +1,5 @@
 //! 100% phone-agnostic runtime hardware, SoC topology, GPU, VM, and display auto-discovery.
-//! Never hardcodes device codenames, core indices, GPU paths, or `omamobile` 480px layouts.
+//! Never hardcodes device codenames, core indices, GPU paths, or fixed 480px layouts.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -258,7 +258,7 @@ impl HardwareCapabilities {
     }
 }
 
-/// Phone-agnostic Wayland display scaling (replaces hardcoded `omamobile` 480px assumptions).
+/// Phone-agnostic Wayland display scaling (replaces fixed-width mobile layout assumptions).
 /// Computes a crisp quarter-step fractional scale (e.g. `1.0`, `1.5`, `2.0`, `2.25`, `2.5`, `3.0`)
 /// targeting ~160-185 logical DPI on handheld panels and `1.0` on desktop/external 4K monitors.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

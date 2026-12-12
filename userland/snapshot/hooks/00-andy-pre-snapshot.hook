@@ -6,7 +6,7 @@ Type = Package
 Target = *
 
 [Action]
-Description = Creating pre-pacman omandy Arch rootfs snapshot for 1-click rollback...
+Description = Creating pre-pacman andy Arch rootfs snapshot for 1-click rollback...
 When = PreTransaction
-Exec = /usr/local/bin/omandy-snapshot create --label pre-pacman --backend hardlink
-Depends = omandy-snapshot
+Exec = /usr/local/bin/andy-snapshot create --label pre-pacman --backend hardlink
+Depends = andy-snapshot

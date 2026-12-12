@@ -3,8 +3,8 @@
 //
 // Part of the DE/WM-agnostic `andy` core layer (`supervisor/pam/pam_andy.c`).
 //
-// Used by `/etc/pam.d/andy-auth` (and any profile lockscreen stack such as `swaylock`,
-// `hyprlock`, `kscreenlocker`, or `omandy`'s `/etc/pam.d/omarchy-lock-password`) so PAM
+// Used by `/etc/pam.d/andy-auth` (and any Wayland lockscreen stack such as `swaylock`,
+// `hyprlock`, `kscreenlocker`, or `gtklock`) so PAM
 // authenticates directly in-process without spawning SUID `unix_chkpwd` or `pam_exec`
 // subprocesses (both incompatible with Android `MS_NOSUID` + `PR_SET_NO_NEW_PRIVS` containers).
 //

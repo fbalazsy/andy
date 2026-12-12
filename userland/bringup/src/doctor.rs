@@ -88,7 +88,7 @@ pub fn run_bringup_doctor() -> BringupDoctorReport {
             .unwrap_or_else(|| "not running yet (expected on Android host)".into()),
     });
 
-    let wl = ["/run/andy/wayland-0", "/run/omandy/wayland-0"]
+    let wl = ["/run/andy/wayland-0"]
         .into_iter()
         .find(|p| Path::new(p).exists());
     checks.push(CheckItem {
@@ -96,7 +96,7 @@ pub fn run_bringup_doctor() -> BringupDoctorReport {
         ok: wl.is_some(),
         detail: wl
             .map(|p| format!("live at {p}"))
-            .unwrap_or_else(|| "not running yet (SurfaceHost / andy-wayhost)".into()),
+            .unwrap_or_else(|| "not running yet (AndySurface)".into()),
     });
 
     // 4. Essential lightweight binaries (zero Python required!)

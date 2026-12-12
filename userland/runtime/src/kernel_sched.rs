@@ -2,7 +2,7 @@
 //! `SYS_ioprio_set`, `sched_setaffinity`) bound dynamically to auto-discovered `CpuTopology`.
 //!
 //! Designed for Qualcomm WALT + Linux 5.10+ EAS (`CONFIG_UCLAMP_TASK=y`, `CONFIG_PREEMPT=y`)
-//! on ANY ARM64 Android phone or Omarchy desktop — zero hardcoded core numbers.
+//! on ANY ARM64 Android phone or Linux desktop — zero hardcoded core numbers.
 
 use crate::hardware::CpuTopology;
 use serde::{Deserialize, Serialize};
@@ -50,7 +50,7 @@ const _: () = assert!(mem::size_of::<SchedAttr>() == 56);
 pub enum ThreadRole {
     /// 240 Hz touch/input thread: RT priority + high uclamp floor on performance/prime cores.
     TouchInputRt,
-    /// Wayland compositor main loop (Hyprland / SurfaceHost VSYNC): high uclamp floor, RT I/O.
+    /// Wayland compositor main loop (AndySurface VSYNC): high uclamp floor, RT I/O.
     CompositorCritical,
     /// PipeWire audio / Camera2 bridge: low-latency RT slice.
     MediaPipelineRt,

@@ -1,7 +1,7 @@
 //! Pure-Rust Android Sparse Image (`0xED26FF3A`) unsparser & Multi-Partition DSU
 //! (Dynamic System Updates) Dual-Boot Packager (`andy dsu`).
 //!
-//! Enables safe dual-boot of `omandy` (`system.img` + `system_ext.img` + `product.img`)
+//! Enables safe dual-boot of `andy` (`system.img` + `system_ext.img` + `product.img`)
 //! alongside stock Android OS using Android's native `gsid` with:
 //! - Isolated `userdata_gsi.img` (stock `/data` untouched!)
 //! - Zero overwriting of `super` dynamic partitions
@@ -255,13 +255,13 @@ pub fn prepare_dsu_dualboot_package(
     }
 
     // Build uncompressed stored ZIP (ZIP_STORED) for maximum DSU install speed & zero external `zip` dep!
-    let dsu_zip_path = output_dir.join("omandy-dsu.zip");
+    let dsu_zip_path = output_dir.join("andy-dsu.zip");
     write_stored_zip(&dsu_zip_path, &entries)?;
 
     let isolated_userdata_bytes = userdata_gb.clamp(4, 64) * 1024 * 1024 * 1024;
     let required_free_data_bytes = total_sys + isolated_userdata_bytes + (2 * 1024 * 1024 * 1024);
 
-    let remote_zip = "/storage/emulated/0/Download/omandy-dsu.zip";
+    let remote_zip = "/storage/emulated/0/Download/andy-dsu.zip";
     let adb_install_commands = vec![
         format!("adb push {} {remote_zip}", dsu_zip_path.display()),
         format!(

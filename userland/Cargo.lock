@@ -36,23 +36,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "andy-cam"
-version = "0.5.0"
-dependencies = [
- "libc",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "andy-cli"
 version = "0.5.0"
 dependencies = [
  "andy-bringup",
  "andy-display",
  "andy-kernel",
+ "andy-ota",
  "andy-share",
+ "andy-snap",
+ "andy-tee",
  "andyd",
  "futures-lite",
  "hex",

@@ -41,7 +41,7 @@ install -d \
 # 1. Unified multicall binary + WM/DE-agnostic applet symlinks
 install -m 0755 "$ANDY_BIN" "$TARGET_ROOT/usr/local/bin/andy"
 install -m 0755 "$REPO_ROOT/session/andy-session.sh" "$TARGET_ROOT/usr/local/bin/andy-session"
-for applet in andyd brightnessctl andy-dsu andy-activate andy-doctor andy-kernel andy-share andy-display andy-theme; do
+for applet in andyd brightnessctl andy-dsu andy-activate andy-doctor andy-kernel andy-share andy-display andy-theme andy-snapshot andy-ota andy-auth andy-tee; do
   ln -sfn andy "$TARGET_ROOT/usr/local/bin/$applet"
 done
 

@@ -47,7 +47,7 @@ impl Tier2OtaApproval {
         expires_at_epoch_sec: i64,
     ) -> Vec<u8> {
         format!(
-            "omandy-tier2|{}|phone.ota.apply|{}|{}|{}",
+            "andy-tier2|{}|org.andy.System.ApplyOta|{}|{}|{}",
             challenge_id,
             manifest_sha256,
             target_slot.suffix(),

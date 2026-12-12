@@ -7,11 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DeviceRole {
-    #[serde(alias = "OmandyPhone")]
     Phone,
-    #[serde(alias = "OmarchyDesktop")]
     Desktop,
-    #[serde(alias = "OmarchyLaptop")]
     Laptop,
 }
 
@@ -101,7 +98,7 @@ impl MeshFabric {
         self.peers.len()
     }
 
-    /// Routes a workload seamlessly to the optimal Omarchy/omandy device across the mesh.
+    /// Routes a workload seamlessly to the optimal paired Linux device across the mesh.
     pub fn route_workload(&self, workload: MeshWorkload) -> Option<RouteTarget> {
         match workload {
             MeshWorkload::HeavyBuildOrLlm => {
@@ -172,7 +169,7 @@ impl MeshFabric {
                 .max_by_key(|p| p.ram_gb)
                 .map(|p| RouteTarget {
                     node_id: p.node_id.clone(),
-                    reason: "paired Omarchy/omandy display sink".into(),
+                    reason: "paired Wayland display sink".into(),
                 }),
         }
     }

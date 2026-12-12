@@ -98,7 +98,7 @@ async fn serve_one(
             let val = v.trim().to_string();
             if kl == "range" {
                 range_header = Some(val);
-            } else if kl == "x-omandy-peer" {
+            } else if kl == "x-andy-peer" {
                 peer_header = Some(val);
             }
         }
@@ -236,7 +236,7 @@ pub async fn fetch_and_verify_ota_single_pass(
         .await
         .map_err(|e| format!("connect {addr}: {e}"))?;
     let req = format!(
-        "GET /payload.bin HTTP/1.1\r\nHost: {addr}\r\nX-Omandy-Peer: {peer_id}\r\nConnection: close\r\n\r\n"
+        "GET /payload.bin HTTP/1.1\r\nHost: {addr}\r\nX-Andy-Peer: {peer_id}\r\nConnection: close\r\n\r\n"
     );
     stream
         .write_all(req.as_bytes())
@@ -335,7 +335,7 @@ async fn http_get(
         .await
         .map_err(|e| format!("connect {addr}: {e}"))?;
     let mut req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nX-Omandy-Peer: {peer_id}\r\nConnection: close\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nX-Andy-Peer: {peer_id}\r\nConnection: close\r\n"
     );
     if let Some(r) = range {
         req.push_str(&format!("Range: {r}\r\n"));

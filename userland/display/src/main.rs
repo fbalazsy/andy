@@ -1,4 +1,4 @@
-//! CLI inspection / simulation helper for `omandy-desktop-windows`.
+//! CLI inspection / simulation helper for `andy-display`.
 
 use andy_display::guard::{WindowEmbedRequest, WindowEmbeddingGuard};
 use andy_display::multi_output::MultiOutputManager;
@@ -9,7 +9,7 @@ fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let Some(cmd) = args.next() else {
         eprintln!(
-            "Usage:\n  omandy-desktop-windows check-embed <PACKAGE> [--flag-secure]\n  omandy-desktop-windows plan-4k <DISPLAY_ID> [WIDTH] [HEIGHT] [HZ]"
+            "Usage:\n  andy-display check-embed <PACKAGE> [--flag-secure]\n  andy-display plan-4k <DISPLAY_ID> [WIDTH] [HEIGHT] [HZ]"
         );
         return ExitCode::from(2);
     };

@@ -103,7 +103,7 @@ object Camera2StreamBridge {
                 else -> "external"
             }
             val sensorOrientation = (chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90).rem(360)
-            // libcamera defines Rotation as counter-clockwise degrees (omacam turns (360 - rot) % 360 CW).
+            // libcamera defines Rotation as counter-clockwise degrees (clients rotate (360 - rot) % 360 CW).
             val libcameraRotation = (360 - sensorOrientation) % 360
 
             val focalMm = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
@@ -387,7 +387,7 @@ object Camera2StreamBridge {
         val reqH = params.optInt("height", 1440).coerceIn(240, 6144)
         val fps = params.optInt("fps", 30).coerceIn(5, 60)
         // Use fast real-time YUV_420_888 viewfinder pipeline up to 1920px wide, and hardware-ISP
-        // TEMPLATE_STILL_CAPTURE JPEG pipeline when omacam reconfigures into full-res still mode (>1920px).
+        // TEMPLATE_STILL_CAPTURE JPEG pipeline when a client reconfigures into full-res still mode (>1920px).
         val isHighResStill = reqW > 1920 || reqH > 1920
         val imgFormat = if (isHighResStill) ImageFormat.JPEG else ImageFormat.YUV_420_888
         val useDmabuf = params.optBoolean("dmabuf", false) && !isHighResStill && sock != null && AndyDmabufBridge.isAvailable()

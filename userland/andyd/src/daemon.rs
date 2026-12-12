@@ -12,7 +12,7 @@ use andy_audit::dbus::{register as register_audit, SharedAuditState};
 use andy_display::multi_output::MultiOutputManager;
 use andy_kernel::hardware::HardwareCapabilities;
 use andy_kernel::kernel_power::{set_timer_slack_ns, TIMER_SLACK_BACKGROUND_NS};
-use andy_kernel::mesh_fabric::{DeviceRole, PeerCapability, PeerNodeManifest};
+use andy_kernel::mesh_fabric::{DeviceRole, MeshFabric, PeerCapability, PeerNodeManifest};
 use andy_kernel::mesh_transport::MeshPeerServer;
 use andy_kernel::theme_contract::ThemeTokens;
 use ed25519_compact::PublicKey;
@@ -44,7 +44,9 @@ pub fn resolve_framework_socket(explicit: Option<&Path>) -> PathBuf {
 pub struct AndydConfig {
     pub dbus_address: Option<String>,
     pub framework_socket: PathBuf,
-    pub mesh_bind_addr: String,
+    /// Optional TCP bind address for the Ed25519 `MeshPeerServer` (lazy opt-in: `None` by default
+    /// so `andyd` does not bind a TCP socket or spawn an accept loop unless mesh is requested).
+    pub mesh_bind_addr: Option<String>,
     pub local_manifest: PeerNodeManifest,
     pub authorized_peers: HashMap<String, PublicKey>,
     pub apply_power_profile: bool,
@@ -71,7 +73,7 @@ impl AndydConfig {
         Self {
             dbus_address: None,
             framework_socket: resolve_framework_socket(None),
-            mesh_bind_addr: "127.0.0.1:0".into(),
+            mesh_bind_addr: None,
             local_manifest: PeerNodeManifest {
                 node_id: node_id.into(),
                 role: DeviceRole::Phone,
@@ -97,7 +99,7 @@ impl AndydConfig {
 
 pub struct AndydHandle {
     connection: Connection,
-    mesh_server: MeshPeerServer,
+    mesh_server: Option<MeshPeerServer>,
     audit_state: SharedAuditState,
     projection_state: Option<SharedState>,
     projection_handle: Option<Arc<ProjectionHandle>>,
@@ -112,25 +114,38 @@ impl AndydHandle {
             let _ = set_timer_slack_ns(TIMER_SLACK_BACKGROUND_NS);
         }
 
-        // 1. Start live Ed25519 MeshPeerServer (gracefully fall back to local-only if SELinux blocks bind()).
-        let mesh_server = match MeshPeerServer::start(
-            &cfg.mesh_bind_addr,
-            cfg.local_manifest.clone(),
-            cfg.authorized_peers,
-        )
-        .await
-        {
-            Ok(srv) => srv,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::PermissionDenied
-                    || e.raw_os_error() == Some(1)
-                    || e.raw_os_error() == Some(13) =>
-            {
-                MeshPeerServer::new_local_only(cfg.local_manifest)
+        // 1. Optional live Ed25519 MeshPeerServer (lazy opt-in: zero TCP socket or accept loop
+        //    when `cfg.mesh_bind_addr` is `None`; falls back to local-only if SELinux blocks bind()).
+        let (mesh_server, mesh_fabric, mesh_addr_str) = match cfg.mesh_bind_addr.as_deref() {
+            Some(bind_addr) if !bind_addr.is_empty() => {
+                match MeshPeerServer::start(
+                    bind_addr,
+                    cfg.local_manifest.clone(),
+                    cfg.authorized_peers,
+                )
+                .await
+                {
+                    Ok(srv) => {
+                        let fab = srv.fabric();
+                        let addr = srv.addr().to_string();
+                        (Some(srv), fab, addr)
+                    }
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::PermissionDenied
+                            || e.raw_os_error() == Some(1)
+                            || e.raw_os_error() == Some(13) =>
+                    {
+                        let fab = Arc::new(RwLock::new(MeshFabric::new(cfg.local_manifest)));
+                        (None, fab, String::new())
+                    }
+                    Err(e) => return Err(format!("start MeshPeerServer: {e}")),
+                }
             }
-            Err(e) => return Err(format!("start MeshPeerServer: {e}")),
+            _ => {
+                let fab = Arc::new(RwLock::new(MeshFabric::new(cfg.local_manifest)));
+                (None, fab, String::new())
+            }
         };
-        let mesh_addr = mesh_server.addr();
 
         // 2. Open ONE shared D-Bus connection
         let connection = match &cfg.dbus_address {
@@ -151,7 +166,7 @@ impl AndydHandle {
             theme: ThemeTokens::default(),
             outputs: MultiOutputManager::new_default(),
             dock_plan: None,
-            mesh_bind_addr: mesh_addr.to_string(),
+            mesh_bind_addr: mesh_addr_str,
             mcp_socket: cfg.framework_socket.display().to_string(),
         }));
 
@@ -171,7 +186,7 @@ impl AndydHandle {
         obj.at(
             PATH_MESH,
             MeshInterface {
-                fabric: mesh_server.fabric(),
+                fabric: mesh_fabric,
             },
         )
         .await
@@ -226,8 +241,8 @@ impl AndydHandle {
         })
     }
 
-    pub fn mesh_addr(&self) -> SocketAddr {
-        self.mesh_server.addr()
+    pub fn mesh_addr(&self) -> Option<SocketAddr> {
+        self.mesh_server.as_ref().map(MeshPeerServer::addr)
     }
 
     pub fn connection(&self) -> &Connection {
@@ -256,6 +271,8 @@ impl AndydHandle {
         if let Some(h) = self.hypr_watcher {
             h.abort();
         }
-        self.mesh_server.stop().await;
+        if let Some(srv) = self.mesh_server {
+            srv.stop().await;
+        }
     }
 }

@@ -76,7 +76,7 @@ async fn signed_ota_streaming_ed25519_tier2_biometric_and_ab_slot_lifecycle() {
     // Check update_engine headers
     let headers = verified.manifest.update_engine_headers(true);
     assert!(headers.iter().any(|h| h == "SWITCH_SLOT_ON_REBOOT=1"));
-    assert!(headers.iter().any(|h| h == "OMANDY_DEVICE=refphone"));
+    assert!(headers.iter().any(|h| h == "ANDY_DEVICE=refphone"));
     assert!(headers.iter().any(|h| h.starts_with("FILE_HASH=")));
 
     // 1-bit tamper detection on downloaded payload

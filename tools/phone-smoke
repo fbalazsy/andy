@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-andy phone-smoke — read-only, PII-masked hardware & platform integrity smoke suite
-(adapted from omamobile's tools/phone-smoke pattern).
+andy phone-smoke — read-only, PII-masked hardware & platform integrity smoke suite.
 
 Works against any ADB-connected Android device (ARM64 KVM or physical device) or offline
 against an MCP HTTP endpoint (--mcp-url). Outputs Markdown table or --json, separating

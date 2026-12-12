@@ -318,11 +318,20 @@ async fn e2e_single_process_andyd_all_five_subsystems_and_live_mesh() {
     let _srv = spawn_varlink_mock(fw_sock.clone(), calls.clone(), default_mock_handler);
 
     let mut cfg = AndydConfig::default_local("phone-e2e");
+    assert!(
+        cfg.mesh_bind_addr.is_none(),
+        "mesh server must default to lazy opt-in (None)"
+    );
     cfg.dbus_address = Some(bus.address.clone());
-    cfg.framework_socket = fw_sock;
+    cfg.framework_socket = fw_sock.clone();
+    cfg.mesh_bind_addr = Some("127.0.0.1:0".into());
     cfg.enable_projections = false;
 
     let handle = AndydHandle::start(cfg).await.expect("start andyd");
+    assert!(
+        handle.mesh_addr().is_some(),
+        "explicit mesh_bind_addr should bind TCP MeshPeerServer"
+    );
     let client = zbus::connection::Builder::address(bus.address.as_str())
         .unwrap()
         .build()
@@ -382,6 +391,10 @@ async fn e2e_fdo_networkmanager_wifi_and_login1_torch_bridge() {
     cfg.enable_projections = true;
 
     let handle = AndydHandle::start(cfg).await.expect("start andyd");
+    assert!(
+        handle.mesh_addr().is_none(),
+        "default andyd startup must not bind a TCP mesh socket"
+    );
     tokio::time::sleep(Duration::from_millis(250)).await;
 
     let client = zbus::connection::Builder::address(bus.address.as_str())
@@ -477,6 +490,10 @@ async fn e2e_fdo_bluez_adapter_and_device_methods() {
     cfg.enable_projections = true;
 
     let handle = AndydHandle::start(cfg).await.expect("start andyd");
+    assert!(
+        handle.mesh_addr().is_none(),
+        "default andyd startup must not bind a TCP mesh socket"
+    );
     tokio::time::sleep(Duration::from_millis(250)).await;
 
     let client = zbus::connection::Builder::address(bus.address.as_str())

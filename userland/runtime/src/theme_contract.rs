@@ -1,8 +1,8 @@
 //! Ricing-agnostic semantic theme contract for `andy` (`org.andy.Theme`).
 //!
-//! `andy` core NEVER depends on Omarchy, `omamobile`, KDE, or GNOME.
-//! Any rice or desktop environment feeds these universal tokens:
-//! - Omarchy (`omandy` profile): `from_omarchy_colors_toml()`
+//! `andy` core NEVER depends on any specific desktop environment, shell, KDE, or GNOME.
+//! Any desktop environment or Wayland shell feeds these universal tokens:
+//! - Key-value TOML color palettes (`colors.toml`): `from_omarchy_colors_toml()`
 //! - Generic Linux XDG Desktop Portal: `from_xdg_portal()`
 //! - Android Monet / Material You: `from_monet_seed()`
 
@@ -47,7 +47,7 @@ impl Default for ThemeTokens {
 }
 
 impl ThemeTokens {
-    /// Adapter for Omarchy `colors.toml` (`omandy` ricing profile) — optional, never required by `andy`.
+    /// Adapter for key-value TOML `colors.toml` palettes — optional, never required by `andy`.
     pub fn from_omarchy_colors_toml(name: &str, toml_text: &str) -> Self {
         let mut tokens = Self {
             profile_name: name.into(),

@@ -2,7 +2,7 @@
 // Native Wayland embedded window host for Android apps (`andy-app-window`).
 //
 // Part of the WM/DE-agnostic Layer 2 `andy` infrastructure substrate.
-// Connects to the host Wayland compositor (Hyprland/omamobile, Phosh, Plasma Mobile, Sway, Niri)
+// Connects to the host Wayland compositor (Hyprland, Phosh, Plasma Mobile, Sway, Niri)
 // as a first-class `xdg_toplevel` (`app_id = "andy-android-<pkg>"`) and streams the Android app's
 // VirtualDisplay (`method: "app/stream"` over `/run/andy/org.andy.Framework`) with zero Android system bars,
 // native top status bar, native bottom pill/back gesture, full App Switcher integration, and
@@ -144,7 +144,7 @@ typedef struct {
     uint32_t                  ime_applied_serial;
     bool                      ime_dirty;
 
-    /* Full XKB keymap state for wtype, Squeekboard virtual-keyboard & physical keyboards */
+    /* Full XKB keymap state for wtype, Wayland virtual-keyboard OSKs & physical keyboards */
     struct xkb_context*       xkb_ctx;
     struct xkb_keymap*        xkb_keymap;
     struct xkb_state*         xkb_state;
@@ -1014,7 +1014,7 @@ static const struct wl_pointer_listener pointer_listener = {
     .axis_discrete = ptr_axis_disc,
 };
 
-/* Wayland Keyboard (full libxkbcommon decoding for Squeekboard, wtype, & physical keyboards) */
+/* Wayland Keyboard (full libxkbcommon decoding for virtual-keyboard OSKs, wtype, & physical keyboards) */
 static void kb_keymap(void* data, struct wl_keyboard* k, uint32_t format, int32_t fd, uint32_t sz) {
     (void)k;
     AppWin* app = (AppWin*)data;
@@ -1061,7 +1061,7 @@ static void kb_key(void* data, struct wl_keyboard* k, uint32_t serial, uint32_t 
         bool ctrl = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
         bool alt  = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_ALT,  XKB_STATE_MODS_EFFECTIVE) > 0;
 
-        /* Navigation: omamobile.back (`wtype -k Escape`), XF86Back/Forward, Alt+Left/Right */
+        /* Navigation: back gesture (`wtype -k Escape`), XF86Back/Forward, Alt+Left/Right */
         if (sym == XKB_KEY_Escape || sym == XKB_KEY_XF86Back || (alt && sym == XKB_KEY_Left)) {
             send_input(app, KIND_BACK, 0, 0, 0.0f, 0.0f);
             return;
@@ -1070,7 +1070,7 @@ static void kb_key(void* data, struct wl_keyboard* k, uint32_t serial, uint32_t 
             send_input(app, KIND_FORWARD, 0, 0, 0.0f, 0.0f);
             return;
         }
-        /* Clipboard shortcuts (Squeekboard Paste / Omarchy clipboard menu sends Ctrl+V) */
+        /* Clipboard shortcuts (OSK Paste / desktop clipboard menu sends Ctrl+V) */
         if (ctrl && !alt) {
             if (sym == XKB_KEY_c || sym == XKB_KEY_C) { send_input(app, KIND_CONTEXT_ACTION, CTX_COPY, 0, 0, 0); return; }
             if (sym == XKB_KEY_v || sym == XKB_KEY_V) { send_input(app, KIND_CONTEXT_ACTION, CTX_PASTE, 0, 0, 0); return; }
@@ -1098,7 +1098,7 @@ static void kb_key(void* data, struct wl_keyboard* k, uint32_t serial, uint32_t 
         if (sym == XKB_KEY_End)    { send_input(app, KIND_KEY, 0, 107, 0, 0); return; }
         if (sym == XKB_KEY_Delete) { send_input(app, KIND_KEY, 0, 111, 0, 0); return; }
 
-        /* Printable UTF-8 text (letters, digits, symbols, SBA diacritics, dynamic wtype/squeekboard keysyms) */
+        /* Printable UTF-8 text (letters, digits, symbols, diacritics, dynamic wtype/virtual-keyboard keysyms) */
         if (!ctrl && !alt) {
             char utf8[64];
             int n = xkb_state_key_get_utf8(app->xkb_state, xkb_kc, utf8, sizeof(utf8));
@@ -1339,7 +1339,7 @@ static const struct xdg_toplevel_listener xdg_toplevel_listener = {
     .close     = xdg_toplevel_close,
 };
 
-/* Wayland zwp_text_input_v3 (Linux OSK / Squeekboard <-> Android AndyImeBridgeService) */
+/* Wayland zwp_text_input_v3 (Linux Wayland OSK <-> Android AndyImeBridgeService) */
 static void sync_text_input(AppWin* app, bool force) {
     if (!app->text_input) return;
 
@@ -1370,7 +1370,7 @@ static void sync_text_input(AppWin* app, bool force) {
     if (wanted) {
         /* If text_input is already enabled (e.g. user tapped Hide on OSK and then tapped
            another or the same EditText), cycle disable+commit -> enable+commit so the
-           Wayland compositor re-summons Squeekboard reliably. */
+           Wayland compositor re-summons the on-screen keyboard reliably. */
         if (app->ti_enabled) {
             zwp_text_input_v3_disable(app->text_input);
             zwp_text_input_v3_commit(app->text_input);

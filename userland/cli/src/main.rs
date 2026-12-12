@@ -3,8 +3,8 @@
 //! `andy-activate` zero-Python `epoll` lazy socket activator, `brightnessctl` shim,
 //! and DSU dual-boot packager compiled into ONE static ARM64 binary.
 //!
-//! 100% independent of any window manager or ricing profile (zero Hyprland coupling,
-//! zero `omandy` defaults, zero benchmark/demo bloat).
+//! 100% independent of any window manager or desktop profile (zero Hyprland coupling,
+//! zero desktop-profile defaults, zero benchmark/demo bloat).
 
 mod orient;
 
@@ -61,6 +61,9 @@ fn main() -> ExitCode {
         "andy-session" | "boot" | "session" => run_session_applet(&rest),
         "andy-dsu" | "dsu" => run_dsu_applet(&rest),
         "andy-activate" | "activate" => run_activate_applet(&rest),
+        "andy-snapshot" | "andy-snap" | "snapshot" => andy_snap::run_cli(&rest),
+        "andy-ota" | "ota" => andy_ota::run_cli(&rest),
+        "andy-auth" | "andy-tee" | "auth" => andy_tee::run_cli(&rest),
         "dbus" => run_dbus_applet(&rest),
         "orient-daemon" => orient::run_orient_daemon(&rest),
         "andy-doctor" | "doctor" => {
@@ -692,9 +695,9 @@ fn run_dsu_applet(rest: &[String]) -> ExitCode {
 }
 
 fn run_session_applet(rest: &[String]) -> ExitCode {
-    // Strictly defaults to WM/DE-agnostic Generic profile (never Omandy unless explicitly asked).
-    let profile = if rest.iter().any(|a| a == "omandy" || a == "--omandy") {
-        BringupProfile::Omandy
+    // Strictly defaults to WM/DE-agnostic Generic profile unless a direct compositor profile is requested.
+    let profile = if rest.iter().any(|a| a == "desktop" || a == "--desktop") {
+        BringupProfile::Desktop
     } else {
         BringupProfile::Generic
     };
@@ -795,8 +798,10 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
     rt.block_on(async {
         let mut cfg = AndydConfig::default_local("andy-device");
         cfg.enable_projections = true;
-        if let Ok(addr) = env::var("ANDYD_MESH_BIND") {
-            cfg.mesh_bind_addr = addr;
+        if let Ok(addr) = env::var("ANDY_MESH_BIND").or_else(|_| env::var("ANDYD_MESH_BIND")) {
+            if !addr.is_empty() {
+                cfg.mesh_bind_addr = Some(addr);
+            }
         }
         if let Ok(sock) = env::var("ANDY_FRAMEWORK_SOCKET") {
             cfg.framework_socket = sock.into();
@@ -830,7 +835,9 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
                     i += 1;
                 }
                 "--mesh-bind" if i + 1 < rest.len() => {
-                    cfg.mesh_bind_addr = rest[i + 1].clone();
+                    if !rest[i + 1].is_empty() {
+                        cfg.mesh_bind_addr = Some(rest[i + 1].clone());
+                    }
                     i += 2;
                 }
                 _ => i += 1,
@@ -845,10 +852,14 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
         }
         match AndydHandle::start(cfg).await {
             Ok(h) => {
+                let mesh_label = h
+                    .mesh_addr()
+                    .map(|a| a.to_string())
+                    .unwrap_or_else(|| "disabled".into());
                 println!(
                     "andyd {} ready (single-process merged, mesh={})",
                     env!("CARGO_PKG_VERSION"),
-                    h.mesh_addr()
+                    mesh_label
                 );
                 let _ = tokio::signal::ctrl_c().await;
                 h.stop().await;
@@ -868,61 +879,158 @@ fn resolve_framework_socket() -> PathBuf {
         .unwrap_or_else(|_| andyd::daemon::resolve_framework_socket(None))
 }
 
+struct VarlinkConn {
+    writer: std::os::unix::net::UnixStream,
+    reader: std::io::BufReader<std::os::unix::net::UnixStream>,
+}
+
+impl VarlinkConn {
+    fn connect(sock_path: &Path) -> Result<Self, String> {
+        let writer = std::os::unix::net::UnixStream::connect(sock_path).map_err(|e| {
+            format!(
+                "failed to connect to Varlink socket {}: {e}",
+                sock_path.display()
+            )
+        })?;
+        let read_stream = writer
+            .try_clone()
+            .map_err(|e| format!("failed to clone Varlink socket: {e}"))?;
+        Ok(Self {
+            writer,
+            reader: std::io::BufReader::new(read_stream),
+        })
+    }
+
+    fn call_raw(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        use std::io::{BufRead, Write};
+
+        let req = serde_json::json!({
+            "method": method,
+            "parameters": params,
+        });
+        let mut payload = serde_json::to_vec(&req)
+            .map_err(|e| format!("failed to serialize Varlink request: {e}"))?;
+        payload.push(0);
+        self.writer
+            .write_all(&payload)
+            .and_then(|_| self.writer.flush())
+            .map_err(|e| format!("failed to write Varlink request: {e}"))?;
+
+        let mut raw = Vec::new();
+        let n = self
+            .reader
+            .read_until(0, &mut raw)
+            .map_err(|e| format!("failed to read Varlink response: {e}"))?;
+        if n == 0 {
+            return Err("empty Varlink response".into());
+        }
+        if raw.last() == Some(&0) {
+            raw.pop();
+        }
+        serde_json::from_slice::<serde_json::Value>(&raw)
+            .map_err(|e| format!("invalid Varlink JSON: {e}"))
+    }
+
+    fn call(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let resp = self.call_raw(method, params)?;
+        if let Some(err) = resp.get("error").filter(|v| !v.is_null()) {
+            let err_name = err
+                .as_str()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| err.to_string());
+            if let Some(p) = resp.get("parameters").filter(|v| !v.is_null()) {
+                if p.as_object().map(|m| !m.is_empty()).unwrap_or(true) {
+                    return Err(format!("{err_name}: {p}"));
+                }
+            }
+            return Err(err_name);
+        }
+        Ok(resp
+            .get("parameters")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({})))
+    }
+}
+
 fn varlink_call(
     sock_path: &Path,
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
+    VarlinkConn::connect(sock_path)?.call(method, params)
+}
 
-    let mut stream = UnixStream::connect(sock_path).map_err(|e| {
-        format!(
-            "failed to connect to Varlink socket {}: {e}",
-            sock_path.display()
-        )
-    })?;
-    let req = serde_json::json!({
-        "method": method,
-        "parameters": params,
-    });
-    let mut payload = serde_json::to_vec(&req)
-        .map_err(|e| format!("failed to serialize Varlink request: {e}"))?;
-    payload.push(0);
-    stream
-        .write_all(&payload)
-        .and_then(|_| stream.flush())
-        .map_err(|e| format!("failed to write Varlink request: {e}"))?;
-
-    let mut reader = BufReader::new(stream);
-    let mut raw = Vec::new();
-    let n = reader
-        .read_until(0, &mut raw)
-        .map_err(|e| format!("failed to read Varlink response: {e}"))?;
-    if n == 0 {
-        return Err("empty Varlink response".into());
+fn parse_batch_line(line: &str) -> Result<Option<(String, serde_json::Value)>, String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return Ok(None);
     }
-    if raw.last() == Some(&0) {
-        raw.pop();
-    }
-    let resp = serde_json::from_slice::<serde_json::Value>(&raw)
-        .map_err(|e| format!("invalid Varlink JSON: {e}"))?;
-    if let Some(err) = resp.get("error").filter(|v| !v.is_null()) {
-        let err_name = err
-            .as_str()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| err.to_string());
-        if let Some(p) = resp.get("parameters").filter(|v| !v.is_null()) {
-            if p.as_object().map(|m| !m.is_empty()).unwrap_or(true) {
-                return Err(format!("{err_name}: {p}"));
+    let (method, params) = match trimmed.split_once(char::is_whitespace) {
+        Some((m, rest)) => {
+            let raw = rest.trim();
+            if raw.is_empty() {
+                (m.to_string(), serde_json::json!({}))
+            } else {
+                let v = serde_json::from_str::<serde_json::Value>(raw)
+                    .map_err(|e| format!("invalid JSON parameters for '{m}': {e}"))?;
+                (m.to_string(), v)
             }
         }
-        return Err(err_name);
+        None => (trimmed.to_string(), serde_json::json!({})),
+    };
+    Ok(Some((method, params)))
+}
+
+fn parse_batch_args(args: &[String]) -> Result<Vec<(String, serde_json::Value)>, String> {
+    let mut calls = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let method = args[i].clone();
+        i += 1;
+        let params = if let Some(next) = args.get(i) {
+            let t = next.trim_start();
+            if t.starts_with('{') || t == "null" {
+                let v = serde_json::from_str::<serde_json::Value>(next)
+                    .map_err(|e| format!("invalid JSON parameters for '{method}': {e}"))?;
+                i += 1;
+                v
+            } else {
+                serde_json::json!({})
+            }
+        } else {
+            serde_json::json!({})
+        };
+        calls.push((method, params));
     }
-    Ok(resp
-        .get("parameters")
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({})))
+    Ok(calls)
+}
+
+fn varlink_call_batch(
+    sock_path: &Path,
+    calls: &[(String, serde_json::Value)],
+) -> Result<Vec<Result<serde_json::Value, serde_json::Value>>, String> {
+    let mut conn = VarlinkConn::connect(sock_path)?;
+    let mut out = Vec::with_capacity(calls.len());
+    for (method, params) in calls {
+        let resp = conn.call_raw(method, params.clone())?;
+        if resp.get("error").is_some_and(|v| !v.is_null()) {
+            out.push(Err(resp));
+        } else {
+            out.push(Ok(resp
+                .get("parameters")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}))));
+        }
+    }
+    Ok(out)
 }
 
 fn parse_socket_flag(rest: &[String]) -> (PathBuf, Vec<String>) {
@@ -936,9 +1044,123 @@ fn parse_socket_flag(rest: &[String]) -> (PathBuf, Vec<String>) {
 }
 
 fn run_varlink_call(rest: &[String]) -> ExitCode {
-    let (sock_path, args) = parse_socket_flag(rest);
+    use std::io::{BufRead, Write};
+
+    let mut sock_path = resolve_framework_socket();
+    let mut batch = false;
+    let mut args: Vec<String> = Vec::with_capacity(rest.len());
+    let mut i = 0;
+    while i < rest.len() {
+        if (rest[i] == "--socket" || rest[i] == "--framework-socket") && i + 1 < rest.len() {
+            sock_path = PathBuf::from(&rest[i + 1]);
+            i += 2;
+        } else if rest[i] == "--batch" && args.is_empty() {
+            batch = true;
+            i += 1;
+        } else {
+            args.push(rest[i].clone());
+            i += 1;
+        }
+    }
+
+    if batch {
+        if !args.is_empty() {
+            let calls = match parse_batch_args(&args) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("andy call --batch: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let results = match varlink_call_batch(&sock_path, &calls) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("andy call --batch: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let mut stdout = std::io::stdout().lock();
+            let mut had_err = false;
+            for item in results {
+                let line = match item {
+                    Ok(v) => serde_json::to_string(&v).unwrap(),
+                    Err(e) => {
+                        had_err = true;
+                        serde_json::to_string(&e).unwrap()
+                    }
+                };
+                if writeln!(stdout, "{line}").is_err() {
+                    return ExitCode::FAILURE;
+                }
+            }
+            let _ = stdout.flush();
+            return if had_err {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            };
+        }
+
+        // Streaming stdin batch mode over ONE persistent AF_UNIX connection.
+        let stdin = std::io::stdin();
+        let mut stdout = std::io::stdout().lock();
+        let mut conn: Option<VarlinkConn> = None;
+        let mut had_err = false;
+        for line_res in stdin.lock().lines() {
+            let line = match line_res {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("andy call --batch: read stdin: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let parsed = match parse_batch_line(&line) {
+                Ok(Some(pair)) => pair,
+                Ok(None) => continue,
+                Err(e) => {
+                    eprintln!("andy call --batch: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            if conn.is_none() {
+                match VarlinkConn::connect(&sock_path) {
+                    Ok(c) => conn = Some(c),
+                    Err(e) => {
+                        eprintln!("andy call --batch: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            let resp = match conn.as_mut().unwrap().call_raw(&parsed.0, parsed.1) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("andy call --batch: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let out_val = if resp.get("error").is_some_and(|v| !v.is_null()) {
+                had_err = true;
+                resp
+            } else {
+                resp.get("parameters")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}))
+            };
+            if writeln!(stdout, "{}", serde_json::to_string(&out_val).unwrap()).is_err()
+                || stdout.flush().is_err()
+            {
+                return ExitCode::FAILURE;
+            }
+        }
+        return if had_err {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        };
+    }
+
     let Some(method) = args.first() else {
-        eprintln!("Usage: andy call [--socket <path>] <Interface>.<Method> [json_params]");
+        eprintln!("Usage: andy call [--socket <path>] [--batch] <Interface>.<Method> [json_params]");
         return ExitCode::from(2);
     };
     let params = match args.get(1) {
@@ -1322,7 +1544,7 @@ fn run_wifi_applet(rest: &[String]) -> ExitCode {
 }
 
 /// `andy camera [list | capture [--lens back|front|wide]]` CLI/agent helper
-/// over `AndyFramework` Camera2 (`omamobile` GUI apps use `libcamera` `PipelineHandlerAndy`).
+/// over `AndyFramework` Camera2 (Linux GUI camera apps use `libcamera` `PipelineHandlerAndy`).
 fn run_camera_applet(rest: &[String]) -> ExitCode {
     let sock_path = resolve_framework_socket();
     let (method, params) = match rest.first().map(String::as_str) {
@@ -1360,7 +1582,7 @@ fn run_camera_applet(rest: &[String]) -> ExitCode {
     }
 }
 
-/// Minimal drop-in `nmcli` multicall shim for `omamobile-shell` (`WifiPanel.qml` & `tile-state.sh`)
+/// Minimal drop-in `nmcli` multicall shim for Wayland desktop Wi-Fi panels & status scripts
 /// backed by `AndyFramework` (`WifiManager` / `TetheringManager`).
 fn run_nmcli_applet(rest: &[String]) -> ExitCode {
     let sock_path = resolve_framework_socket();
@@ -1617,14 +1839,16 @@ fn launch_xdg_mime_app(mime: &str) -> bool {
     let Some((desktop_id, desktop_path)) = find_desktop_for_mime(mime) else {
         return false;
     };
-    if std::path::Path::new("/usr/bin/omamobile-launch").is_file() {
-        return std::process::Command::new("/usr/bin/omamobile-launch")
-            .args(["app", &desktop_id])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .is_ok();
+    if let Ok(launcher) = std::env::var("ANDY_APP_LAUNCHER") {
+        if !launcher.is_empty() && std::path::Path::new(&launcher).is_file() {
+            return std::process::Command::new(&launcher)
+                .args(["app", &desktop_id])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .is_ok();
+        }
     }
     if std::process::Command::new("gio")
         .arg("launch")
@@ -1693,8 +1917,11 @@ fn run_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                     };
                     if !effective_pkg.is_empty() {
                         let desktop_id = format!("andy-android-{effective_pkg}");
-                        if std::path::Path::new("/usr/bin/omamobile-launch").is_file() {
-                            let _ = std::process::Command::new("/usr/bin/omamobile-launch")
+                        let custom_launcher = std::env::var("ANDY_APP_LAUNCHER")
+                            .ok()
+                            .filter(|p| !p.is_empty() && std::path::Path::new(p).is_file());
+                        if let Some(launcher) = custom_launcher {
+                            let _ = std::process::Command::new(&launcher)
                                 .args(["app", &desktop_id])
                                 .stdin(std::process::Stdio::null())
                                 .stdout(std::process::Stdio::null())
@@ -1855,7 +2082,7 @@ fn print_applets() {
         env!("CARGO_PKG_VERSION")
     );
     println!(
-        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, call, introspect, status, interfaces (tools), notifications, launch, clipboard, tether, modem, airplane, hardware, biometric, session, dsu, doctor, probe, open, guard, theme"
+        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, call, introspect, status, interfaces (tools), notifications, launch, clipboard, tether, modem, airplane, hardware, biometric, session, dsu, doctor, probe, open, guard, theme, snapshot (andy-snapshot), ota (andy-ota), auth (andy-auth, andy-tee)"
     );
 }
 
@@ -1870,17 +2097,17 @@ fn resolve_lock_hash_path() -> PathBuf {
     }
     if let Ok(home) = env::var("HOME") {
         if !home.is_empty() && home != "/" {
-            return PathBuf::from(home).join(".config/omarchy/lock.hash");
+            return PathBuf::from(home).join(".config/andy/lock.hash");
         }
     }
     if let Ok(pam_user) = env::var("PAM_USER") {
         if !pam_user.is_empty() && !pam_user.contains('/') && pam_user != ".." {
             return PathBuf::from("/home")
                 .join(pam_user)
-                .join(".config/omarchy/lock.hash");
+                .join(".config/andy/lock.hash");
         }
     }
-    PathBuf::from("/home/andy/.config/omarchy/lock.hash")
+    PathBuf::from("/home/andy/.config/andy/lock.hash")
 }
 
 fn derive_lock_hash_hex(salt: &[u8], secret: &[u8], rounds: u32) -> String {
@@ -1971,7 +2198,7 @@ fn write_lock_hash(hash_file: &Path, secret: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Non-SUID PAM verifier invoked by `/etc/pam.d/omarchy-lock-password` via
+/// Non-SUID PAM verifier invoked by `/etc/pam.d/andy-auth` via
 /// `pam_exec.so expose_authtok quiet /usr/local/bin/andy-pam-auth`.
 fn run_pam_auth_applet(_rest: &[String]) -> ExitCode {
     use std::io::Read;
@@ -1993,7 +2220,7 @@ fn run_pam_auth_applet(_rest: &[String]) -> ExitCode {
     }
 }
 
-/// Set or verify the vanilla `omamobile` lockscreen PIN/password inside the `MS_NOSUID` Arch container.
+/// Set or verify the lockscreen PIN/password inside the `MS_NOSUID` Arch container.
 fn run_lock_pin_applet(rest: &[String]) -> ExitCode {
     use std::io::Read;
     let hash_file = resolve_lock_hash_path();
@@ -2213,5 +2440,86 @@ mod varlink_client_tests {
 
         server.join().expect("server thread");
         let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
+    fn varlink_call_batch_reuses_single_unix_connection() {
+        let sock = temp_sock_path("batch");
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).expect("bind mock varlink listener");
+
+        // Server accepts EXACTLY ONE connection and serves 3 sequential NUL-framed calls.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept single batch conn");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut served = 0usize;
+            loop {
+                let mut raw = Vec::new();
+                let n = reader.read_until(0, &mut raw).expect("read_until NUL");
+                if n == 0 {
+                    break;
+                }
+                if raw.last() == Some(&0) {
+                    raw.pop();
+                }
+                let req: serde_json::Value = serde_json::from_slice(&raw).expect("valid JSON");
+                served += 1;
+                let reply_obj = match req["method"].as_str().unwrap_or("") {
+                    "org.andy.Power.GetBattery" => {
+                        serde_json::json!({ "parameters": { "percentage": 88 } })
+                    }
+                    "org.andy.Audio.GetVolume" => serde_json::json!({
+                        "parameters": { "stream": req["parameters"]["stream"], "level": 7 }
+                    }),
+                    _ => serde_json::json!({
+                        "error": "org.varlink.service.MethodNotFound",
+                        "parameters": {}
+                    }),
+                };
+                let mut bytes = serde_json::to_vec(&reply_obj).unwrap();
+                bytes.push(0);
+                stream.write_all(&bytes).expect("write reply");
+                stream.flush().expect("flush reply");
+            }
+            assert_eq!(served, 3, "all 3 calls must arrive on ONE AF_UNIX connection");
+        });
+
+        let calls = parse_batch_args(&[
+            "org.andy.Power.GetBattery".into(),
+            "org.andy.Audio.GetVolume".into(),
+            r#"{"stream":"music"}"#.into(),
+            "org.andy.Unknown.Method".into(),
+        ])
+        .expect("parse batch args");
+        assert_eq!(calls.len(), 3);
+
+        let replies = varlink_call_batch(&sock, &calls).expect("batch call succeeds");
+        assert_eq!(replies.len(), 3);
+        assert_eq!(replies[0].as_ref().unwrap()["percentage"], 88);
+        assert_eq!(replies[1].as_ref().unwrap()["stream"], "music");
+        assert_eq!(replies[1].as_ref().unwrap()["level"], 7);
+        assert_eq!(
+            replies[2].as_ref().unwrap_err()["error"],
+            "org.varlink.service.MethodNotFound"
+        );
+
+        server.join().expect("server thread");
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
+    fn parse_batch_line_handles_blank_comments_and_params() {
+        assert!(parse_batch_line("   ").unwrap().is_none());
+        assert!(parse_batch_line("# comment").unwrap().is_none());
+        let (m1, p1) = parse_batch_line("org.andy.Power.GetBattery").unwrap().unwrap();
+        assert_eq!(m1, "org.andy.Power.GetBattery");
+        assert_eq!(p1, serde_json::json!({}));
+        let (m2, p2) =
+            parse_batch_line(r#"org.andy.Display.SetBrightness {"percent": 50}"#)
+                .unwrap()
+                .unwrap();
+        assert_eq!(m2, "org.andy.Display.SetBrightness");
+        assert_eq!(p2, serde_json::json!({ "percent": 50 }));
+        assert!(parse_batch_line("org.andy.Display.SetBrightness {bad").is_err());
     }
 }

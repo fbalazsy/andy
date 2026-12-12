@@ -14,6 +14,9 @@ andy-share = { path = "../share" }
 andy-bringup = { path = "../bringup", default-features = false }
 andy-display = { path = "../display" }
 andy-kernel = { path = "../runtime" }
+andy-ota = { path = "../ota" }
+andy-snap = { path = "../snapshot" }
+andy-tee = { path = "../auth" }
 andyd = { path = "../andyd", default-features = false }
 hex.workspace = true
 libc.workspace = true

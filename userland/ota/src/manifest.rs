@@ -58,8 +58,8 @@ impl OtaManifest {
                 "SWITCH_SLOT_ON_REBOOT={}",
                 if switch_slot_on_reboot { 1 } else { 0 }
             ),
-            format!("OMANDY_DEVICE={}", self.device),
-            format!("OMANDY_ROLLBACK_INDEX={}", self.rollback_index),
+            format!("ANDY_DEVICE={}", self.device),
+            format!("ANDY_ROLLBACK_INDEX={}", self.rollback_index),
         ]
     }
 }

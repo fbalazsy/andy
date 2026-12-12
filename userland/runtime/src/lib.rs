@@ -1,8 +1,8 @@
 //! `andy-kernel` — Phone-agnostic, ricing-agnostic top-to-bottom Linux/ARM64 kernel
 //! optimization layer, Pocket-PC docking engine, and N-device mesh fabric.
 //!
-//! `andy` is the clean substrate beneath ANY Linux ricing or desktop environment
-//! (Omarchy/`omandy`, vanilla Hyprland, Sway, Niri, KDE, GNOME, or headless CLI).
+//! `andy` is the clean substrate beneath ANY Linux desktop environment or Wayland compositor
+//! (Hyprland, Sway, Niri, KDE Plasma, GNOME/Phosh, or headless CLI).
 
 pub mod hardware;
 pub mod kernel_cred;

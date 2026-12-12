@@ -12,6 +12,8 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
 import android.hardware.input.InputManager
+import android.hardware.input.VirtualTouchEvent
+import android.hardware.input.VirtualTouchscreen
 import android.media.ImageReader
 import android.net.LocalSocket
 import android.os.Bundle
@@ -172,7 +174,13 @@ object VirtualWindowManager {
         }
     }
 
-    private fun createVirtualTouchscreen(vdev: Any, displayId: Int, width: Int, height: Int, safePkg: String): Any? {
+    private fun createVirtualTouchscreen(
+        vdev: Any,
+        displayId: Int,
+        width: Int,
+        height: Int,
+        safePkg: String,
+    ): VirtualTouchscreen? {
         return runCatching {
             val builderCls = Class.forName("android.hardware.input.VirtualTouchscreenConfig\$Builder")
             val builder = builderCls.getConstructor(
@@ -187,7 +195,7 @@ object VirtualWindowManager {
                 .invoke(builder, displayId)
             val cfg = builderCls.getMethod("build").invoke(builder)
             val cfgCls = Class.forName("android.hardware.input.VirtualTouchscreenConfig")
-            val vt = vdev.javaClass.getMethod("createVirtualTouchscreen", cfgCls).invoke(vdev, cfg)
+            val vt = vdev.javaClass.getMethod("createVirtualTouchscreen", cfgCls).invoke(vdev, cfg) as VirtualTouchscreen
             Log.i(TAG, "Created uinput VirtualTouchscreen for displayId=$displayId (${width}x${height})")
             vt
         }.onFailure {
@@ -195,45 +203,10 @@ object VirtualWindowManager {
         }.getOrNull()
     }
 
-    private fun closeVirtualTouchscreen(vt: Any?) {
+    private fun closeVirtualTouchscreen(vt: VirtualTouchscreen?) {
         if (vt == null) return
-        runCatching { vt.javaClass.getMethod("close").invoke(vt) }
+        runCatching { vt.close() }
     }
-
-    private val vTouchReflect by lazy {
-        runCatching {
-            val evBuilderCls = Class.forName("android.hardware.input.VirtualTouchEvent\$Builder")
-            val evCls = Class.forName("android.hardware.input.VirtualTouchEvent")
-            VTouchReflect(
-                evCls = evCls,
-                builderCtor = evBuilderCls.getConstructor(),
-                setPtr = evBuilderCls.getMethod("setPointerId", Int::class.javaPrimitiveType),
-                setTool = evBuilderCls.getMethod("setToolType", Int::class.javaPrimitiveType),
-                setAct = evBuilderCls.getMethod("setAction", Int::class.javaPrimitiveType),
-                setX = evBuilderCls.getMethod("setX", Float::class.javaPrimitiveType),
-                setY = evBuilderCls.getMethod("setY", Float::class.javaPrimitiveType),
-                setPressure = evBuilderCls.getMethod("setPressure", Float::class.javaPrimitiveType),
-                setMajor = evBuilderCls.getMethod("setMajorAxisSize", Float::class.javaPrimitiveType),
-                build = evBuilderCls.getMethod("build"),
-            )
-        }.getOrNull()
-    }
-
-    private data class VTouchReflect(
-        val evCls: Class<*>,
-        val builderCtor: java.lang.reflect.Constructor<*>,
-        val setPtr: java.lang.reflect.Method,
-        val setTool: java.lang.reflect.Method,
-        val setAct: java.lang.reflect.Method,
-        val setX: java.lang.reflect.Method,
-        val setY: java.lang.reflect.Method,
-        val setPressure: java.lang.reflect.Method,
-        val setMajor: java.lang.reflect.Method,
-        val build: java.lang.reflect.Method,
-    )
-
-    @Volatile
-    private var cachedSendTouchMethod: java.lang.reflect.Method? = null
 
     private val powerHintMethod by lazy {
         runCatching {
@@ -264,7 +237,7 @@ object VirtualWindowManager {
     }
 
     private fun sendVirtualTouch(
-        vt: Any,
+        vt: VirtualTouchscreen,
         action: Int,
         pointerId: Int,
         x: Float,
@@ -275,50 +248,47 @@ object VirtualWindowManager {
         tsH: Int,
         pointers: LinkedHashMap<Int, Pair<Float, Float>>,
     ): Boolean {
-        val r = vTouchReflect ?: return false
         return runCatching {
             val scaleX = if (curW > 0 && tsW > 0) tsW.toFloat() / curW.toFloat() else 1f
             val scaleY = if (curH > 0 && tsH > 0) tsH.toFloat() / curH.toFloat() else 1f
             val sx = (x * scaleX).coerceIn(0f, (tsW - 1).coerceAtLeast(1).toFloat())
             val sy = (y * scaleY).coerceIn(0f, (tsH - 1).coerceAtLeast(1).toFloat())
-            val sendMethod = cachedSendTouchMethod
-                ?: vt.javaClass.getMethod("sendTouchEvent", r.evCls).also { cachedSendTouchMethod = it }
 
             fun emitOne(pid: Int, vAction: Int, toolType: Int, px: Float, py: Float, pressure: Float) {
-                val b = r.builderCtor.newInstance()
-                r.setPtr.invoke(b, pid.coerceIn(0, 15))
-                r.setTool.invoke(b, toolType)
-                r.setAct.invoke(b, vAction)
-                r.setX.invoke(b, px)
-                r.setY.invoke(b, py)
-                r.setPressure.invoke(b, pressure)
-                r.setMajor.invoke(b, 52f)
-                val ev = r.build.invoke(b)
-                sendMethod.invoke(vt, ev)
+                val ev = VirtualTouchEvent.Builder()
+                    .setPointerId(pid.coerceIn(0, 15))
+                    .setToolType(toolType)
+                    .setAction(vAction)
+                    .setX(px)
+                    .setY(py)
+                    .setPressure(pressure)
+                    .setMajorAxisSize(52f)
+                    .build()
+                vt.sendTouchEvent(ev)
             }
 
             when (action) {
                 TOUCH_DOWN -> {
                     pointers[pointerId] = Pair(sx, sy)
-                    emitOne(pointerId, MotionEvent.ACTION_DOWN, MotionEvent.TOOL_TYPE_FINGER, sx, sy, 148f)
+                    emitOne(pointerId, VirtualTouchEvent.ACTION_DOWN, VirtualTouchEvent.TOOL_TYPE_FINGER, sx, sy, 148f)
                 }
                 TOUCH_MOVE -> {
                     if (!pointers.containsKey(pointerId)) return true
                     pointers[pointerId] = Pair(sx, sy)
-                    emitOne(pointerId, MotionEvent.ACTION_MOVE, MotionEvent.TOOL_TYPE_FINGER, sx, sy, 148f)
+                    emitOne(pointerId, VirtualTouchEvent.ACTION_MOVE, VirtualTouchEvent.TOOL_TYPE_FINGER, sx, sy, 148f)
                 }
                 TOUCH_UP -> {
                     val prev = pointers.remove(pointerId) ?: return true
                     val ux = if (x != 0f || y != 0f) sx else prev.first
                     val uy = if (x != 0f || y != 0f) sy else prev.second
-                    emitOne(pointerId, MotionEvent.ACTION_UP, MotionEvent.TOOL_TYPE_FINGER, ux, uy, 0f)
+                    emitOne(pointerId, VirtualTouchEvent.ACTION_UP, VirtualTouchEvent.TOOL_TYPE_FINGER, ux, uy, 0f)
                 }
                 else -> {
-                    // VirtualTouchEvent requires TOOL_TYPE_PALM (5) for ACTION_CANCEL
+                    // VirtualTouchEvent requires TOOL_TYPE_PALM for ACTION_CANCEL
                     val snapshot = LinkedHashMap(pointers)
                     pointers.clear()
                     for ((pid, pos) in snapshot) {
-                        emitOne(pid, MotionEvent.ACTION_CANCEL, 5 /* TOOL_TYPE_PALM */, pos.first, pos.second, 0f)
+                        emitOne(pid, VirtualTouchEvent.ACTION_CANCEL, VirtualTouchEvent.TOOL_TYPE_PALM, pos.first, pos.second, 0f)
                     }
                 }
             }
@@ -456,7 +426,7 @@ object VirtualWindowManager {
         var reader: ImageReader? = null
         var vd: VirtualDisplay? = null
         var vdevRef: Any? = null
-        var vTouchRef: Any? = null
+        var vTouchRef: VirtualTouchscreen? = null
         var vTouchW = curW
         var vTouchH = curH
         val vTouchLock = Any()
@@ -1028,7 +998,7 @@ object VirtualWindowManager {
                                 // Keep the existing uinput VirtualTouchscreen intact across resizes:
                                 // closing & recreating it toggles CONFIG_TOUCHSCREEN, which causes
                                 // Activities like WhatsApp RegisterPhone (configChanges=0xfb0) to
-                                // destroy/recreate and dismiss Squeekboard immediately on open.
+                                // destroy/recreate and dismiss the on-screen keyboard immediately on open.
                                 // TouchInputMapper maps [0..vTouchW)x[0..vTouchH) linearly to the
                                 // resized display, and sendVirtualTouch() scales (x,y) accordingly.
                                 // Defer old ImageReader close so SurfaceFlinger finishes switching buffers cleanly.

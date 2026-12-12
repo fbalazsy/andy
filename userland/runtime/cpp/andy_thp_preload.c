@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// libomandy_thp_preload.so — Zero-overhead ARM64 LD_PRELOAD helper turning Android GKI's
+// libandy_thp_preload.so — Zero-overhead ARM64 LD_PRELOAD helper turning Android GKI's
 // `transparent_hugepage=madvise` into automatic 2 MiB hugepages for large anonymous mappings
 // (>= 2 MiB) in Arch Linux compositors, browsers, compilers, and local AI engines.
 #define _GNU_SOURCE

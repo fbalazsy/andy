@@ -253,9 +253,9 @@ class OrientationTracker(
         if (shouldRun && sensorRegistered.compareAndSet(false, true)) {
             lpfInit = false
             runCatching {
-                // 250 ms sampling period with 600 ms hardware FIFO batching: rotation follows
-                // within about 0.6 s with few application processor wakeups.
-                sm.registerListener(this, sensor, 250_000, 600_000, mainHandler)
+                // 333 ms sampling period with 1 s hardware FIFO batching: minimizes AP wakeups
+                // while keeping orientation switches responsive.
+                sm.registerListener(this, sensor, 333_000, 1_000_000, mainHandler)
                 Log.i(TAG, "Registered orientation sensor (${sensor.name}, claims=${claims.values.sum()})")
             }.onFailure {
                 sensorRegistered.set(false)
