@@ -35,6 +35,9 @@ export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_SESSION_TYPE="wayland"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
 
+# Limit glibc per-thread malloc arenas across the session (prevents 64-arena anon RSS bloat on 8-core ARM64).
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+
 # Linux owns text input; the Android IME is suppressed in AndySurface.
 export INPUT_METHOD="${INPUT_METHOD:-none}"
 export QT_IM_MODULE="${QT_IM_MODULE:-wayland}"

@@ -49,6 +49,9 @@ on property:sys.boot_completed=1 && property:persist.andy.init_ver=1
 on property:sys.boot_completed=1 && property:persist.andy.init_ver=2
     trigger andy-provision
 
+on property:sys.boot_completed=1 && property:persist.andy.init_ver=3
+    trigger andy-provision
+
 on andy-provision
     # Disable Android 12+ Phantom Process Killer so Linux session processes are never SIGKILLed.
     exec - system system -- /system/bin/cmd device_config set_sync_disabled_for_tests persistent
@@ -148,7 +151,10 @@ on andy-provision
     exec - system system -- /system/bin/cmd settings put secure doze_pulse_on_pick_up 0
     exec - system system -- /system/bin/cmd settings put secure doze_pulse_on_double_tap 0
     exec - system system -- /system/bin/cmd device_config put attention_manager_service enable_flip_to_screen_off false
-    setprop persist.andy.init_ver 3
+    # AOT-compile core substrate APKs to native ARM64 machine code (`speed`) for zero JIT warmup.
+    exec - system system -- /system/bin/cmd package compile -m speed -f org.andy.surface
+    exec - system system -- /system/bin/cmd package compile -m speed -f org.andy.framework
+    setprop persist.andy.init_ver 4
 
 service andy-supervisor /system_ext/bin/andy-supervisor \
         --rootfs /data/andy/arch \
