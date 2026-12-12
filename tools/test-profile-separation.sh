@@ -8,7 +8,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # 1. Core `andy` driver files must never hardcode desktop-profile or QML shell hooks
 for core_file in \
     "$REPO_ROOT/supervisor/src/supervisor.rs" \
-    "$REPO_ROOT/shell/andy-session.sh" \
+    "$REPO_ROOT/session/andy-session.sh" \
     "$REPO_ROOT/supervisor/gpu/kgsl_egl_shim.c"; do
     if grep -n -iE "omamobile|omandy|omarchy-shell|omarchy-lock-password|omarchy-brightness|Launcher\.qml|LockView\.qml|squeekboard" "$core_file"; then
         echo "FAIL: profile-specific coupling leaked into andy core file: $core_file" >&2
@@ -22,7 +22,7 @@ if [[ -d "$REPO_ROOT/profiles" ]]; then
     exit 1
 fi
 
-bash -n "$REPO_ROOT/shell/andy-session.sh"
+bash -n "$REPO_ROOT/session/andy-session.sh"
 
 TMP_HOME="$(mktemp -d)"
 trap 'rm -rf "$TMP_HOME"' EXIT
@@ -36,7 +36,7 @@ for pair in \
     "hyprland:exec Hyprland (AQ_BACKENDS=wayland, profile=generic)"; do
     wm="${pair%%:*}"
     pat="${pair#*:}"
-    out="$(HOME="$TMP_HOME" XDG_RUNTIME_DIR="$TMP_HOME/run" ANDY_RUNTIME_DIR="$TMP_HOME/andy" ANDY_PROFILE=generic ANDY_SESSION="$wm" bash "$REPO_ROOT/shell/andy-session.sh" --dry-run)"
+    out="$(HOME="$TMP_HOME" XDG_RUNTIME_DIR="$TMP_HOME/run" ANDY_RUNTIME_DIR="$TMP_HOME/andy" ANDY_PROFILE=generic ANDY_SESSION="$wm" bash "$REPO_ROOT/session/andy-session.sh" --dry-run)"
     grep -q "$pat" <<<"$out"
 done
 

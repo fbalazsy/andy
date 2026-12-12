@@ -135,7 +135,7 @@ def run_smoke(serial: Optional[str], mcp_url: Optional[str], require_release_key
 def main() -> int:
     ap = argparse.ArgumentParser(description="andy read-only PII-masked smoke test")
     ap.add_argument("--serial", default=None, help="ADB serial (or 'none' to skip ADB)")
-    ap.add_argument("--mcp-url", default=None, help="Optional android-bridge HTTP URL (e.g. http://127.0.0.1:8443)")
+    ap.add_argument("--varlink-socket", default=None, help="Optional AndyFramework Varlink socket path")
     ap.add_argument("--require-release-keys", action="store_true", help="Fail gate if ro.build.tags!=release-keys or ro.debuggable!=0 (production release-keys gate)")
     ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     args = ap.parse_args()

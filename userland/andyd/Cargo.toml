@@ -6,10 +6,10 @@ license.workspace = true
 description = "Session daemon projecting the org.andy Varlink interfaces onto freedesktop D-Bus interfaces"
 
 [dependencies]
-andy-audit = { path = "../andy-audit" }
-andy-display = { path = "../andy-display" }
-andy-kernel = { path = "../andy-kernel" }
-andy-varlink = { path = "../andy-varlink" }
+andy-audit = { path = "../audit" }
+andy-display = { path = "../display" }
+andy-kernel = { path = "../runtime" }
+andy-varlink = { path = "../varlink" }
 base64.workspace = true
 ed25519-compact.workspace = true
 libc.workspace = true

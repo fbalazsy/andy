@@ -109,7 +109,7 @@ class AndyNotificationListenerService : NotificationListenerService() {
                 ?: return Outcome.NOT_FOUND
             val pi = chosen.actionIntent ?: return Outcome.FAILED
             val pkg = sbn.packageName ?: ""
-            val displayId = AndyVirtualWindowManager.listActiveWindows()[pkg]?.takeIf { it > 0 }
+            val displayId = VirtualWindowManager.listActiveWindows()[pkg]?.takeIf { it > 0 }
             val sent = runCatching { pi.send(context, 0, null, null, null, null, launchOptions(displayId)); true }.getOrDefault(false)
             if (!sent) return Outcome.FAILED
             if (displayId != null) keepOnDisplay(context, pkg, displayId)
@@ -119,7 +119,7 @@ class AndyNotificationListenerService : NotificationListenerService() {
         /** The window of an app opened for this notification may still be starting. */
         private fun waitForWindow(pkg: String): Int? {
             repeat(9) { i ->
-                AndyVirtualWindowManager.listActiveWindows()[pkg]?.takeIf { it > 0 }?.let { return it }
+                VirtualWindowManager.listActiveWindows()[pkg]?.takeIf { it > 0 }?.let { return it }
                 if (i < 8) Thread.sleep(50L)
             }
             return null
@@ -138,7 +138,7 @@ class AndyNotificationListenerService : NotificationListenerService() {
         private fun keepOnDisplay(context: Context, pkg: String, displayId: Int) {
             if (pkg.isEmpty()) return
             for (delayMs in longArrayOf(80L, 250L, 600L)) {
-                mainHandler.postDelayed({ AndyVirtualWindowManager.keepPackageTasksOnDisplay(context, pkg, displayId) }, delayMs)
+                mainHandler.postDelayed({ VirtualWindowManager.keepPackageTasksOnDisplay(context, pkg, displayId) }, delayMs)
             }
         }
 

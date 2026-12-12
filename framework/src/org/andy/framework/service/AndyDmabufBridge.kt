@@ -5,7 +5,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 
 /**
- * Zero-copy DMA-BUF extractor for [AndyVirtualWindowManager].
+ * Zero-copy DMA-BUF extractor for [VirtualWindowManager].
  *
  * Calls `libandy_vd_dmabuf.so` (`AHardwareBuffer_getNativeHandle`) to duplicate the underlying
  * gralloc `dma_buf` file descriptor of an [ImageReader] [HardwareBuffer], allowing `andy-app-window`

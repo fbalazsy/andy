@@ -1,18 +1,18 @@
 [workspace]
 resolver = "2"
 members = [
-    "andy-kernel",
-    "andy-tee",
-    "andy-snap",
-    "andy-share",
-    "andy-display",
-    "andy-cam",
-    "andy-ota",
-    "andy-audit",
+    "runtime",
+    "auth",
+    "snapshot",
+    "share",
+    "display",
+    "camera",
+    "ota",
+    "audit",
     "andyd",
-    "andy-varlink",
-    "andy-cli",
-    "andy-bringup",
+    "varlink",
+    "cli",
+    "bringup",
 ]
 
 [workspace.package]

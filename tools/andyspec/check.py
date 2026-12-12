@@ -315,7 +315,7 @@ def _retired_names(naming: dict) -> list[str]:
     tracked = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=REPO, capture_output=True, text=True).stdout.split()
     hits: dict[str, Counter] = defaultdict(Counter)
     for rel in tracked:
-        if rel.startswith(("spec/", "tools/andyspec/", "tools/andy-spec", "Documentation/spec/")) or rel.endswith((".png", ".lock", ".jar", ".so")):
+        if rel.startswith(("spec/", "tools/andyspec/", "tools/andy-spec", "docs/spec/")) or rel.endswith((".png", ".lock", ".jar", ".so")):
             continue
         p = REPO / rel
         try:
@@ -324,7 +324,7 @@ def _retired_names(naming: dict) -> list[str]:
             continue
         for name in retired:
             if name.endswith("/"):
-                if rel.startswith(name):
+                if rel.startswith(name) or re.search(r"(?<![A-Za-z0-9_.-])" + re.escape(name), text):
                     hits[name][rel] += 1
                 continue
             if re.search(r"(?<![A-Za-z0-9_.-])" + re.escape(name) + r"(?![A-Za-z0-9_])", text):

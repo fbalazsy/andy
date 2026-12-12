@@ -343,7 +343,7 @@ int make_memfd_buffer(size_t size) {
 
 int main() {
     const std::string sock =
-        (std::filesystem::temp_directory_path() / ("andy-surface-host-test-" + std::to_string(getpid()) + ".sock"))
+        (std::filesystem::temp_directory_path() / ("andy-surface-test-" + std::to_string(getpid()) + ".sock"))
             .string();
 
     WaylandHostConfig cfg{};

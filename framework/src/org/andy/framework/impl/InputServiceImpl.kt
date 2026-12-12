@@ -6,7 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import org.andy.framework.service.AndyFrameworkService
 import org.andy.framework.service.AndyImeBridgeService
-import org.andy.framework.service.AndyVirtualWindowManager
+import org.andy.framework.service.VirtualWindowManager
 import org.andy.framework.varlink.CallContext
 import org.andy.framework.varlink.InputIdl
 import org.andy.framework.varlink.InputService
@@ -30,7 +30,7 @@ class InputServiceImpl(private val svc: AndyFrameworkService) : InputService {
             throw VarlinkError.protectedPackage(pkg)
         }
         val ok = AndyImeBridgeService.commitUtf8(pkg, params.text) ||
-            AndyVirtualWindowManager.typeTextOnPackageDisplay(svc, pkg, params.text)
+            VirtualWindowManager.typeTextOnPackageDisplay(svc, pkg, params.text)
         if (!ok) {
             throw VarlinkError.unavailable("no active input target for $pkg")
         }

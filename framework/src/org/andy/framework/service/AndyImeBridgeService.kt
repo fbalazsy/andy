@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * It never draws a soft keyboard (`onEvaluateInputViewShown() = false`,
  * `onCreateInputView() = null`). Instead it:
- * 1. tells [AndyVirtualWindowManager] when an editable field gains or loses focus, with its
+ * 1. tells [VirtualWindowManager] when an editable field gains or loses focus, with its
  *    `inputType`, so the session's on-screen keyboard opens with a matching layout;
  * 2. commits text, deletions, editor actions and clipboard context actions from the session
  *    through the [android.view.inputmethod.InputConnection], independent of display 0 focus.
@@ -208,19 +208,19 @@ class AndyImeBridgeService : InputMethodService() {
         val prevPkg = lastEditablePkg
         if (inputType != InputType.TYPE_NULL) {
             if (prevPkg != null && prevPkg != pkg) {
-                AndyVirtualWindowManager.notifyImeState(prevPkg, false, 0)
+                VirtualWindowManager.notifyImeState(prevPkg, false, 0)
             }
             lastEditablePkg = pkg
             if (!restarting) {
                 suppressHideUntilMs = SystemClock.uptimeMillis() + 600L
                 Log.i(TAG, "onStartInput pkg=$pkg inputType=0x${inputType.toString(16)} -> Linux OSK")
-                AndyVirtualWindowManager.notifyImeState(pkg, true, inputType)
+                VirtualWindowManager.notifyImeState(pkg, true, inputType)
             }
         } else if (pkg == prevPkg && SystemClock.uptimeMillis() >= suppressHideUntilMs) {
             // Same embedded app explicitly moved focus to a non-editable view
             // (ignoring transient TYPE_NULL fired during VirtualDisplay OSK resize relayout).
             lastEditablePkg = null
-            AndyVirtualWindowManager.notifyImeState(pkg, false, 0)
+            VirtualWindowManager.notifyImeState(pkg, false, 0)
         }
     }
 
@@ -239,7 +239,7 @@ class AndyImeBridgeService : InputMethodService() {
         lastEditablePkg = pkg
         suppressHideUntilMs = SystemClock.uptimeMillis() + 600L
         Log.i(TAG, "onShowInputRequested pkg=$pkg rawType=0x${rawType.toString(16)} eff=0x${effectiveType.toString(16)} -> Linux OSK")
-        AndyVirtualWindowManager.notifyImeState(pkg, true, effectiveType)
+        VirtualWindowManager.notifyImeState(pkg, true, effectiveType)
         // Strictly return false so Android never creates or draws an Android IME window.
         return false
     }
@@ -254,7 +254,7 @@ class AndyImeBridgeService : InputMethodService() {
         val pkg = currentInputEditorInfo?.packageName
         if (pkg != null && pkg == lastEditablePkg) {
             lastEditablePkg = null
-            AndyVirtualWindowManager.notifyImeState(pkg, false, 0)
+            VirtualWindowManager.notifyImeState(pkg, false, 0)
         }
         super.hideWindow()
     }

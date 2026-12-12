@@ -1,0 +1,26 @@
+[package]
+name = "andy-venus"
+version = "0.5.0"
+edition = "2021"
+license = "MIT"
+description = "andy-venus: Venus Vulkan render server gate, GPU backend selection and AVF/pKVM AF_VSOCK bridge"
+
+[lib]
+name = "andy_venus"
+path = "src/lib.rs"
+
+[[bin]]
+name = "andy-venus"
+path = "src/bin/andy-venus.rs"
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

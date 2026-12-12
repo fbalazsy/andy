@@ -6,10 +6,10 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import java.io.ByteArrayOutputStream
-import org.andy.framework.service.AndyCamera2Bridge
+import org.andy.framework.service.Camera2StreamBridge
 import org.andy.framework.service.AndyFrameworkService
-import org.andy.framework.service.AndyMediaCodecBridge
-import org.andy.framework.service.AndyVirtualWindowManager
+import org.andy.framework.service.MediaCodecBridge
+import org.andy.framework.service.VirtualWindowManager
 import org.json.JSONObject
 
 /**
@@ -87,7 +87,7 @@ object UpgradeSessions {
             svc.audit.append("uid=$uid pid=$pid", method, "accepted")
 
             when (method) {
-                "app/stream" -> AndyVirtualWindowManager.streamSession(
+                "app/stream" -> VirtualWindowManager.streamSession(
                     context = svc,
                     launchOnDisplay = svc::launchActivity,
                     params = params,
@@ -95,14 +95,14 @@ object UpgradeSessions {
                     rawIn = rawIn,
                     rawOut = rawOut,
                 )
-                "camera/stream" -> AndyCamera2Bridge.streamSession(
+                "camera/stream" -> Camera2StreamBridge.streamSession(
                     context = svc,
                     params = params,
                     rawIn = rawIn,
                     rawOut = rawOut,
                     sock = sock,
                 )
-                "media/decode" -> AndyMediaCodecBridge.decodeSession(
+                "media/decode" -> MediaCodecBridge.decodeSession(
                     params = params,
                     sock = sock,
                     rawIn = rawIn,

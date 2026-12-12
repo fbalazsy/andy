@@ -56,7 +56,7 @@ def main() -> int:
                 py_compile.compile(str(p), doraise=True)
             except py_compile.PyCompileError as e:
                 errs.append(f"py_compile failed for {rel}: {e}")
-        if rel.startswith(("assets/", "surface-host/protocols/")) or rel == "tools/pr-check":
+        if rel.startswith(("assets/", "surface/protocols/")) or rel == "tools/pr-check":
             continue
         try:
             txt = p.read_text(encoding="utf-8")

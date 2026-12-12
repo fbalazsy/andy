@@ -1,9 +1,9 @@
 """`andy-spec gen`: produce every artefact derived from the spec.
 
   spec/generated/varlink/<interface>.varlink   Varlink IDL (varlink.org)
-  userland/andy-varlink/src/                   Rust types, clients, framing
+  userland/varlink/src/                        Rust types, clients, framing
   framework/src/org/andy/framework/varlink/    Kotlin types, service interfaces, dispatcher, server
-  Documentation/spec/                          reStructuredText reference
+  docs/spec/                                   reStructuredText reference
 
 Generated files carry a "do not edit" header. `andy-spec check` regenerates
 in memory and fails when a committed file differs.
@@ -873,7 +873,7 @@ def outputs() -> dict[Path, str]:
     out: dict[Path, str] = {}
     for i in ifaces:
         out[SPEC / "generated" / "varlink" / f"{i['interface']}.varlink"] = varlink_idl(i)
-    crate = REPO / "userland" / "andy-varlink"
+    crate = REPO / "userland" / "varlink"
     out[crate / "Cargo.toml"] = f"# {HDR}\n" + RUST_CARGO
     out[crate / "src" / "lib.rs"] = f"// {HDR}\n" + RUST_RUNTIME
     out[crate / "src" / "generated.rs"] = rust_generated(ifaces, pol)
@@ -884,7 +884,7 @@ def outputs() -> dict[Path, str]:
     for i in fw:
         out[kt / f"{i['interface'].split('.')[-1]}.kt"] = kotlin_file(i)
     for name, text in docs(ifaces).items():
-        out[REPO / "Documentation" / "spec" / name] = text
+        out[REPO / "docs" / "spec" / name] = text
     return out
 
 

@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import org.andy.framework.service.AndyCamera2Bridge
+import org.andy.framework.service.Camera2StreamBridge
 import org.andy.framework.service.AndyFrameworkService
 import org.andy.framework.service.discoverTorchCameraId
 import org.andy.framework.service.torch
@@ -74,7 +74,7 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
     }
 
     override fun list(params: CameraIdl.ListParams, call: CallContext): CameraIdl.ListReply {
-        val raw = AndyCamera2Bridge.listCamerasJson(svc)
+        val raw = Camera2StreamBridge.listCamerasJson(svc)
         val cameras = ArrayList<CameraIdl.CameraInfo>(raw.length())
         for (i in 0 until raw.length()) {
             val item = raw.getJSONObject(i)
@@ -99,7 +99,7 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
 
     override fun capture(params: CameraIdl.CaptureParams, call: CallContext): CameraIdl.CaptureReply {
         val lens = params.camera?.trim()?.ifEmpty { null } ?: "back"
-        val file = runCatching { AndyCamera2Bridge.captureStill(svc, lens) }
+        val file = runCatching { Camera2StreamBridge.captureStill(svc, lens) }
             .getOrElse { throw VarlinkError.unavailable(it.message ?: "camera") }
         return CameraIdl.CaptureReply(path = file.absolutePath)
     }
@@ -151,10 +151,10 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
             throw invalidParameter("format")
         }
 
-        // Verify the camera is accessible through Camera2 and AndyCamera2Bridge.
+        // Verify the camera is accessible through Camera2 and Camera2StreamBridge.
         runCatching {
             camMgr.getCameraCharacteristics(camId)
-            AndyCamera2Bridge.listCamerasJson(svc)
+            Camera2StreamBridge.listCamerasJson(svc)
         }.getOrElse { e ->
             throw VarlinkError.unavailable(e.message ?: "camera")
         }

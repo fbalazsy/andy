@@ -69,8 +69,9 @@ components:
     android_package: org.andy.framework
     selinux: [andy_framework_app, andy_framework_socket]
     varlink: org.andy.Framework
-    replaces: [android-bridge/, AndyBridge, org.andy.bridge, org.andy.agentcore, AndyAgentCore,
-               andy_bridge_app, andy_bridge_sock_file, mcp.sock, AndyBridgeToolDispatcher, McpServer]
+    replaces: [android-bridge/, android-bridge, AndyBridge, org.andy.bridge, org.andy.agentcore, AndyAgentCore,
+               andy_bridge_app, andy_bridge_sock_file, mcp.sock, AndyBridgeToolDispatcher, McpServer,
+               AndyAudioFifoBridge, AndyCamera2Bridge, AndyMediaCodecBridge, AndyOrientationBridge, AndyVirtualWindowManager]
 
   surface:
     side: android
@@ -79,16 +80,18 @@ components:
     android_module: AndySurface
     android_package: org.andy.surface
     selinux: [andy_surface_app, andy_surface_socket, andy_surface_socket_dir]
-    replaces: [surface-host/, AndySurfaceHost, org.andy.surfacehost, libandy_surface_host,
+    replaces: [surface-host/, surface-host, AndySurfaceHost, org.andy.surfacehost, libandy_surface_host,
                andy_surface_host_app, andy_surface_sock_file, andy_surface_sock_dir]
 
   venus:
     side: android
-    description: Vulkan (Venus) render server for session GPU clients.
-    path: backends/andy-universal/
+    description: Vulkan (Venus) render server, GPU backend selector and AVF/pKVM bridge.
+    path: venus/
     binary: andy-venus
     selinux: [andy_venus, andy_venus_exec, andy_venus_socket]
-    replaces: [andy_venus_host, andy_venus_host_exec, andy_venus_sock_file]
+    replaces: [backends/andy-universal/, backends/, andy-universal, libandy_universal,
+               verify-universal-backends.sh, universal-backends.md,
+               andy_venus_host, andy_venus_host_exec, andy_venus_sock_file]
 
   andyd:
     side: session
@@ -102,24 +105,41 @@ components:
 
   andy:
     side: session
-    description: Command line front end for every org.andy interface (`andy <interface> <method> --json`).
-    path: userland/andy-cli/
+    description: Command line front end for every org.andy interface (`andy call <Interface>.<Method>`).
+    path: userland/cli/
     binary: andy
+    replaces: [userland/andy-cli/, userland/andy-varlink/, userland/andy-bringup/, userland/andy-display/,
+               userland/andy-cam/, userland/andy-kernel/, userland/andy-ota/, userland/andy-snap/,
+               userland/andy-tee/, userland/andy-vaapi/, install-andy.sh, run-all-tests.sh]
+
+  andy-session:
+    side: session
+    description: WM/DE-agnostic Linux session launcher (`andy-session`).
+    path: session/
+    binary: andy-session
+    replaces: [shell/andy-session.sh]
+
+  andy-app-window:
+    side: session
+    description: Wayland `xdg_toplevel` client presenting embedded Android VirtualDisplay windows.
+    path: userland/app-window/
+    binary: andy-app-window
+    replaces: [userland/andy-app-window/]
 
   andy-share:
     side: session
     description: Clipboard synchronisation, URI handler routing and Android share-target inbox.
-    path: userland/andy-share/
+    path: userland/share/
     binary: andy-share
-    replaces: [userland/andy-bridge/, andy-bridge, andy-open, omandy-open, OmandyAndyBridge]
+    replaces: [userland/andy-share/, userland/andy-bridge/, andy-bridge, andy-open, omandy-open, OmandyAndyBridge]
 
   andy-audit:
     side: session
     description: Audit log reader and verifier for privileged operations.
-    path: userland/andy-audit/
+    path: userland/audit/
     binary: andy-audit
     dbus: org.andy.Audit
-    replaces: [userland/andy-activity/, andy-activity, org.andy.Activity, mcp_watcher]
+    replaces: [userland/andy-audit/, userland/andy-activity/, andy-activity, org.andy.Activity, mcp_watcher]
 
 identifiers:
   dbus:

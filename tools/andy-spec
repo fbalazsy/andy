@@ -15,7 +15,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sync", help="download pinned upstream inventories into spec/inventory")
     s.add_argument("--only", nargs="*", choices=["kernel", "bionic", "posix", "ioctl", "dbus"])
-    sub.add_parser("gen", help="regenerate Varlink IDL, Rust and Kotlin bindings and Documentation/spec")
+    sub.add_parser("gen", help="regenerate Varlink IDL, Rust and Kotlin bindings and docs/spec")
     sub.add_parser("check", help="validate the spec and prove it complete (the gate)")
     sub.add_parser("derive", help="seed bindings for inventory rows that have none (review: derived)")
     args = ap.parse_args()

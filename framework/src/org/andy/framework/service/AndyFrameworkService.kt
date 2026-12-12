@@ -170,8 +170,8 @@ class AndyFrameworkService : Service() {
 
     @Volatile private var running = false
     private var listener: LocalServerSocket? = null
-    private var audioBridge: AndyAudioFifoBridge? = null
-    internal var orientationBridge: AndyOrientationBridge? = null
+    private var audioBridge: AudioFifoBridge? = null
+    internal var orientationBridge: OrientationTracker? = null
     private var stateReceiver: BroadcastReceiver? = null
     private var packageReceiver: BroadcastReceiver? = null
     private var brightnessObserver: ContentObserver? = null
@@ -288,8 +288,8 @@ class AndyFrameworkService : Service() {
 
         AndyNotificationListenerService.onChanged = { removedKey -> if (running) executor.execute { notifications.changed(removedKey) } }
         AndyInCallService.stateChangeListener = { if (running) executor.execute { telephony.modemChanged() } }
-        audioBridge = AndyAudioFifoBridge(this).also { it.start() }
-        orientationBridge = AndyOrientationBridge(
+        audioBridge = AudioFifoBridge(this).also { it.start() }
+        orientationBridge = OrientationTracker(
             context = this,
             onPhysicalOrientationChanged = { if (running) executor.execute { display.orientationChanged() } },
             onAppOrientationChanged = { pkg, hint -> if (running) executor.execute { display.appOrientationChanged(pkg, hint) } },

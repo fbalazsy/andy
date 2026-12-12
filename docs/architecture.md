@@ -26,12 +26,13 @@
 
 ### Embedded Android Windows (`andy-app-window`)
 - `andyd` generates `.desktop` entries (`Exec=andy launch <pkg>`) for User 0 Android apps.
-- `andy-app-window` opens a native Wayland `xdg_toplevel` backed by a 1:1 physical-pixel Android `VirtualDisplay` (`flags=0x54d`) streaming via double-buffered `wl_shm_pool` with `wl_surface.frame` VSYNC backpressure (`0%` CPU when occluded).
+- `andy-app-window` (`userland/app-window/`) opens a native Wayland `xdg_toplevel` backed by a 1:1 physical-pixel, native-refresh-rate (120 Hz) Android `VirtualDisplay` (`flags=0x54d`) streaming zero-copy GPU `DMA-BUF` frames (`zwp_linux_dmabuf_v1`, `wl_shm` fallback) with `wl_surface.frame` VSYNC backpressure (`0%` CPU when occluded).
 - Multi-touch (`uinput`), Wayland IME (`zwp_text_input_v3` via `AndyImeBridgeService`), orientation, and task lifecycle stay synchronized with the compositor.
 
-### Camera2 (`libcamera`) & Audio (`PipeWire`)
-- While `AndySurface` is focused, it binds `AndyFramework` with `BIND_INCLUDE_CAPABILITIES` so `PipelineHandlerAndy` streams all physical Camera2 lenses over a lock-free `OMCA` seqlock `memfd` ring into standard `libcamera` apps, yielding automatically if an Android app opens the camera.
-- `AndyAudioFifoBridge` bridges `PipeWire` PCM streams to Android `AAudio`/`AudioTrack` with VoLTE `AudioFocus` arbitration.
+### Camera2 (`libcamera`), Video (`VA-API`) & Audio (`PipeWire`)
+- While `AndySurface` is focused, it binds `AndyFramework` with `BIND_INCLUDE_CAPABILITIES` so `PipelineHandlerAndy` streams physical Camera2 lenses (`ACDM` zero-copy `HardwareBuffer` `DMA-BUF`) into standard `libcamera` apps, yielding automatically if an Android app opens the camera.
+- `andy_drv_video.so` (`userland/vaapi/`) bridges Linux VA-API hardware video decoding to Android `MediaCodec` (`AMDD` zero-copy `DMA-BUF`).
+- `AudioFifoBridge` bridges `PipeWire` PCM streams to Android `AAudio`/`AudioTrack` with VoLTE `AudioFocus` arbitration.
 
-### Multi-SoC GPU & AVF/pKVM (`andy-universal`)
-- Selects native Turnip KGSL (Snapdragon), `venus-gate` hardware Vulkan proxy (ARM Mali/Exynos/Dimensity/Tensor), or AVF/pKVM `AF_VSOCK` `SCM_RIGHTS` virtualization automatically. See [universal-backends.md](universal-backends.md).
+### Multi-SoC GPU & AVF/pKVM (`andy-venus`)
+- Selects native Turnip KGSL (Snapdragon), `venus-gate` hardware Vulkan proxy (ARM Mali/Exynos/Dimensity/Tensor), or AVF/pKVM `AF_VSOCK` `SCM_RIGHTS` virtualization automatically. See [gpu-backends.md](gpu-backends.md).

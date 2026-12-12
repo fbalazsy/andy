@@ -27,7 +27,7 @@ BOARD_PLAT_PRIVATE_SEPOLICY_DIR += \
     vendor/andy/framework/sepolicy \
     vendor/andy/surface/sepolicy \
     vendor/andy/supervisor/sepolicy \
-    vendor/andy/backends/andy-universal/sepolicy
+    vendor/andy/venus/sepolicy
 
 # Strip duplicate AOSP GUI sample apps and unused background daemons so Android
 # runs lean as a headless hardware backend on every target device.

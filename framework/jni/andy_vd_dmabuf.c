@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Zero-copy HardwareBuffer -> DMA-BUF fd extractor for AndyVirtualWindowManager.
+// Zero-copy HardwareBuffer -> DMA-BUF fd extractor for VirtualWindowManager.
 //
 // Uses only standard public Android NDK APIs (API 29+):
 //   - AHardwareBuffer_fromHardwareBuffer (libandroid.so)
