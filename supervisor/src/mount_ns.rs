@@ -401,6 +401,14 @@ pub fn enter_mount_namespace(cfg: &MountConfig) -> io::Result<MountReport> {
         }
     }
     let _ = create_symlink_if_missing("/run/andy/wayland-0", &user_run_dir.join("wayland-0"));
+    // Also provision root's tmpfs runtime directory (/run/user/0, 0700) so privileged tools
+    // such as GnuPG / `pacman-key` place their runtime sockets on tmpfs.
+    let root_run_dir = user_parent_dir.join("0");
+    let _ = fs::create_dir_all(&root_run_dir);
+    let _ = fs::set_permissions(
+        &root_run_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    );
 
     // 8c. Bind-mount the runtime directory (/data/andy/run) at /run/andy, ~/Phone
     //     (/data/media/0), and the Mesa shader cache.

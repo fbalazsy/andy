@@ -81,6 +81,8 @@ allow andy_supervisor toolbox_exec:file rx_file_perms;
 allow andy_supervisor andy_data_file:dir { create_dir_perms mounton };
 allow andy_supervisor andy_data_file:file { create_file_perms link execute execute_no_trans map mounton };
 allow andy_supervisor andy_data_file:lnk_file create_file_perms;
+allow andy_supervisor andy_data_file:sock_file create_file_perms;
+allow andy_supervisor andy_data_file:fifo_file create_file_perms;
 allow andy_supervisor andy_run_file:dir { create_dir_perms mounton };
 allow andy_supervisor andy_run_file:file { create_file_perms link };
 allow andy_supervisor andy_run_file:sock_file create_file_perms;
