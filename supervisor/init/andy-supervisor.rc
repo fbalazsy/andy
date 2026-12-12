@@ -38,7 +38,7 @@ on property:sys.boot_completed=1 && property:ro.andy.adb_default=0
     exec - system system -- /system/bin/cmd settings put global adb_enabled 0
 
 # Generic device-agnostic backend provisioning for org.andy.framework (runs on any Android 12+ host).
-on property:sys.boot_completed=1 && property:persist.andy.init_ver!=2
+on property:sys.boot_completed=1 && property:persist.andy.init_ver!=3
     # Disable Android 12+ Phantom Process Killer so Linux session processes are never SIGKILLed.
     exec - system system -- /system/bin/cmd device_config set_sync_disabled_for_tests persistent
     exec - system system -- /system/bin/cmd device_config put activity_manager max_phantom_processes 2147483647
@@ -123,7 +123,21 @@ on property:sys.boot_completed=1 && property:persist.andy.init_ver!=2
     exec - system system -- /system/bin/cmd settings put system accelerometer_rotation 0
     exec - system system -- /system/bin/cmd settings delete global policy_control
     exec - system system -- /system/bin/cmd settings put secure enabled_accessibility_services ""
-    setprop persist.andy.init_ver 2
+    # Enable native cgroup v2 Cached Apps Freezer + App Standby for zero-wakeup background Android apps.
+    exec - system system -- /system/bin/cmd settings put global cached_apps_freezer enabled
+    exec - system system -- /system/bin/cmd device_config put activity_manager_native_boot use_freezer true
+    exec - system system -- /system/bin/cmd device_config put activity_manager_native_boot freeze_debounce_timeout 10000
+    exec - system system -- /system/bin/cmd settings put global adaptive_battery_management_enabled 1
+    exec - system system -- /system/bin/cmd settings put global app_standby_enabled 1
+    # Disable unused background radio scans, hidden Android AOD/Doze, and continuous FaceDown accelerometer.
+    exec - system system -- /system/bin/cmd settings put global wifi_scan_always_enabled 0
+    exec - system system -- /system/bin/cmd settings put global ble_scan_always_enabled 0
+    exec - system system -- /system/bin/cmd settings put secure doze_enabled 0
+    exec - system system -- /system/bin/cmd settings put secure doze_always_on 0
+    exec - system system -- /system/bin/cmd settings put secure doze_pulse_on_pick_up 0
+    exec - system system -- /system/bin/cmd settings put secure doze_pulse_on_double_tap 0
+    exec - system system -- /system/bin/cmd device_config put attention_manager_service enable_flip_to_screen_off false
+    setprop persist.andy.init_ver 3
 
 service andy-supervisor /system_ext/bin/andy-supervisor \
         --rootfs /data/andy/arch \
