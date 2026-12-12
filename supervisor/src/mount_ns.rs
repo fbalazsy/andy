@@ -415,7 +415,7 @@ pub fn enter_mount_namespace(cfg: &MountConfig) -> io::Result<MountReport> {
                 &suid_dir,
                 Some("tmpfs"),
                 libc::MS_NODEV as libc::c_ulong,
-                Some("mode=0755,size=4m"),
+                Some("mode=0755,size=4m,context=u:object_r:andy_data_file:s0"),
             )
             .is_ok()
         {

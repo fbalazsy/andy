@@ -859,129 +859,174 @@ pub async fn run_monitors(
     }
 
     // 9. Bidirectional Android <-> Wayland clipboard bridge (event-driven, zero polling).
-    //    Only active when WAYLAND_DISPLAY is present in the session environment.
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+    //    `andyd` may start before the compositor creates `wayland-1`, so wait lazily for a
+    //    compositor socket in XDG_RUNTIME_DIR before attaching `wl-copy` / `wl-paste --watch`.
+    if std::env::var_os("XDG_RUNTIME_DIR").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
         let last_clip: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let (fw_clip, mut sd_clip) = (fw.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            let mut wl_display: Option<String> = None;
+            while !*sd_clip.borrow() {
+                if let Some(d) = discover_compositor_wayland_display() {
+                    wl_display = Some(d);
+                    break;
+                }
+                tokio::select! {
+                    _ = sd_clip.changed() => return,
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                }
+            }
+            let Some(wl_display) = wl_display else { return };
 
-        // 9a. Android -> Wayland (org.andy.Clipboard.Monitor -> wl-copy)
-        {
-            let (fw, sd, last) = (fw.clone(), shutdown.clone(), last_clip.clone());
-            tasks.push(tokio::spawn(async move {
-                monitor::<andy_varlink::clipboard::MonitorReply, _>(
-                    fw,
-                    andy_varlink::clipboard::methods::MONITOR,
-                    sd,
-                    move |reply: andy_varlink::clipboard::MonitorReply| {
-                        let last = last.clone();
-                        async move {
-                            let Some(text) = reply.text else { return };
-                            if text.is_empty() {
-                                return;
-                            }
-                            {
-                                let mut guard = last.lock().await;
-                                if guard.as_deref() == Some(text.as_str()) {
+            // 9a. Android -> Wayland (org.andy.Clipboard.Monitor -> wl-copy)
+            let android_to_wl = {
+                let (fw, sd, last, wl) = (fw_clip.clone(), sd_clip.clone(), last_clip.clone(), wl_display.clone());
+                tokio::spawn(async move {
+                    monitor::<andy_varlink::clipboard::MonitorReply, _>(
+                        fw,
+                        andy_varlink::clipboard::methods::MONITOR,
+                        sd,
+                        move |reply: andy_varlink::clipboard::MonitorReply| {
+                            let (last, wl) = (last.clone(), wl.clone());
+                            async move {
+                                let Some(text) = reply.text else { return };
+                                if text.is_empty() {
                                     return;
                                 }
-                                *guard = Some(text.clone());
-                            }
-                            let _ = tokio::task::spawn_blocking(move || {
-                                use std::io::Write;
-                                use std::process::{Command, Stdio};
-                                if let Ok(mut child) = Command::new("wl-copy")
-                                    .args(["--type", "text/plain;charset=utf-8"])
-                                    .stdin(Stdio::piped())
-                                    .stdout(Stdio::null())
-                                    .stderr(Stdio::null())
-                                    .spawn()
                                 {
-                                    if let Some(mut stdin) = child.stdin.take() {
-                                        let _ = stdin.write_all(text.as_bytes());
+                                    let mut guard = last.lock().await;
+                                    if guard.as_deref() == Some(text.as_str()) {
+                                        return;
                                     }
-                                    let _ = child.wait();
+                                    *guard = Some(text.clone());
                                 }
-                            })
-                            .await;
-                        }
-                    },
-                )
-                .await;
-            }));
-        }
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    use std::io::Write;
+                                    use std::process::{Command, Stdio};
+                                    if let Ok(mut child) = Command::new("wl-copy")
+                                        .env("WAYLAND_DISPLAY", &wl)
+                                        .args(["--type", "text/plain;charset=utf-8"])
+                                        .stdin(Stdio::piped())
+                                        .stdout(Stdio::null())
+                                        .stderr(Stdio::null())
+                                        .spawn()
+                                    {
+                                        if let Some(mut stdin) = child.stdin.take() {
+                                            let _ = stdin.write_all(text.as_bytes());
+                                        }
+                                        let _ = child.wait();
+                                    }
+                                })
+                                .await;
+                            }
+                        },
+                    )
+                    .await;
+                })
+            };
 
-        // 9b. Wayland -> Android (wl-paste --watch -> org.andy.Clipboard.Set)
-        {
-            let (fw, mut sd, last) = (fw.clone(), shutdown.clone(), last_clip.clone());
-            tasks.push(tokio::spawn(async move {
-                use tokio::io::AsyncBufReadExt;
-                use tokio::process::Command;
+            // 9b. Wayland -> Android (wl-paste --watch -> org.andy.Clipboard.Set)
+            let wl_to_android = {
+                let (fw, mut sd, last, wl) = (fw_clip.clone(), sd_clip.clone(), last_clip.clone(), wl_display.clone());
+                tokio::spawn(async move {
+                    use tokio::io::AsyncBufReadExt;
+                    use tokio::process::Command;
 
-                let mut child = match Command::new("wl-paste")
-                    .args([
-                        "--no-newline",
-                        "--type",
-                        "text/plain",
-                        "--watch",
-                        "sh",
-                        "-c",
-                        "cat; printf '\\0'",
-                    ])
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::null())
-                    .kill_on_drop(true)
-                    .spawn()
-                {
-                    Ok(c) => c,
-                    Err(_) => return,
-                };
-                let Some(stdout) = child.stdout.take() else { return };
-                let mut reader = tokio::io::BufReader::new(stdout);
-                let mut buf = Vec::new();
-                loop {
-                    buf.clear();
-                    let read_res = tokio::select! {
-                        _ = sd.changed() => break,
-                        r = reader.read_until(0u8, &mut buf) => r,
+                    let mut child = match Command::new("wl-paste")
+                        .env("WAYLAND_DISPLAY", &wl)
+                        .args([
+                            "--no-newline",
+                            "--type",
+                            "text/plain",
+                            "--watch",
+                            "sh",
+                            "-c",
+                            "cat; printf '\\0'",
+                        ])
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null())
+                        .kill_on_drop(true)
+                        .spawn()
+                    {
+                        Ok(c) => c,
+                        Err(_) => return,
                     };
-                    match read_res {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {
-                            if buf.last() == Some(&0) {
-                                buf.pop();
-                            }
-                            let Ok(text) = String::from_utf8(buf.clone()) else { continue };
-                            if text.is_empty() {
-                                continue;
-                            }
-                            {
-                                let mut guard = last.lock().await;
-                                if guard.as_deref() == Some(text.as_str()) {
+                    let Some(stdout) = child.stdout.take() else { return };
+                    let mut reader = tokio::io::BufReader::new(stdout);
+                    let mut buf = Vec::new();
+                    loop {
+                        buf.clear();
+                        let read_res = tokio::select! {
+                            _ = sd.changed() => break,
+                            r = reader.read_until(0u8, &mut buf) => r,
+                        };
+                        match read_res {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                if buf.last() == Some(&0) {
+                                    buf.pop();
+                                }
+                                let Ok(text) = String::from_utf8(buf.clone()) else { continue };
+                                if text.is_empty() {
                                     continue;
                                 }
-                                *guard = Some(text.clone());
-                            }
-                            if let Ok(mut conn) = fw.connect().await {
-                                let _ = conn
-                                    .call::<_, serde_json::Value>(
-                                        andy_varlink::clipboard::methods::SET,
-                                        &andy_varlink::clipboard::SetParams {
-                                            text,
-                                            mime_type: Some("text/plain".to_string()),
-                                        },
-                                    )
-                                    .await;
+                                {
+                                    let mut guard = last.lock().await;
+                                    if guard.as_deref() == Some(text.as_str()) {
+                                        continue;
+                                    }
+                                    *guard = Some(text.clone());
+                                }
+                                if let Ok(mut conn) = fw.connect().await {
+                                    let _ = conn
+                                        .call::<_, serde_json::Value>(
+                                            andy_varlink::clipboard::methods::SET,
+                                            &andy_varlink::clipboard::SetParams {
+                                                text,
+                                                mime_type: Some("text/plain".to_string()),
+                                            },
+                                        )
+                                        .await;
+                                }
                             }
                         }
                     }
-                }
-                let _ = child.kill().await;
-            }));
-        }
+                    let _ = child.kill().await;
+                })
+            };
+
+            let _ = tokio::join!(android_to_wl, wl_to_android);
+        }));
     }
 
     for t in tasks {
         let _ = t.await;
     }
+}
+
+fn discover_compositor_wayland_display() -> Option<String> {
+    if let Ok(wd) = std::env::var("WAYLAND_DISPLAY") {
+        let trimmed = wd.trim();
+        if !trimmed.is_empty() && trimmed != "wayland-0" {
+            return Some(trimmed.to_string());
+        }
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let mut best: Option<(u32, String)> = None;
+    for ent in std::fs::read_dir(&runtime).ok()?.flatten() {
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if let Some(num_str) = name.strip_prefix("wayland-") {
+            if let Ok(n) = num_str.parse::<u32>() {
+                // Skip wayland-0 (the underlying display host); prefer the compositor's wayland-1+.
+                if n >= 1 && !name.ends_with(".lock") {
+                    if best.as_ref().map_or(true, |(bn, _)| n > *bn) {
+                        best = Some((n, name));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, name)| name)
 }
 
 fn orientation_str(ori: display::Orientation) -> &'static str {

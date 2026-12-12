@@ -224,9 +224,37 @@ impl Supervisor {
         {
             return;
         }
-        let script_rel = format!("etc/andy/profiles/{profile}/rootfs-sync.sh");
+        let mut resolved_profile = profile.to_string();
+        let mut script_rel = format!("etc/andy/profiles/{resolved_profile}/rootfs-sync.sh");
         if !self.cfg.rootfs.join(&script_rel).is_file() {
-            return;
+            // If a previously saved session.conf references a renamed profile, fall back to the
+            // sole installed profile directory containing `rootfs-sync.sh` and update session.conf.
+            let profiles_dir = self.cfg.rootfs.join("etc/andy/profiles");
+            let mut candidates = Vec::new();
+            if let Ok(entries) = fs::read_dir(&profiles_dir) {
+                for ent in entries.flatten() {
+                    let path = ent.path();
+                    if path.is_dir() && path.join("rootfs-sync.sh").is_file() {
+                        if let Some(name) = ent.file_name().to_str() {
+                            candidates.push(name.to_string());
+                        }
+                    }
+                }
+            }
+            if candidates.len() == 1 {
+                resolved_profile = candidates.remove(0);
+                script_rel = format!("etc/andy/profiles/{resolved_profile}/rootfs-sync.sh");
+                let conf_path = self.cfg.rootfs.join("etc/andy/session.conf");
+                if let Ok(raw) = fs::read_to_string(&conf_path) {
+                    let old_line = format!("ANDY_PROFILE={profile}");
+                    let new_line = format!("ANDY_PROFILE={resolved_profile}");
+                    if raw.contains(&old_line) {
+                        let _ = fs::write(&conf_path, raw.replace(&old_line, &new_line));
+                    }
+                }
+            } else {
+                return;
+            }
         }
         let mut cmd = Command::new("/bin/bash");
         cmd.arg(format!("/{script_rel}"))

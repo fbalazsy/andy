@@ -355,7 +355,13 @@ internal fun AndyFrameworkService.apps(): List<AppsIdl.App> {
                                 if (name == Intent.CATEGORY_BROWSABLE) hasBrowsable = true
                             }
                             "data" -> if (inFilter) {
-                                val s = xml.getAttributeValue(androidNs, "scheme")?.trim()?.lowercase()
+                                val resId = xml.getAttributeResourceValue(androidNs, "scheme", 0)
+                                val rawScheme = if (resId != 0) {
+                                    runCatching { pkgCtx.resources.getString(resId) }.getOrNull()
+                                } else {
+                                    xml.getAttributeValue(androidNs, "scheme")
+                                }
+                                val s = rawScheme?.trim()?.lowercase()
                                 if (!s.isNullOrEmpty()
                                     && s !in linuxOwnedSchemes
                                     && s[0].isLetter()
