@@ -625,6 +625,8 @@ fn handle_exec_privileged(
     let stream = reader.into_inner();
     let framework_sock = supervisor.config().run_dir.join("org.andy.Framework");
     let cache = Arc::clone(sudo_cache);
+    let session_uid = supervisor.config().creds.uid;
+    let session_gid = supervisor.config().creds.gid;
     let supplementary_gids: Vec<libc::gid_t> = supervisor
         .config()
         .creds
@@ -644,6 +646,8 @@ fn handle_exec_privileged(
             framework_sock,
             cache,
             dry_run,
+            session_uid,
+            session_gid,
             supplementary_gids,
         );
     });
@@ -660,6 +664,8 @@ fn run_exec_privileged_worker(
     framework_sock: PathBuf,
     cache: Arc<Mutex<Option<Instant>>>,
     dry_run: bool,
+    session_uid: u32,
+    session_gid: u32,
     supplementary_gids: Vec<libc::gid_t>,
 ) {
     struct FdGuard(Option<RawFd>);
@@ -707,7 +713,18 @@ fn run_exec_privileged_worker(
     };
 
     if caller != Caller::Root && !sudo_cache_valid(&cache) {
-        if let Err(reason) = confirm_biometric(&framework_sock, &p) {
+        let auth_res = if let Some(ref cred) = p.credential {
+            verify_session_pin(ns_guard.0, session_uid, session_gid, cred)
+        } else {
+            match confirm_biometric(&framework_sock, &p) {
+                Ok(()) => Ok(()),
+                Err(reason) if reason.contains("Unavailable") => {
+                    Err("pin_required".to_string())
+                }
+                Err(reason) => Err(reason),
+            }
+        };
+        if let Err(reason) = auth_res {
             close_stdio(stdio_fds);
             let _ = varlink::write_reply(
                 &mut writer,
@@ -939,6 +956,50 @@ fn confirm_biometric(framework_sock: &Path, p: &ExecPrivilegedParams) -> Result<
         return Err(detail.to_string());
     }
     Ok(())
+}
+
+/// Verify the session lockscreen PIN via `/usr/local/bin/andy-pam-auth` inside the container
+/// mount namespace when Android `BiometricPrompt` reports no enrolled device credential.
+fn verify_session_pin(
+    mnt_ns_fd: Option<RawFd>,
+    session_uid: u32,
+    session_gid: u32,
+    pin: &str,
+) -> Result<(), String> {
+    if pin.is_empty() {
+        return Err("Sorry, try again.".to_string());
+    }
+    let Some(ns_fd) = mnt_ns_fd else {
+        return Err("authentication unavailable".to_string());
+    };
+    let mut cmd = Command::new("/usr/local/bin/andy-pam-auth");
+    cmd.env_clear()
+        .env("HOME", "/home/andy")
+        .env("USER", "andy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let uid_t = session_uid as libc::uid_t;
+    let gid_t = session_gid as libc::gid_t;
+    unsafe {
+        cmd.pre_exec(move || {
+            NetCredentials::reset_child_process_defaults_noalloc();
+            mount_ns::join_mount_namespace(ns_fd)?;
+            NetCredentials::apply_in_child_noalloc(uid_t, gid_t, &[])?;
+            Ok(())
+        });
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to launch pin verifier: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(pin.as_bytes());
+        let _ = stdin.write_all(b"\n");
+    }
+    match child.wait() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err("Sorry, try again.".to_string()),
+    }
 }
 
 #[cfg(test)]

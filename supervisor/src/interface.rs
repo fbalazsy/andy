@@ -134,4 +134,6 @@ pub struct ExecPrivilegedParams {
     pub non_interactive: Option<bool>,
     #[serde(rename = "invalidateCache", default)]
     pub invalidate_cache: Option<bool>,
+    #[serde(default)]
+    pub credential: Option<String>,
 }

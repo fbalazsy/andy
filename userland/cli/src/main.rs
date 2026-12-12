@@ -2133,6 +2133,7 @@ struct SudoInvocation {
     invalidate_cache: bool,
     preserve_env: bool,
     validate_only: bool,
+    read_stdin_password: bool,
 }
 
 fn parse_sudo_args(raw: &[String]) -> Result<Option<SudoInvocation>, (u8, String)> {
@@ -2142,6 +2143,7 @@ fn parse_sudo_args(raw: &[String]) -> Result<Option<SudoInvocation>, (u8, String
     let mut validate_only = false;
     let mut login_shell = false;
     let mut run_shell = false;
+    let mut read_stdin_password = false;
     let mut i = 0usize;
 
     while i < raw.len() {
@@ -2177,7 +2179,11 @@ fn parse_sudo_args(raw: &[String]) -> Result<Option<SudoInvocation>, (u8, String
                 preserve_env = true;
                 i += 1;
             }
-            "-H" | "--set-home" | "-A" | "-S" | "--stdin" | "--askpass" => {
+            "-S" | "--stdin" => {
+                read_stdin_password = true;
+                i += 1;
+            }
+            "-H" | "--set-home" | "-A" | "--askpass" => {
                 i += 1;
             }
             "-i" | "--login" => {
@@ -2225,7 +2231,8 @@ fn parse_sudo_args(raw: &[String]) -> Result<Option<SudoInvocation>, (u8, String
                         'k' | 'K' => invalidate_cache = true,
                         'v' => validate_only = true,
                         'E' => preserve_env = true,
-                        'H' | 'A' | 'S' => {}
+                        'H' | 'A' => {}
+                        'S' => read_stdin_password = true,
                         'i' => login_shell = true,
                         's' => run_shell = true,
                         other => {
@@ -2251,6 +2258,7 @@ fn parse_sudo_args(raw: &[String]) -> Result<Option<SudoInvocation>, (u8, String
                 invalidate_cache: false,
                 preserve_env,
                 validate_only: false,
+                read_stdin_password,
             }));
         }
         if run_shell {
@@ -2261,6 +2269,7 @@ fn parse_sudo_args(raw: &[String]) -> Result<Option<SudoInvocation>, (u8, String
                 invalidate_cache: false,
                 preserve_env,
                 validate_only: false,
+                read_stdin_password,
             }));
         }
         if invalidate_cache || validate_only {
@@ -2271,6 +2280,7 @@ fn parse_sudo_args(raw: &[String]) -> Result<Option<SudoInvocation>, (u8, String
                 invalidate_cache,
                 preserve_env,
                 validate_only,
+                read_stdin_password,
             }));
         }
         return Ok(None);
@@ -2290,6 +2300,7 @@ fn parse_sudo_args(raw: &[String]) -> Result<Option<SudoInvocation>, (u8, String
         invalidate_cache: false,
         preserve_env,
         validate_only: false,
+        read_stdin_password,
     }))
 }
 
@@ -2341,52 +2352,90 @@ fn send_stdio_fds(sock_fd: std::os::unix::io::RawFd) -> std::io::Result<()> {
     Ok(())
 }
 
-fn run_sudo_applet(rest: &[String]) -> ExitCode {
+fn prompt_sudo_pin(from_stdin: bool) -> std::io::Result<String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::io::AsRawFd;
+
+    if from_stdin {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        return Ok(line.trim_end_matches(&['\r', '\n'][..]).to_string());
+    }
+
+    let user = env::var("USER").unwrap_or_else(|_| "andy".into());
+    let tty_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty");
+
+    let (fd, mut tty_out, mut tty_in): (
+        std::os::unix::io::RawFd,
+        Box<dyn Write>,
+        Box<dyn BufRead>,
+    ) = match tty_file {
+        Ok(f) => {
+            let fd = f.as_raw_fd();
+            let out = f.try_clone()?;
+            (fd, Box::new(out), Box::new(BufReader::new(f)))
+        }
+        Err(_) => (
+            0,
+            Box::new(std::io::stderr()),
+            Box::new(BufReader::new(std::io::stdin())),
+        ),
+    };
+
+    let _ = write!(tty_out, "[sudo] PIN for {user}: ");
+    let _ = tty_out.flush();
+
+    let mut orig_termios: libc::termios = unsafe { std::mem::zeroed() };
+    let is_tty = unsafe { libc::tcgetattr(fd, &mut orig_termios) == 0 };
+    if is_tty {
+        let mut noecho = orig_termios;
+        noecho.c_lflag &= !libc::ECHO;
+        unsafe {
+            let _ = libc::tcsetattr(fd, libc::TCSANOW, &noecho);
+        }
+    }
+
+    let mut line = String::new();
+    let read_res = tty_in.read_line(&mut line);
+
+    if is_tty {
+        unsafe {
+            let _ = libc::tcsetattr(fd, libc::TCSANOW, &orig_termios);
+        }
+        let _ = writeln!(tty_out);
+        let _ = tty_out.flush();
+    }
+
+    read_res?;
+    Ok(line.trim_end_matches(&['\r', '\n'][..]).to_string())
+}
+
+enum SudoAttempt {
+    Exit(ExitCode),
+    NeedPin(Option<String>),
+}
+
+fn try_sudo_once(
+    sock_path: &Path,
+    inv: &SudoInvocation,
+    env_map: &serde_json::Map<String, serde_json::Value>,
+    cwd: Option<&str>,
+    credential: Option<&str>,
+) -> SudoAttempt {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::io::AsRawFd;
     use std::os::unix::net::UnixStream;
 
-    let inv = match parse_sudo_args(rest) {
-        Ok(Some(inv)) => inv,
-        Ok(None) => {
-            eprintln!("usage: sudo [-nkvEHis] [-u root] [--] command [args...]");
-            return ExitCode::from(1);
-        }
-        Err((code, msg)) => {
-            if !msg.is_empty() {
-                eprintln!("{msg}");
-            }
-            return ExitCode::from(code);
-        }
-    };
-
-    let sock_path = supervisor_socket_path();
-    let mut stream = match UnixStream::connect(&sock_path) {
+    let mut stream = match UnixStream::connect(sock_path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("sudo: unable to connect to {}: {e}", sock_path.display());
-            return ExitCode::from(1);
+            return SudoAttempt::Exit(ExitCode::from(1));
         }
     };
-
-    let mut env_map = serde_json::Map::new();
-    if inv.preserve_env {
-        for (k, v) in env::vars() {
-            if !k.starts_with("LD_") && k != "PATH" {
-                env_map.insert(k, serde_json::Value::String(v));
-            }
-        }
-    } else {
-        for k in ["TERM", "LANG", "LC_ALL", "COLORTERM", "NO_COLOR", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-            if let Ok(v) = env::var(k) {
-                env_map.insert(k.to_string(), serde_json::Value::String(v));
-            }
-        }
-    }
-
-    let cwd = env::current_dir()
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned());
 
     let mut params = serde_json::Map::new();
     params.insert("program".into(), serde_json::Value::String(inv.program.clone()));
@@ -2401,14 +2450,17 @@ fn run_sudo_applet(rest: &[String]) -> ExitCode {
         ),
     );
     if let Some(dir) = cwd {
-        params.insert("cwd".into(), serde_json::Value::String(dir));
+        params.insert("cwd".into(), serde_json::Value::String(dir.to_string()));
     }
-    params.insert("env".into(), serde_json::Value::Object(env_map));
+    params.insert("env".into(), serde_json::Value::Object(env_map.clone()));
     if inv.non_interactive {
         params.insert("nonInteractive".into(), serde_json::Value::Bool(true));
     }
     if inv.invalidate_cache {
         params.insert("invalidateCache".into(), serde_json::Value::Bool(true));
+    }
+    if let Some(cred) = credential {
+        params.insert("credential".into(), serde_json::Value::String(cred.to_string()));
     }
 
     let want_stdio = !inv.program.is_empty() && !inv.invalidate_cache && !inv.validate_only;
@@ -2426,18 +2478,18 @@ fn run_sudo_applet(rest: &[String]) -> ExitCode {
         Ok(b) => b,
         Err(e) => {
             eprintln!("sudo: failed to encode request: {e}");
-            return ExitCode::from(1);
+            return SudoAttempt::Exit(ExitCode::from(1));
         }
     };
     payload.push(0);
     if let Err(e) = stream.write_all(&payload).and_then(|_| stream.flush()) {
         eprintln!("sudo: failed to send request: {e}");
-        return ExitCode::from(1);
+        return SudoAttempt::Exit(ExitCode::from(1));
     }
 
     let Ok(read_stream) = stream.try_clone() else {
         eprintln!("sudo: socket clone failed");
-        return ExitCode::from(1);
+        return SudoAttempt::Exit(ExitCode::from(1));
     };
     let mut reader = BufReader::new(read_stream);
 
@@ -2446,11 +2498,11 @@ fn run_sudo_applet(rest: &[String]) -> ExitCode {
         match reader.read_until(0, &mut raw) {
             Ok(0) => {
                 eprintln!("sudo: supervisor closed connection unexpectedly");
-                return ExitCode::from(1);
+                return SudoAttempt::Exit(ExitCode::from(1));
             }
             Err(e) => {
                 eprintln!("sudo: failed to read supervisor reply: {e}");
-                return ExitCode::from(1);
+                return SudoAttempt::Exit(ExitCode::from(1));
             }
             Ok(_) => {}
         }
@@ -2461,7 +2513,7 @@ fn run_sudo_applet(rest: &[String]) -> ExitCode {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("sudo: invalid supervisor reply: {e}");
-                return ExitCode::from(1);
+                return SudoAttempt::Exit(ExitCode::from(1));
             }
         };
 
@@ -2471,14 +2523,20 @@ fn run_sudo_applet(rest: &[String]) -> ExitCode {
                 .and_then(|p| p.get("reason").or_else(|| p.get("message")))
                 .and_then(|v| v.as_str())
                 .unwrap_or(err);
+            if reason == "pin_required" {
+                return SudoAttempt::NeedPin(None);
+            }
+            if reason == "Sorry, try again." {
+                return SudoAttempt::NeedPin(Some(reason.to_string()));
+            }
             eprintln!("sudo: {reason}");
-            return ExitCode::from(1);
+            return SudoAttempt::Exit(ExitCode::from(1));
         }
 
         if reply.get("continues").and_then(|v| v.as_bool()) == Some(true) {
             if let Err(e) = send_stdio_fds(stream.as_raw_fd()) {
                 eprintln!("sudo: failed to pass terminal descriptors: {e}");
-                return ExitCode::from(1);
+                return SudoAttempt::Exit(ExitCode::from(1));
             }
             continue;
         }
@@ -2488,8 +2546,103 @@ fn run_sudo_applet(rest: &[String]) -> ExitCode {
             .and_then(|p| p.get("exitCode"))
             .and_then(|v| v.as_i64())
             .unwrap_or(1);
-        return ExitCode::from((code & 0xff) as u8);
+        return SudoAttempt::Exit(ExitCode::from((code & 0xff) as u8));
     }
+}
+
+fn run_sudo_applet(rest: &[String]) -> ExitCode {
+    let inv = match parse_sudo_args(rest) {
+        Ok(Some(inv)) => inv,
+        Ok(None) => {
+            eprintln!("usage: sudo [-nkvEHisS] [-u root] [--] command [args...]");
+            return ExitCode::from(1);
+        }
+        Err((code, msg)) => {
+            if !msg.is_empty() {
+                eprintln!("{msg}");
+            }
+            return ExitCode::from(code);
+        }
+    };
+
+    let sock_path = supervisor_socket_path();
+
+    let mut env_map = serde_json::Map::new();
+    if inv.preserve_env {
+        for (k, v) in env::vars() {
+            if !k.starts_with("LD_") && k != "PATH" {
+                env_map.insert(k, serde_json::Value::String(v));
+            }
+        }
+    } else {
+        for k in [
+            "TERM",
+            "LANG",
+            "LC_ALL",
+            "COLORTERM",
+            "NO_COLOR",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "http_proxy",
+            "https_proxy",
+        ] {
+            if let Ok(v) = env::var(k) {
+                env_map.insert(k.to_string(), serde_json::Value::String(v));
+            }
+        }
+    }
+
+    let cwd = env::current_dir()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+
+    // First attempt: uses cached 5-minute grant or Android BiometricPrompt (fingerprint/PIN).
+    // When -S is passed explicitly, read credential from stdin up front.
+    let initial_cred = if inv.read_stdin_password && !inv.invalidate_cache && !inv.non_interactive {
+        match prompt_sudo_pin(true) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("sudo: failed to read PIN from stdin: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        None
+    };
+
+    match try_sudo_once(&sock_path, &inv, &env_map, cwd.as_deref(), initial_cred.as_deref()) {
+        SudoAttempt::Exit(code) => return code,
+        SudoAttempt::NeedPin(msg) => {
+            if let Some(m) = msg {
+                eprintln!("{m}");
+            }
+            if inv.non_interactive || inv.read_stdin_password {
+                eprintln!("sudo: a PIN is required");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    for attempt in 0..3 {
+        let pin = match prompt_sudo_pin(false) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("sudo: failed to read PIN: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        match try_sudo_once(&sock_path, &inv, &env_map, cwd.as_deref(), Some(&pin)) {
+            SudoAttempt::Exit(code) => return code,
+            SudoAttempt::NeedPin(msg) => {
+                if attempt < 2 {
+                    eprintln!("{}", msg.as_deref().unwrap_or("Sorry, try again."));
+                } else {
+                    eprintln!("sudo: 3 incorrect PIN attempts");
+                }
+            }
+        }
+    }
+    ExitCode::from(1)
 }
 
 const DEFAULT_LOCK_PIN: &str = "0000";

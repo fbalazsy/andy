@@ -44,7 +44,7 @@ method Shutdown() -> ()
 
 # Runs a command as uid 0 inside the session mount namespace after verifying user presence via org.andy.Auth.Confirm (biometric or device PIN), forwarding caller stdio over SCM_RIGHTS.
 # Requires a confirmation token (org.andy.Auth.Confirm).
-method ExecPrivileged(program: string, args: []string, cwd: ?string, env: [string]string, nonInteractive: ?bool, invalidateCache: ?bool) -> (exitCode: int)
+method ExecPrivileged(program: string, args: []string, cwd: ?string, env: [string]string, nonInteractive: ?bool, invalidateCache: ?bool, credential: ?string) -> (exitCode: int)
 
 # No root file system and no tarball to create it from.
 error RootfsMissing (searched: []string)

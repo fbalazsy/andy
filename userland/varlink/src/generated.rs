@@ -4323,6 +4323,8 @@ pub mod supervisor {
         pub non_interactive: Option<bool>,
         #[serde(rename = "invalidateCache", default, skip_serializing_if = "Option::is_none")]
         pub invalidate_cache: Option<bool>,
+        #[serde(rename = "credential", default, skip_serializing_if = "Option::is_none")]
+        pub credential: Option<String>,
     }
 
     /// Reply of `org.andy.Supervisor.ExecPrivileged`.

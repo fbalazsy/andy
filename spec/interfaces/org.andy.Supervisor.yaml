@@ -81,7 +81,7 @@ methods:
     replaces: shutdown
   ExecPrivileged:
     description: Runs a command as uid 0 inside the session mount namespace after verifying user presence via org.andy.Auth.Confirm (biometric or device PIN), forwarding caller stdio over SCM_RIGHTS.
-    parameters: {program: string, args: '[]string', cwd: '?string', env: '[string]string', nonInteractive: '?bool', invalidateCache: '?bool'}
+    parameters: {program: string, args: '[]string', cwd: '?string', env: '[string]string', nonInteractive: '?bool', invalidateCache: '?bool', credential: '?string'}
     returns: {exitCode: int}
     errors: [RootfsMissing, PermissionDenied]
     authorization: confirm

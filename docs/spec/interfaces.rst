@@ -923,7 +923,7 @@ Served by the supervisor.
      - implemented
      - none
      - Terminates every session process and exits the supervisor.
-   * - ``ExecPrivileged(program: string, args: []string, cwd: ?string, env: [string]string, nonInteractive: ?bool, invalidateCache: ?bool) -> (exitCode: int)``
+   * - ``ExecPrivileged(program: string, args: []string, cwd: ?string, env: [string]string, nonInteractive: ?bool, invalidateCache: ?bool, credential: ?string) -> (exitCode: int)``
      - implemented
      - confirm
      - Runs a command as uid 0 inside the session mount namespace after verifying user presence via org.andy.Auth.Confirm (biometric or device PIN), forwarding caller stdio over SCM_RIGHTS.
