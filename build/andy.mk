@@ -28,9 +28,63 @@ BOARD_PLAT_PRIVATE_SEPOLICY_DIR += \
     vendor/andy/supervisor/sepolicy \
     vendor/andy/backends/andy-universal/sepolicy
 
+# Strip duplicate AOSP GUI sample apps and unused background daemons so Android
+# runs lean as a headless hardware backend on every target device.
+PRODUCT_PACKAGES := $(filter-out \
+    BasicDreams \
+    Browser2 \
+    EasterEgg \
+    Gallery2 \
+    LiveWallpapersPicker \
+    Music \
+    PhotoTable \
+    DeskClock \
+    Camera2 \
+    LatinIME \
+    Contacts \
+    MusicFX \
+    PrintSpooler \
+    PrintRecommendationService \
+    BuiltInPrintService \
+    BookmarkProvider \
+    WallpaperBackup \
+    WallpaperCropper \
+    BackupRestoreConfirmation \
+    LocalTransport \
+    SharedStorageBackup \
+    CallLogBackup \
+    ManagedProvisioning \
+    DynamicSystemInstallationService \
+    DeviceDiagnostics \
+    DeviceAsWebcam \
+    BluetoothMidiService \
+    UserDictionaryProvider \
+    HTMLViewer \
+    SoundPicker \
+    AccessibilityMenu \
+    AvatarPicker \
+    StorageManager \
+    PrivateSpace \
+    SettingsIntelligence, \
+    $(PRODUCT_PACKAGES))
+
+# Minimal runtime footprint & ART heap tuning (device-agnostic).
+PRODUCT_MINIMIZE_JAVA_DEBUG_INFO := true
+PRODUCT_ART_TARGET_INCLUDE_DEBUG_BUILD := false
+
+PRODUCT_PRODUCT_PROPERTIES += \
+    net.tethering.noprovisioning=true \
+    dalvik.vm.heapmaxfree=8m \
+    dalvik.vm.heapminfree=2m \
+    dalvik.vm.heaputilization=0.75 \
+    persist.sys.strictmode.disable=true
+
 # 4 KB and 16 KB kernel page sizes
 PRODUCT_MAX_PAGE_SIZE_SUPPORTED ?= 16384
 PRODUCT_NO_BIONIC_PAGE_SIZE_MACRO := true
 
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
-    ro.andy.adb_default=0
+    ro.andy.adb_default=0 \
+    ro.setupwizard.mode=DISABLED \
+    ro.andy.phantom_killer=disabled \
+    persist.sys.fflag.override.settings_enable_monitor_phantom_procs=false

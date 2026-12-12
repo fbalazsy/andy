@@ -25,6 +25,103 @@ on post-fs-data
     rm /data/andy/run/aaudio-sink.pipe
     rm /data/andy/run/aaudio-source.pipe
     restorecon_recursive /data/andy
+    # Raise default AF_UNIX stream socket buffer (224 KiB -> 8 MiB) for low-latency Wayland transfers.
+    write /proc/sys/net/core/wmem_default 8388608
+    write /proc/sys/net/core/rmem_default 8388608
+    # Disable Android SystemUI ScreenDecorations / privacy dots on Display 0 so Linux owns the screen.
+    setprop debug.disable_screen_decorations true
+
+on property:sys.boot_completed=1
+    exec - system system -- /system/bin/cmd statusbar send-disable-flag statusbar-expansion notification-peek system-icons clock notification-icons
+
+on property:sys.boot_completed=1 && property:ro.andy.adb_default=0
+    exec - system system -- /system/bin/cmd settings put global adb_enabled 0
+
+# Generic device-agnostic backend provisioning for org.andy.framework (runs on any Android 12+ host).
+on property:sys.boot_completed=1 && property:persist.andy.init_ver!=1
+    # Disable Android 12+ Phantom Process Killer so Linux session processes are never SIGKILLed.
+    exec - system system -- /system/bin/cmd device_config set_sync_disabled_for_tests persistent
+    exec - system system -- /system/bin/cmd device_config put activity_manager max_phantom_processes 2147483647
+    exec - system system -- /system/bin/cmd lock_settings set-disabled true
+    # Grant runtime permissions and background appops to org.andy.framework.
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.CAMERA
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.RECORD_AUDIO
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.CALL_PHONE
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.SEND_SMS
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.RECEIVE_SMS
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.READ_SMS
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.RECEIVE_MMS
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.RECEIVE_WAP_PUSH
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.READ_PHONE_STATE
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.ANSWER_PHONE_CALLS
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.ACCESS_COARSE_LOCATION
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.ACCESS_FINE_LOCATION
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.BLUETOOTH_CONNECT
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.BLUETOOTH_SCAN
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.POST_NOTIFICATIONS
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.READ_CONTACTS
+    exec - system system -- /system/bin/cmd appops set org.andy.framework WRITE_SMS allow
+    exec - system system -- /system/bin/cmd appops set org.andy.framework COARSE_LOCATION allow
+    exec - system system -- /system/bin/cmd appops set org.andy.framework FINE_LOCATION allow
+    exec - system system -- /system/bin/cmd appops set org.andy.framework CAMERA allow
+    exec - system system -- /system/bin/cmd appops set org.andy.framework RECORD_AUDIO allow
+    exec - system system -- /system/bin/cmd appops set org.andy.framework BLUETOOTH_CONNECT allow
+    exec - system system -- /system/bin/cmd appops set org.andy.framework BLUETOOTH_SCAN allow
+    exec - system system -- /system/bin/cmd appops set org.andy.framework NEARBY_WIFI_DEVICES allow
+    # Bind headless Dialer, SMS, IME, NotificationListener, and VirtualDevice roles.
+    exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.DIALER org.andy.framework 1
+    exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.SMS org.andy.framework 1
+    exec - system system -- /system/bin/cmd telecom set-default-dialer org.andy.framework
+    exec - system system -- /system/bin/cmd input_method ime enable org.andy.framework/.service.AndyImeBridgeService
+    exec - system system -- /system/bin/cmd input_method ime set org.andy.framework/.service.AndyImeBridgeService
+    exec - system system -- /system/bin/cmd notification allow_listener org.andy.framework/org.andy.framework.service.AndyNotificationListenerService
+    exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.COMPANION_DEVICE_APP_STREAMING org.andy.framework 1
+    exec - system system -- /system/bin/cmd companiondevice associate 0 org.andy.framework 02:00:00:41:4e:44 android.app.role.COMPANION_DEVICE_APP_STREAMING
+    # Keep Android strictly as a headless backend by disabling duplicate stock AOSP GUI apps.
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dialer
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.messaging
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.contacts
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.camera2
+    exec - system system -- /system/bin/cmd package disable-user --user 0 org.chromium.webview_shell
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.inputmethod.latin
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dreams.basic
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dreams.phototable
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.egg
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.gallery3d
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.deskclock
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.music
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.musicfx
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bips
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.adservices.api
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.federatedcompute.services
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.settings.intelligence
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.printspooler
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.printservice.recommendation
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bookmarkprovider
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.wallpaperbackup
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.wallpapercropper
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.wallpaper.livepicker
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.backupconfirm
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.localtransport
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.sharedstoragebackup
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.calllogbackup
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.managedprovisioning
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dynsystem
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.devicediagnostics
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.DeviceAsWebcam
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bluetoothmidiservice
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.providers.userdictionary
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.htmlviewer
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.soundpicker
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.systemui.accessibility.accessibilitymenu
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.avatarpicker
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.storagemanager
+    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.privatespace
+    exec - system system -- /system/bin/cmd settings put global settings_enable_monitor_phantom_procs false
+    exec - system system -- /system/bin/cmd settings put global heads_up_notifications_enabled 0
+    exec - system system -- /system/bin/cmd settings delete global policy_control
+    exec - system system -- /system/bin/cmd settings put secure enabled_accessibility_services ""
+    setprop persist.andy.init_ver 1
 
 service andy-supervisor /system_ext/bin/andy-supervisor \
         --rootfs /data/andy/arch \
