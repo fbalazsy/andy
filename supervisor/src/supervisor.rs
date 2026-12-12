@@ -273,7 +273,7 @@ impl Supervisor {
                 Ok(())
             });
         }
-        run_bounded_child(cmd, Duration::from_secs(5));
+        run_bounded_child(cmd, Duration::from_secs(30));
     }
 
     /// Atomically update `<rootfs>/etc/resolv.conf` from Android network callbacks.
