@@ -6,26 +6,36 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructPollfd
 import android.util.Log
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.FileDescriptor
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * PCM FIFOs between the session's PipeWire (`libpipewire-module-pipe-tunnel`) and Android
- * audio (`AudioTrack.PERFORMANCE_MODE_LOW_LATENCY`). Playback pauses during cellular calls and
- * ducks on transient audio focus loss (`AudioFocusRequest`).
+ * On-demand PCM FIFOs between the session's PipeWire (`libpipewire-module-pipe-tunnel`) and
+ * Android audio (`AudioTrack` / `AudioRecord`).
  *
- * FIFOs in `/data/andy/run` (bind mounted at `/run/andy` in the session):
- *   - `/data/andy/run/aaudio-sink.pipe`   (S16LE, 48000 Hz, 2ch stereo playback)
- *   - `/data/andy/run/aaudio-source.pipe` (S16LE, 48000 Hz, 1ch mono capture; opens AudioRecord
- *                                          strictly on demand so idle mic indicator stays off)
+ * Design invariants:
+ *   1. `org.andy.framework` shares a UID with `AndyImeBridgeService` (the active Android IME).
+ *      Under Android's concurrent capture policy, an active `AudioRecord` held by the IME UID
+ *      silences microphone capture in regular foreground Android apps (e.g. WhatsApp video/voice
+ *      calls). Because PipeWire's `pipe-tunnel` opens `/run/andy/aaudio-source.pipe` at daemon
+ *      startup and stops draining it when WirePlumber suspends the source node, blocking writes
+ *      on the FIFO would leave `AudioRecord` active 24/7.
+ *   2. Therefore `/data/andy/run/aaudio-source.pipe` is driven strictly with `O_NONBLOCK` +
+ *      `Os.poll(POLLOUT)`: whenever WirePlumber suspends the PipeWire source (pipe buffer full,
+ *      no Linux consumer draining within [SOURCE_IDLE_TIMEOUT_MS]) OR any other Android app /
+ *      voice/VoIP call uses the microphone, `AudioRecord` is immediately stopped and released.
+ *   3. Similarly, `/data/andy/run/aaudio-sink.pipe` uses `Os.poll(POLLIN)` and releases both
+ *      `AudioTrack` and `AudioFocus` after [SINK_IDLE_TIMEOUT_MS] of silence so idle sessions
+ *      consume zero audio DSP power and never hold stale `AudioFocus` over Android apps.
  */
 class AudioFifoBridge(private val context: Context) {
     companion object {
@@ -33,8 +43,10 @@ class AudioFifoBridge(private val context: Context) {
         const val SINK_FIFO_PATH = "/data/andy/run/aaudio-sink.pipe"
         const val SOURCE_FIFO_PATH = "/data/andy/run/aaudio-source.pipe"
         private const val SAMPLE_RATE_HZ = 48_000
-        private const val SINK_CHUNK_BYTES = 2048 // 512 stereo S16LE frames (~10.67 ms)
+        private const val SINK_CHUNK_BYTES = 2048   // 512 stereo S16LE frames (~10.67 ms)
         private const val SOURCE_CHUNK_BYTES = 1024 // 512 mono S16LE frames (~10.67 ms)
+        private const val SINK_IDLE_TIMEOUT_MS = 1500
+        private const val SOURCE_IDLE_TIMEOUT_MS = 180
         private const val DUCK_VOLUME = 0.20f
     }
 
@@ -42,13 +54,34 @@ class AudioFifoBridge(private val context: Context) {
     @Volatile private var preempted = false
     @Volatile private var ducked = false
     @Volatile private var activeTrack: AudioTrack? = null
+    @Volatile private var activeRecordSessionId: Int = -1
+    @Volatile private var otherAndroidAppRecording = false
     private var sinkThread: Thread? = null
     private var sourceThread: Thread? = null
+    private var recordingCallback: AudioManager.AudioRecordingCallback? = null
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
         ensureFifo(SINK_FIFO_PATH)
         ensureFifo(SOURCE_FIFO_PATH)
+
+        val am = context.getSystemService(AudioManager::class.java)
+        if (am != null) {
+            val cb = object : AudioManager.AudioRecordingCallback() {
+                override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+                    val mySession = activeRecordSessionId
+                    otherAndroidAppRecording = configs.any { cfg ->
+                        mySession <= 0 || cfg.clientAudioSessionId != mySession
+                    }
+                }
+            }
+            recordingCallback = cb
+            runCatching {
+                am.registerAudioRecordingCallback(cb, null)
+                val initial = am.activeRecordingConfigurations
+                otherAndroidAppRecording = initial.isNotEmpty()
+            }
+        }
 
         sinkThread = Thread({ runSinkLoop() }, "andy-aaudio-sink").apply {
             isDaemon = true
@@ -63,6 +96,11 @@ class AudioFifoBridge(private val context: Context) {
 
     fun stop() {
         if (!running.compareAndSet(true, false)) return
+        val am = context.getSystemService(AudioManager::class.java)
+        recordingCallback?.let { cb ->
+            runCatching { am?.unregisterAudioRecordingCallback(cb) }
+        }
+        recordingCallback = null
         runCatching { activeTrack?.stop() }
         runCatching { activeTrack?.release() }
         activeTrack = null
@@ -79,7 +117,7 @@ class AudioFifoBridge(private val context: Context) {
                 file.delete()
             }
             if (runCatching { Os.lstat(path) }.getOrNull() == null) {
-                Os.mkfifo(path, 438) // 0666, SELinux-isolated to andy_audio_fifo_file
+                Os.mkfifo(path, 438) // 0666
             }
             Os.chmod(path, 438)
         } catch (e: ErrnoException) {
@@ -96,6 +134,15 @@ class AudioFifoBridge(private val context: Context) {
         return mode == AudioManager.MODE_IN_CALL ||
             mode == AudioManager.MODE_IN_COMMUNICATION ||
             mode == AudioManager.MODE_RINGTONE
+    }
+
+    private fun pollSingle(fd: FileDescriptor, events: Int, timeoutMs: Int): Int {
+        val pfd = StructPollfd().apply {
+            this.fd = fd
+            this.events = events.toShort()
+        }
+        val rc = Os.poll(arrayOf(pfd), timeoutMs)
+        return if (rc > 0) pfd.revents.toInt() and 0xFFFF else 0
     }
 
     private fun runSinkLoop() {
@@ -141,68 +188,85 @@ class AudioFifoBridge(private val context: Context) {
 
         while (running.get()) {
             ensureFifo(SINK_FIFO_PATH)
+            var fd: FileDescriptor? = null
             var track: AudioTrack? = null
             var hasFocus = false
+
+            fun releaseTrack() {
+                activeTrack = null
+                runCatching { track?.stop() }
+                runCatching { track?.release() }
+                track = null
+                if (hasFocus) {
+                    runCatching { audioManager?.abandonAudioFocusRequest(focusReq) }
+                    hasFocus = false
+                }
+            }
+
             try {
-                // Blocks in kernel pipe_wait (0% CPU) until Linux PipeWire opens write end.
-                FileInputStream(SINK_FIFO_PATH).use { fis ->
-                    while (running.get()) {
-                        val n = fis.read(buf)
-                        if (n <= 0) break
+                // Blocks in kernel fifo_open (0% CPU) until PipeWire opens write end.
+                val opened = Os.open(SINK_FIFO_PATH, OsConstants.O_RDONLY, 0)
+                fd = opened
+                while (running.get()) {
+                    val timeout = if (track != null) SINK_IDLE_TIMEOUT_MS else -1
+                    val revents = pollSingle(opened, OsConstants.POLLIN or OsConstants.POLLHUP, timeout)
+                    if (revents == 0) {
+                        // PipeWire sink suspended (no audio playing for 1.5s) -> release AudioTrack & focus!
+                        releaseTrack()
+                        continue
+                    }
+                    if ((revents and OsConstants.POLLHUP) != 0 && (revents and OsConstants.POLLIN) == 0) {
+                        break
+                    }
+                    val n = Os.read(opened, buf, 0, buf.size)
+                    if (n <= 0) break
 
-                        if (isVoiceCallActive(audioManager)) {
-                            // Drain FIFO silently during active VoLTE/cellular call so PipeWire
-                            // clients never stall while earpiece/Bluetooth HFP owns the audio HAL.
-                            val currentTrack = track
-                            if (currentTrack != null && currentTrack.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                                runCatching { currentTrack.pause(); currentTrack.flush() }
-                            }
-                            continue
+                    if (isVoiceCallActive(audioManager)) {
+                        releaseTrack()
+                        continue
+                    }
+
+                    if (track == null) {
+                        val minBuf = AudioTrack.getMinBufferSize(
+                            SAMPLE_RATE_HZ,
+                            AudioFormat.CHANNEL_OUT_STEREO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                        ).coerceAtLeast(SINK_CHUNK_BYTES * 2)
+
+                        val focusRes = audioManager?.requestAudioFocus(focusReq)
+                            ?: AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                        hasFocus = focusRes == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                        preempted = !hasFocus
+
+                        val created = AudioTrack.Builder()
+                            .setAudioAttributes(attrs)
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(SAMPLE_RATE_HZ)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                                    .build(),
+                            )
+                            .setBufferSizeInBytes(minBuf)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                            .build()
+                        track = created
+                        activeTrack = created
+                        if (!preempted) {
+                            created.setVolume(if (ducked) DUCK_VOLUME else 1.0f)
+                            created.play()
                         }
+                    }
 
-                        if (track == null) {
-                            val minBuf = AudioTrack.getMinBufferSize(
-                                SAMPLE_RATE_HZ,
-                                AudioFormat.CHANNEL_OUT_STEREO,
-                                AudioFormat.ENCODING_PCM_16BIT,
-                            ).coerceAtLeast(SINK_CHUNK_BYTES * 2)
-
-                            val focusRes = audioManager?.requestAudioFocus(focusReq)
-                                ?: AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-                            hasFocus = focusRes == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-                            preempted = !hasFocus
-
-                            val created = AudioTrack.Builder()
-                                .setAudioAttributes(attrs)
-                                .setAudioFormat(
-                                    AudioFormat.Builder()
-                                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                        .setSampleRate(SAMPLE_RATE_HZ)
-                                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                                        .build(),
-                                )
-                                .setBufferSizeInBytes(minBuf)
-                                .setTransferMode(AudioTrack.MODE_STREAM)
-                                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-                                .build()
-                            track = created
-                            activeTrack = created
-                            if (!preempted) {
-                                created.setVolume(if (ducked) DUCK_VOLUME else 1.0f)
-                                created.play()
-                            }
+                    val currentTrack = track
+                    if (!preempted && currentTrack != null) {
+                        if (currentTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                            currentTrack.play()
                         }
-
-                        val currentTrack = track
-                        if (!preempted && currentTrack != null) {
-                            if (currentTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                                currentTrack.play()
-                            }
-                            // Keep sample alignment even (4 bytes per stereo S16LE frame).
-                            val aligned = n - (n % 4)
-                            if (aligned > 0) {
-                                currentTrack.write(buf, 0, aligned, AudioTrack.WRITE_BLOCKING)
-                            }
+                        val aligned = n - (n % 4)
+                        if (aligned > 0) {
+                            currentTrack.write(buf, 0, aligned, AudioTrack.WRITE_BLOCKING)
                         }
                     }
                 }
@@ -214,12 +278,8 @@ class AudioFifoBridge(private val context: Context) {
                     runCatching { Thread.sleep(250) }
                 }
             } finally {
-                activeTrack = null
-                runCatching { track?.stop() }
-                runCatching { track?.release() }
-                if (hasFocus) {
-                    runCatching { audioManager?.abandonAudioFocusRequest(focusReq) }
-                }
+                releaseTrack()
+                fd?.let { runCatching { Os.close(it) } }
             }
         }
     }
@@ -228,65 +288,104 @@ class AudioFifoBridge(private val context: Context) {
     private fun runSourceLoop() {
         val audioManager = context.getSystemService(AudioManager::class.java)
         val buf = ByteArray(SOURCE_CHUNK_BYTES)
-        val silence = ByteArray(SOURCE_CHUNK_BYTES)
 
         while (running.get()) {
             ensureFifo(SOURCE_FIFO_PATH)
+            var fd: FileDescriptor? = null
             var record: AudioRecord? = null
-            try {
-                // Blocks in kernel fifo_open until a Linux app opens /run/andy/aaudio-source.pipe for reading.
-                // AudioRecord is NOT created before then, keeping Android's mic indicator off at idle.
-                FileOutputStream(SOURCE_FIFO_PATH).use { fos ->
-                    val minBuf = AudioRecord.getMinBufferSize(
-                        SAMPLE_RATE_HZ,
-                        AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                    ).coerceAtLeast(SOURCE_CHUNK_BYTES * 2)
 
-                    while (running.get()) {
-                        if (isVoiceCallActive(audioManager)) {
-                            if (record != null) {
-                                runCatching { record?.stop() }
-                                runCatching { record?.release() }
-                                record = null
-                            }
-                            fos.write(silence, 0, silence.size)
-                            fos.flush()
-                            Thread.sleep(20)
+            fun releaseRecord() {
+                activeRecordSessionId = -1
+                runCatching { record?.stop() }
+                runCatching { record?.release() }
+                record = null
+            }
+
+            try {
+                // Blocks in kernel fifo_open until PipeWire opens read end, then switches to O_NONBLOCK
+                // so a suspended PipeWire source node immediately parks AudioRecord once the 64 KiB
+                // pipe buffer fills (instead of blocking inside write() with AudioRecord left active).
+                val opened = Os.open(SOURCE_FIFO_PATH, OsConstants.O_WRONLY, 0)
+                fd = opened
+                Os.fcntlInt(opened, OsConstants.F_SETFL, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK)
+
+                val minBuf = AudioRecord.getMinBufferSize(
+                    SAMPLE_RATE_HZ,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                ).coerceAtLeast(SOURCE_CHUNK_BYTES * 2)
+
+                while (running.get()) {
+                    // Yield microphone immediately if any cellular/VoIP call is active or another
+                    // Android app (e.g. WhatsApp, Recorder, Camera) is recording audio.
+                    if (isVoiceCallActive(audioManager) || otherAndroidAppRecording) {
+                        if (record != null) {
+                            Log.i(TAG, "Releasing Linux mic capture so Android VoIP/app owns microphone")
+                            releaseRecord()
+                        }
+                        Thread.sleep(100)
+                        continue
+                    }
+
+                    // Wait for Linux PipeWire to actively drain the FIFO before opening or keeping AudioRecord.
+                    val waitMs = if (record != null) SOURCE_IDLE_TIMEOUT_MS else -1
+                    val revents = pollSingle(opened, OsConstants.POLLOUT or OsConstants.POLLERR, waitMs)
+                    if (revents == 0) {
+                        // No Linux client draining PipeWire source -> close AudioRecord (0 idle mic power, free mic for Android apps)
+                        if (record != null) {
+                            Log.i(TAG, "PipeWire mic consumer idle; releasing Android AudioRecord")
+                            releaseRecord()
+                        }
+                        continue
+                    }
+                    if ((revents and (OsConstants.POLLERR or OsConstants.POLLHUP)) != 0) {
+                        break
+                    }
+
+                    if (record == null) {
+                        // Double-check active Android recordings right before acquiring AudioRecord.
+                        val activeCfgs = runCatching { audioManager?.activeRecordingConfigurations }.getOrNull().orEmpty()
+                        if (activeCfgs.isNotEmpty() || isVoiceCallActive(audioManager)) {
+                            otherAndroidAppRecording = activeCfgs.isNotEmpty()
+                            Thread.sleep(100)
                             continue
                         }
+                        val candidate = AudioRecord.Builder()
+                            .setAudioSource(MediaRecorder.AudioSource.MIC)
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(SAMPLE_RATE_HZ)
+                                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                                    .build(),
+                            )
+                            .setBufferSizeInBytes(minBuf)
+                            .build()
+                        if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                            activeRecordSessionId = candidate.audioSessionId
+                            candidate.startRecording()
+                            record = candidate
+                            Log.i(TAG, "Opened on-demand Android AudioRecord (session=${candidate.audioSessionId}) for active Linux consumer")
+                        } else {
+                            candidate.release()
+                            Thread.sleep(100)
+                            continue
+                        }
+                    }
 
-                        if (record == null) {
-                            val candidate = AudioRecord.Builder()
-                                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-                                .setAudioFormat(
-                                    AudioFormat.Builder()
-                                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                        .setSampleRate(SAMPLE_RATE_HZ)
-                                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                                        .build(),
-                                )
-                                .setBufferSizeInBytes(minBuf)
-                                .build()
-                            if (candidate.state == AudioRecord.STATE_INITIALIZED) {
-                                candidate.startRecording()
-                                record = candidate
-                            } else {
-                                candidate.release()
-                                fos.write(silence, 0, silence.size)
-                                fos.flush()
-                                Thread.sleep(50)
+                    val r = record?.read(buf, 0, buf.size) ?: -1
+                    if (r > 0) {
+                        try {
+                            Os.write(opened, buf, 0, r)
+                        } catch (e: ErrnoException) {
+                            if (e.errno == OsConstants.EAGAIN) {
+                                // Kernel FIFO just filled up; next pollSingle() will wait or park AudioRecord.
                                 continue
                             }
+                            throw e
                         }
-
-                        val r = record?.read(buf, 0, buf.size) ?: -1
-                        if (r > 0) {
-                            fos.write(buf, 0, r)
-                            fos.flush()
-                        } else {
-                            Thread.sleep(5)
-                        }
+                    } else {
+                        Thread.sleep(5)
                     }
                 }
             } catch (_: InterruptedException) {
@@ -297,13 +396,12 @@ class AudioFifoBridge(private val context: Context) {
                     runCatching { Thread.sleep(2000) }
                 }
             } catch (_: Exception) {
-                // Reader closed pipe (EPIPE) or AudioRecord unavailable; re-arm cleanly.
                 if (running.get()) {
                     runCatching { Thread.sleep(100) }
                 }
             } finally {
-                runCatching { record?.stop() }
-                runCatching { record?.release() }
+                releaseRecord()
+                fd?.let { runCatching { Os.close(it) } }
             }
         }
     }
