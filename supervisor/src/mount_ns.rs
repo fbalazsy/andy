@@ -215,7 +215,9 @@ pub fn enter_mount_namespace(cfg: &MountConfig) -> io::Result<MountReport> {
         None,
     )?;
 
-    // 3. Ensure rootfs is itself a mount point (required by pivot_root).
+    // 3. Ensure rootfs is itself a mount point (required by pivot_root), and clear inherited
+    //    Android /data `MS_NOSUID` strictly inside this private container mount namespace so
+    //    standard Linux setuid tools (e.g. `sudo pacman`) work natively without altering Android's /data.
     mount_raw(
         Some(&cfg.rootfs),
         &cfg.rootfs,
@@ -223,6 +225,13 @@ pub fn enter_mount_namespace(cfg: &MountConfig) -> io::Result<MountReport> {
         (libc::MS_BIND | libc::MS_REC) as libc::c_ulong,
         None,
     )?;
+    let _ = mount_raw(
+        None,
+        &cfg.rootfs,
+        None,
+        (libc::MS_BIND | libc::MS_REMOUNT | libc::MS_NODEV) as libc::c_ulong,
+        None,
+    );
 
     // 4. Mount private tmpfs on <rootfs>/dev WITHOUT MS_NODEV, WITH MS_NOSUID and mode=0755.
     let dev_dir = cfg.rootfs.join("dev");

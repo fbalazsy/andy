@@ -100,9 +100,9 @@ impl NetCredentials {
 
     /// Drop privileges inside a forked child (`pre_exec` safe: performs no heap allocation).
     ///
-    /// Order is strictly `setgroups` -> `setresgid` -> `setresuid` -> `PR_SET_NO_NEW_PRIVS`
-    /// so `CAP_SETGID` is still held while installing supplementary groups and the child
-    /// cannot re-acquire privileges across `execve`.
+    /// Order is strictly `setgroups` -> `setresgid` -> `setresuid` so `CAP_SETGID` is still
+    /// held while installing supplementary groups. Deliberately omits `PR_SET_NO_NEW_PRIVS`
+    /// so standard Linux `setuid` tools (such as `sudo pacman`) work inside the Arch container.
     pub fn apply_in_child_noalloc(
         uid: libc::uid_t,
         gid: libc::gid_t,
@@ -115,11 +115,6 @@ impl NetCredentials {
             return Err(io::Error::last_os_error());
         }
         if unsafe { libc::setresuid(uid, uid, uid) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // PR_SET_NO_NEW_PRIVS = 38 (<linux/prctl.h>).
-        const PR_SET_NO_NEW_PRIVS: libc::c_int = 38;
-        if unsafe { libc::prctl(PR_SET_NO_NEW_PRIVS, 1 as libc::c_ulong, 0, 0, 0) } != 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
