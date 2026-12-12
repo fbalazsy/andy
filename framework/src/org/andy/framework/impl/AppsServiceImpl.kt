@@ -2,7 +2,9 @@
 package org.andy.framework.impl
 
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -13,6 +15,7 @@ import android.net.Uri
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import org.andy.framework.service.AndyFrameworkService
+import org.andy.framework.service.VirtualWindowManager
 import org.andy.framework.service.apps
 import org.andy.framework.varlink.AppsIdl
 import org.andy.framework.varlink.AppsService
@@ -126,16 +129,53 @@ class AppsServiceImpl(private val svc: AndyFrameworkService) : AppsService {
         if (uriText.isEmpty()) throw VarlinkError(AppsIdl.ERROR_NOT_FOUND)
         val uri = Uri.parse(uriText)
         val mime = params.mimeType?.trim()?.takeIf { it.isNotEmpty() }
-        val pkg = params.`package`?.trim()?.takeIf { it.isNotEmpty() }
+        val requestedPkg = params.`package`?.trim()?.takeIf { it.isNotEmpty() }
         val intent = Intent(Intent.ACTION_VIEW).apply {
             if (mime != null) setDataAndType(uri, mime) else data = uri
-            if (pkg != null) setPackage(pkg)
+            if (requestedPkg != null) setPackage(requestedPkg)
+            addCategory(Intent.CATEGORY_BROWSABLE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val targetPkg = requestedPkg ?: resolveTargetPackageForUri(intent)
+        if (targetPkg != null) {
+            intent.setPackage(targetPkg)
+            val activeDisplay = VirtualWindowManager.activeDisplayId(targetPkg)
+            if (activeDisplay != null) {
+                val opts = ActivityOptions.makeBasic().setLaunchDisplayId(activeDisplay).toBundle()
+                val ok = runCatching { svc.startActivity(intent, opts); true }.getOrDefault(false)
+                if (ok) return AppsIdl.OpenUriReply(targetPkg)
+            }
+            // Queue the ACTION_VIEW intent so VirtualWindowManager delivers it directly when the
+            // session window opens for `targetPkg`.
+            VirtualWindowManager.queuePendingIntent(targetPkg, intent)
+            return AppsIdl.OpenUriReply(targetPkg)
         }
         if (!svc.launchActivity(intent)) {
             throw VarlinkError(AppsIdl.ERROR_NOT_FOUND)
         }
-        return AppsIdl.OpenUriReply()
+        return AppsIdl.OpenUriReply(null)
+    }
+
+    private fun resolveTargetPackageForUri(intent: Intent): String? {
+        val pm = svc.packageManager
+        val candidates = runCatching {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrDefault(emptyList())
+        if (candidates.isEmpty()) return null
+        val browserPkgs = setOf(
+            "com.android.chrome",
+            "org.mozilla.firefox",
+            "org.chromium.webview_shell",
+            "com.android.browser",
+        )
+        return candidates.firstOrNull { ri ->
+            val p = ri.activityInfo?.packageName
+            !p.isNullOrEmpty() && p != "android" && p != "org.andy.surface" && p != svc.packageName && p !in browserPkgs
+        }?.activityInfo?.packageName
+            ?: candidates.firstOrNull { ri ->
+                val p = ri.activityInfo?.packageName
+                !p.isNullOrEmpty() && p != "android" && p != "org.andy.surface" && p != svc.packageName
+            }?.activityInfo?.packageName
     }
 
     override fun monitor(

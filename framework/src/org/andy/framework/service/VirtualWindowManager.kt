@@ -113,6 +113,37 @@ object VirtualWindowManager {
     private val activePackages = ConcurrentHashMap<String, Int>()
     private val activeImeNotifiers = ConcurrentHashMap<String, (Boolean, Int) -> Unit>()
     private val activeTaskCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
+    private val pendingLaunchIntents = ConcurrentHashMap<String, Intent>()
+
+    @Volatile
+    var lastFocusedPackage: String? = null
+
+    fun hasActiveSession(pkg: String): Boolean = activePackages.containsKey(pkg)
+
+    fun activeDisplayId(pkg: String): Int? = activePackages[pkg]
+
+    fun queuePendingIntent(pkg: String, intent: Intent) {
+        pendingLaunchIntents[pkg] = Intent(intent)
+    }
+
+    private val userActivityMethod by lazy {
+        runCatching {
+            PowerManager::class.java.getMethod(
+                "userActivity",
+                Long::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+    }
+
+    private fun pokeUserActivity(context: Context) {
+        val pm = context.getSystemService(PowerManager::class.java) ?: return
+        if (!pm.isInteractive) return
+        runCatching {
+            userActivityMethod?.invoke(pm, SystemClock.uptimeMillis(), 0, 0)
+        }
+    }
 
     fun onTaskEvent(pkg: String?, removed: Boolean) {
         if (!pkg.isNullOrEmpty()) {
@@ -301,7 +332,18 @@ object VirtualWindowManager {
     }
 
     fun notifyImeState(pkg: String, visible: Boolean, inputType: Int) {
-        activeImeNotifiers[pkg]?.invoke(visible, inputType)
+        val direct = activeImeNotifiers[pkg]
+        if (direct != null) {
+            direct.invoke(visible, inputType)
+            return
+        }
+        // Route cross-package sub-activities (e.g. microG/GMS sign-in, Chrome Custom Tabs,
+        // OAuth dialogs) to the focused host VirtualDisplay session.
+        val fallbackPkg = lastFocusedPackage?.takeIf { activeImeNotifiers.containsKey(it) }
+            ?: if (activeImeNotifiers.size == 1) activeImeNotifiers.keys.firstOrNull() else null
+        if (fallbackPkg != null) {
+            activeImeNotifiers[fallbackPkg]?.invoke(visible, inputType)
+        }
     }
 
     private fun mapInputTypeToWayland(inputType: Int): Pair<Int, Int> {
@@ -445,6 +487,23 @@ object VirtualWindowManager {
         val frameCredits = AtomicInteger(2)
         val pendingDirty = AtomicBoolean(false)
         var nextSlot = 0
+        var videoWindowStartMs = SystemClock.uptimeMillis()
+        var videoFrameCount = 0
+        var lastUserActivityPokeMs = 0L
+
+        fun noteActiveVideoFrame() {
+            val now = SystemClock.uptimeMillis()
+            if (now - videoWindowStartMs >= 1000L) {
+                if (videoFrameCount >= 8 && now - lastUserActivityPokeMs >= 20_000L) {
+                    lastUserActivityPokeMs = now
+                    pokeUserActivity(context)
+                }
+                videoWindowStartMs = now
+                videoFrameCount = 1
+            } else {
+                videoFrameCount += 1
+            }
+        }
         val outLock = Any()
         val bufOut = BufferedOutputStream(rawOut, 64 * 1024)
         var rowBuf = ByteArray(0)
@@ -549,6 +608,7 @@ object VirtualWindowManager {
                                         }
                                     }
                                     if (sent) {
+                                        noteActiveVideoFrame()
                                         // Pin the in-flight/displayed Image in the BufferQueue until
                                         // Hyprland acknowledges the next frame (KIND_ACK_FRAME) so
                                         // Android RenderThread cannot overwrite it mid-scanout.
@@ -769,6 +829,7 @@ object VirtualWindowManager {
                 }
             }
             activePackages[pkg] = displayId
+            lastFocusedPackage = pkg
             enableLocalImeOnDisplay(displayId)
             OrientationTracker.activeInstance?.notifySessionStarted(pkg, initRawOrient)
 
@@ -827,9 +888,10 @@ object VirtualWindowManager {
             // Launch the Android Activity directly onto the VirtualDisplay via top-app proxy.
             // Never set FLAG_ACTIVITY_MULTIPLE_TASK: multi-instance apps like Chrome have a hard
             // 5-window cap and would spawn a new persistent window on every VirtualDisplay session.
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val effectiveIntent = pendingLaunchIntents.remove(pkg) ?: launchIntent
+            effectiveIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val opts = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
-            val launched = launchOnDisplay(launchIntent, opts)
+            val launched = launchOnDisplay(effectiveIntent, opts)
             Log.i(TAG, "Launched $pkg onto VirtualDisplay id=$displayId ok=$launched")
 
             // Guard multi-Activity splash -> main transitions: ensure tasks belonging to `pkg`

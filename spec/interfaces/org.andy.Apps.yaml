@@ -62,6 +62,7 @@ methods:
   OpenUri:
     description: Opens a URI (tel:, sms:, geo:, https:, ...) with the Android handler.
     parameters: {uri: string, mimeType: '?string', package: '?string'}
+    returns: {package: '?string'}
     errors: [NotFound]
     android:
       api: [android.content.Intent#ACTION_VIEW]

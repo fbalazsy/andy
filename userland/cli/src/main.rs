@@ -607,19 +607,28 @@ fn run_open_applet(rest: &[String]) -> ExitCode {
     match classify_uri(uri, &RouterConfig::default()) {
         Ok(dec) => {
             if dispatch {
-                let pkg = match &dec {
-                    RouteDecision::AndroidIntent { .. } => Some(""),
-                    _ => None,
-                };
-                if let Some(target_pkg) = pkg {
+                let is_android = matches!(&dec, RouteDecision::AndroidIntent { .. });
+                if is_android {
                     let sock_path = resolve_framework_socket();
                     let params = serde_json::json!({
                         "uri": uri,
-                        "package": target_pkg,
                     });
-                    if let Err(e) = varlink_call(&sock_path, "org.andy.Apps.OpenUri", params) {
-                        eprintln!("andy-share: intent dispatch failed: {e}");
-                        return ExitCode::FAILURE;
+                    match varlink_call(&sock_path, "org.andy.Apps.OpenUri", params) {
+                        Ok(reply) => {
+                            if let Some(resolved_pkg) = reply
+                                .get("package")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                            {
+                                // Spawn or focus the Android app's VirtualDisplay window so the
+                                // queued ACTION_VIEW intent opens visibly in the Linux session.
+                                let _ = run_cli_applet("launch", &[resolved_pkg.to_string()]);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("andy-share: intent dispatch failed: {e}");
+                            return ExitCode::FAILURE;
+                        }
                     }
                 }
             }

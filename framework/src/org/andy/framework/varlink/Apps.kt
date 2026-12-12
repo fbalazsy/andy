@@ -168,11 +168,17 @@ object AppsIdl {
         }
     }
 
-    class OpenUriReply {
-        fun toJson(): JSONObject = JSONObject()
+    data class OpenUriReply(
+        val `package`: String? = null,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            `package`?.let { put("package", it) }
+        }
 
         companion object {
-            fun fromJson(o: JSONObject): OpenUriReply = OpenUriReply()
+            fun fromJson(o: JSONObject): OpenUriReply = OpenUriReply(
+                `package` = if (o.has("package") && !o.isNull("package")) o.getString("package") else null,
+            )
         }
     }
 
@@ -266,7 +272,7 @@ method Stop(package: string) -> ()
 method GetIcon(package: string, size: ?int) -> (png: string)
 
 # Opens a URI (tel:, sms:, geo:, https:, ...) with the Android handler.
-method OpenUri(uri: string, mimeType: ?string, package: ?string) -> ()
+method OpenUri(uri: string, mimeType: ?string, package: ?string) -> (package: ?string)
 
 # Streams state changes. The first reply carries the current state, every further reply one change.
 # Call with more=true.

@@ -24,7 +24,7 @@ method Stop(package: string) -> ()
 method GetIcon(package: string, size: ?int) -> (png: string)
 
 # Opens a URI (tel:, sms:, geo:, https:, ...) with the Android handler.
-method OpenUri(uri: string, mimeType: ?string, package: ?string) -> ()
+method OpenUri(uri: string, mimeType: ?string, package: ?string) -> (package: ?string)
 
 # Streams state changes. The first reply carries the current state, every further reply one change.
 # Call with more=true.

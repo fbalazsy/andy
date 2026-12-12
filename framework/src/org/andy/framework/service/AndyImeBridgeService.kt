@@ -26,12 +26,27 @@ class AndyImeBridgeService : InputMethodService() {
         private const val TAG = "AndyImeBridge"
         private val activeService = AtomicReference<AndyImeBridgeService?>(null)
 
+        private fun isInputTargetMatching(ei: EditorInfo?, pkg: String): Boolean {
+            val eiPkg = ei?.packageName
+            if (eiPkg.isNullOrEmpty() || eiPkg == pkg) return true
+            // Allow cross-package activities hosted inside `pkg`'s VirtualDisplay
+            // (e.g. microG/GMS sign-in, Chrome Custom Tabs, OAuth, banking 2FA, WebView dialogs).
+            if (!VirtualWindowManager.hasActiveSession(eiPkg)) {
+                if (VirtualWindowManager.lastFocusedPackage == pkg ||
+                    VirtualWindowManager.listActiveWindows().size == 1
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
         fun commitUtf8(pkg: String, text: String): Boolean {
             if (text.isEmpty()) return true
             val svc = activeService.get() ?: return false
             val ic = svc.currentInputConnection ?: return false
             val ei = svc.currentInputEditorInfo
-            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+            if (!isInputTargetMatching(ei, pkg)) {
                 return false
             }
             return runCatching {
@@ -46,7 +61,7 @@ class AndyImeBridgeService : InputMethodService() {
             val svc = activeService.get() ?: return false
             val ic = svc.currentInputConnection ?: return false
             val ei = svc.currentInputEditorInfo
-            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+            if (!isInputTargetMatching(ei, pkg)) {
                 return false
             }
             val n = count.coerceIn(1, 64)
@@ -69,7 +84,7 @@ class AndyImeBridgeService : InputMethodService() {
             val svc = activeService.get() ?: return false
             val ic = svc.currentInputConnection ?: return false
             val ei = svc.currentInputEditorInfo
-            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+            if (!isInputTargetMatching(ei, pkg)) {
                 return false
             }
             return runCatching {
@@ -81,7 +96,7 @@ class AndyImeBridgeService : InputMethodService() {
             val svc = activeService.get() ?: return false
             val ic = svc.currentInputConnection ?: return false
             val ei = svc.currentInputEditorInfo
-            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+            if (!isInputTargetMatching(ei, pkg)) {
                 return false
             }
             return runCatching { ic.performContextMenuAction(actionId) }.getOrDefault(false)
@@ -91,7 +106,7 @@ class AndyImeBridgeService : InputMethodService() {
             val svc = activeService.get() ?: return false
             val ic = svc.currentInputConnection ?: return false
             val ei = svc.currentInputEditorInfo
-            if (ei != null && !ei.packageName.isNullOrEmpty() && ei.packageName != pkg) {
+            if (!isInputTargetMatching(ei, pkg)) {
                 return false
             }
             return runCatching {

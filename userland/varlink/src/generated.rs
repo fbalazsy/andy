@@ -116,6 +116,8 @@ pub mod apps {
     /// Reply of `org.andy.Apps.OpenUri`.
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     pub struct OpenUriReply {
+        #[serde(rename = "package", default, skip_serializing_if = "Option::is_none")]
+        pub package: Option<String>,
     }
 
     /// Parameters of `org.andy.Apps.Monitor`.

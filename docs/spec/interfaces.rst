@@ -39,7 +39,7 @@ Linux: ``desktop-entry`` (Desktop Entry Specification 1.5), ``org.freedesktop.po
      - implemented
      - none
      - Returns the app icon as PNG.
-   * - ``OpenUri(uri: string, mimeType: ?string, package: ?string) -> ()``
+   * - ``OpenUri(uri: string, mimeType: ?string, package: ?string) -> (package: ?string)``
      - implemented
      - none
      - Opens a URI (tel:, sms:, geo:, https:, ...) with the Android handler.

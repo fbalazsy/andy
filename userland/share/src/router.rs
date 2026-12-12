@@ -54,28 +54,8 @@ pub fn classify_uri(raw: &str, cfg: &RouterConfig) -> Result<RouteDecision, Stri
 
     let lower = trimmed.to_ascii_lowercase();
 
-    // 1. Native Android telephony / geo / MFA authenticator / intent schemes -> native display 0.
+    // 1. Native Android telephony / geo / MFA authenticator / custom app schemes -> Android.
     if let Some((scheme, _rest)) = lower.split_once(':') {
-        if matches!(
-            scheme,
-            "tel"
-                | "sms"
-                | "smsto"
-                | "mms"
-                | "geo"
-                | "intent"
-                | "market"
-                | "android-app"
-                | "otpauth"
-                | "otpauth-migration"
-                | "pingid"
-                | "github"
-        ) {
-            return Ok(RouteDecision::AndroidIntent {
-                scheme: scheme.to_string(),
-                uri: trimmed.to_string(),
-            });
-        }
         if scheme == "http" || scheme == "https" {
             return Ok(RouteDecision::LinuxBrowser {
                 browser_bin: cfg.linux_browser.clone(),
@@ -88,6 +68,19 @@ pub fn classify_uri(raw: &str, cfg: &RouterConfig) -> Result<RouteDecision, Stri
                 .unwrap_or(trimmed)
                 .to_string();
             return Ok(classify_local_path(&path, cfg));
+        }
+        // Any valid RFC 3986 custom URI scheme (tel:, sms:, discord://, whatsapp://, intent://,
+        // otpauth://, tg://, spotify://, banking/OAuth callbacks, etc.) routes to Android.
+        let valid_scheme = !scheme.is_empty()
+            && scheme.as_bytes()[0].is_ascii_alphabetic()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.');
+        if valid_scheme && scheme != "mailto" {
+            return Ok(RouteDecision::AndroidIntent {
+                scheme: scheme.to_string(),
+                uri: trimmed.to_string(),
+            });
         }
     }
 
