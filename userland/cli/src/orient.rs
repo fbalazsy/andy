@@ -10,9 +10,10 @@ use futures_lite::StreamExt;
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
+use tokio::process::Command;
 use tokio::time::{Duration, Instant};
 
 const SENSOR_BUS: &str = "net.hadess.SensorProxy";
@@ -103,7 +104,10 @@ fn read_hint_for_class(
     if class_name.is_empty() {
         return "auto".into();
     }
-    let pkg = class_name.strip_prefix("andy-app-").unwrap_or(class_name);
+    let pkg = class_name
+        .strip_prefix("andy-android-")
+        .or_else(|| class_name.strip_prefix("andy-app-"))
+        .unwrap_or(class_name);
     if let Some(h) = dbus_hints.get(pkg).or_else(|| dbus_hints.get(class_name)) {
         if !h.is_empty() {
             return h.clone();
@@ -122,19 +126,21 @@ fn read_hint_for_class(
     "auto".into()
 }
 
-fn query_is_locked(cmd: Option<&str>) -> bool {
+async fn query_is_locked(cmd: Option<&str>) -> bool {
     let Some(c) = cmd else { return false; };
     Command::new(c)
         .output()
+        .await
         .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "true")
         .unwrap_or(false)
 }
 
-fn apply_transform(set_cmd: Option<&str>, transform: i32) -> bool {
+async fn apply_transform(set_cmd: Option<&str>, transform: i32) -> bool {
     let Some(c) = set_cmd else { return true; };
     Command::new(c)
         .arg(transform.to_string())
         .status()
+        .await
         .map(|s| s.success())
         .unwrap_or(false)
 }
@@ -362,18 +368,25 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
             None
         };
 
-        let reconcile = |conn: &zbus::Connection,
-                             sensor_orientation: &str,
-                             dbus_hints: &HashMap<String, String>,
-                             active_class: &str,
-                             current_transform: &mut i32,
-                             sensor_claimed: &mut bool| {
-            let (rot_locked, locked_t) = read_rotation_lock(lock_file.as_deref());
-            let hint = read_hint_for_class(active_class, dbus_hints, hint_dir.as_deref());
+        #[allow(clippy::too_many_arguments)]
+        async fn reconcile(
+            conn: &zbus::Connection,
+            lock_file: Option<&Path>,
+            hint_dir: Option<&Path>,
+            is_locked_cmd: Option<&str>,
+            set_cmd: Option<&str>,
+            sensor_orientation: &str,
+            dbus_hints: &HashMap<String, String>,
+            active_class: &str,
+            current_transform: &mut i32,
+            sensor_claimed: &mut bool,
+        ) {
+            let (rot_locked, locked_t) = read_rotation_lock(lock_file);
+            let hint = read_hint_for_class(active_class, dbus_hints, hint_dir);
             // When locked (or active_class is empty at boot on lockscreen), do not claim the
             // physical accelerometer so the SoC sensor hub stays asleep (0 wakeups/5s).
             let screen_locked = if *current_transform != 0 || active_class.is_empty() {
-                query_is_locked(is_locked_cmd.as_deref())
+                query_is_locked(is_locked_cmd).await
             } else {
                 false
             };
@@ -391,35 +404,22 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                 &hint,
                 *current_transform,
             );
-            let claim_delta = if want_claim != *sensor_claimed {
+            if want_claim != *sensor_claimed {
                 *sensor_claimed = want_claim;
-                Some(want_claim)
-            } else {
-                None
-            };
-            let transform_delta = if target != *current_transform {
-                if apply_transform(set_cmd.as_deref(), target) {
-                    *current_transform = target;
-                    Some(target)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            let c = conn.clone();
-            async move {
-                if let Some(claim) = claim_delta {
-                    set_sensor_claim(&c, claim).await;
-                }
-                if let Some(t) = transform_delta {
-                    sync_display_transform(&c, t).await;
-                }
+                set_sensor_claim(conn, want_claim).await;
             }
-        };
+            if target != *current_transform && apply_transform(set_cmd, target).await {
+                *current_transform = target;
+                sync_display_transform(conn, target).await;
+            }
+        }
 
         reconcile(
             &conn,
+            lock_file.as_deref(),
+            hint_dir.as_deref(),
+            is_locked_cmd.as_deref(),
+            set_cmd.as_deref(),
             &sensor_orientation,
             &dbus_hints,
             &active_class,
@@ -430,6 +430,10 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
 
         let mut dbus_stream = zbus::MessageStream::from(&conn);
         let mut line_buf = String::new();
+        let mut exit_code = ExitCode::SUCCESS;
+        #[cfg(unix)]
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
 
         loop {
             let lock_sleep = async {
@@ -463,21 +467,45 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                     std::future::pending::<std::io::Result<usize>>().await
                 }
             };
+            let sigterm_fut = async {
+                #[cfg(unix)]
+                {
+                    if let Some(ref mut s) = sigterm {
+                        s.recv().await;
+                        return;
+                    }
+                }
+                std::future::pending::<()>().await
+            };
 
             let mut changed = false;
             tokio::select! {
-                Some(Ok(msg)) = dbus_stream.next() => {
-                    if msg.message_type() == zbus::message::Type::Signal {
-                        let hdr = msg.header();
-                        let path = hdr.path().map(|p| p.as_str()).unwrap_or("");
-                        let member = hdr.member().map(|m| m.as_str()).unwrap_or("");
-                        if path == SENSOR_PATH || member == "NameOwnerChanged" {
-                            sensor_orientation = query_sensor_orientation(&conn).await;
-                            changed = true;
+                msg_opt = dbus_stream.next() => {
+                    match msg_opt {
+                        Some(Ok(msg)) => {
+                            if msg.message_type() == zbus::message::Type::Signal {
+                                let hdr = msg.header();
+                                let path = hdr.path().map(|p| p.as_str()).unwrap_or("");
+                                let member = hdr.member().map(|m| m.as_str()).unwrap_or("");
+                                if path == SENSOR_PATH || member == "NameOwnerChanged" {
+                                    sensor_orientation = query_sensor_orientation(&conn).await;
+                                    changed = true;
+                                }
+                                if path == DISPLAY_PATH || member == "OrientationHintsChanged" || member == "NameOwnerChanged" {
+                                    dbus_hints = query_display_hints(&conn).await;
+                                    changed = true;
+                                }
+                            }
                         }
-                        if path == DISPLAY_PATH || member == "OrientationHintsChanged" || member == "NameOwnerChanged" {
-                            dbus_hints = query_display_hints(&conn).await;
-                            changed = true;
+                        Some(Err(e)) => {
+                            eprintln!("andy orient-daemon: D-Bus stream error: {e}");
+                            exit_code = ExitCode::FAILURE;
+                            break;
+                        }
+                        None => {
+                            eprintln!("andy orient-daemon: D-Bus stream closed; exiting for restart");
+                            exit_code = ExitCode::FAILURE;
+                            break;
                         }
                     }
                 }
@@ -515,11 +543,16 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                     changed = true;
                 }
                 _ = tokio::signal::ctrl_c() => break,
+                _ = sigterm_fut => break,
             }
 
             if changed {
                 reconcile(
                     &conn,
+                    lock_file.as_deref(),
+                    hint_dir.as_deref(),
+                    is_locked_cmd.as_deref(),
+                    set_cmd.as_deref(),
                     &sensor_orientation,
                     &dbus_hints,
                     &active_class,
@@ -533,7 +566,7 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
         if sensor_claimed {
             set_sensor_claim(&conn, false).await;
         }
-        ExitCode::SUCCESS
+        exit_code
     })
 }
 

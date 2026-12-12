@@ -812,6 +812,7 @@ impl MmModemVoice {
                     state: 0,
                     state_reason: 0,
                     created_at: Instant::now(),
+                    terminated_at: None,
                 },
             );
             (id, path)

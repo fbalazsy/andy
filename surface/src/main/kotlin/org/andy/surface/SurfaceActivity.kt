@@ -23,6 +23,7 @@ import android.os.Bundle
 import android.os.PerformanceHintManager
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Choreographer
@@ -109,7 +110,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     }
 
     private var nativeHandle: Long = 0L
-    private var isResumed: Boolean = false
+    @Volatile private var isResumed: Boolean = false
     private val vsyncScheduled = AtomicBoolean(false)
     private val screenOffLocking = AtomicBoolean(false)
     private val screenStateSeq = AtomicInteger(0)
@@ -343,6 +344,8 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     override fun onResume() {
         super.onResume()
         isResumed = true
+        displayInIdleRefresh = false
+        mainHandler.removeCallbacks(idleRefreshDropRunnable)
         screenStateSeq.incrementAndGet()
         screenOffLocking.set(false)
         sendTouchCancel()
@@ -350,6 +353,9 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         setAndroidStatusBarDisabled(true)
         applyImmersiveSystemBars()
         updateDisplayGeometry()
+        if (::surfaceView.isInitialized) {
+            applyHighRefreshSurfaceRate(surfaceView.holder.surface)
+        }
         openAdpfSession()
         bindFrameworkCapabilities()
         setScreen(true)
@@ -634,10 +640,13 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         if (handle == 0L) return
 
         val actionMasked = event.actionMasked
-        if (actionMasked == MotionEvent.ACTION_DOWN || actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-            boostDisplayRefresh()
-        } else if (actionMasked == MotionEvent.ACTION_UP || actionMasked == MotionEvent.ACTION_CANCEL) {
-            scheduleIdleRefreshDrop()
+        when (actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> {
+                boostDisplayRefresh()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                scheduleIdleRefreshDrop()
+            }
         }
         var count = 0
 
@@ -815,9 +824,10 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         mainHandler.removeCallbacks(idleRefreshDropRunnable)
         if (displayInIdleRefresh) {
             displayInIdleRefresh = false
-            applySurfaceRefreshRate(surfaceView.holder.surface, peakRefreshHz)
+            if (::surfaceView.isInitialized) {
+                applySurfaceRefreshRate(surfaceView.holder.surface, peakRefreshHz)
+            }
         }
-        scheduleIdleRefreshDrop()
     }
 
     private fun scheduleIdleRefreshDrop() {
@@ -989,40 +999,56 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         onReply: ((Boolean, String) -> Unit)? = null,
     ) {
         val method = "$SUPERVISOR_INTERFACE.$member"
-        supervisorExecutor.execute {
-            try {
-                LocalSocket(LocalSocket.SOCKET_STREAM).use { socket ->
-                    socket.connect(LocalSocketAddress(SUPERVISOR_SOCKET_PATH, LocalSocketAddress.Namespace.FILESYSTEM))
-                    socket.soTimeout = SUPERVISOR_TIMEOUT_MS
-                    val out = socket.outputStream
-                    val payload = JSONObject().put("method", method).put("parameters", parameters).toString().toByteArray(Charsets.UTF_8)
-                    val frame = ByteArray(payload.size + 1)
-                    System.arraycopy(payload, 0, frame, 0, payload.size)
-                    out.write(frame)
-                    out.flush()
-                    val reply = readVarlinkMessage(socket.inputStream) ?: throw IOException("connection closed")
-                    if (reply.has("error")) {
-                        val detail = "${reply.getString("error")} ${reply.optJSONObject("parameters") ?: ""}".trim()
-                        Log.w(TAG, "$method: $detail")
-                        onReply?.invoke(false, detail)
-                    } else {
-                        onReply?.invoke(true, "")
+        if (supervisorExecutor.isShutdown) {
+            onReply?.invoke(false, "executor shut down")
+            return
+        }
+        runCatching {
+            supervisorExecutor.execute {
+                try {
+                    LocalSocket(LocalSocket.SOCKET_STREAM).use { socket ->
+                        socket.connect(LocalSocketAddress(SUPERVISOR_SOCKET_PATH, LocalSocketAddress.Namespace.FILESYSTEM))
+                        val deadlineMs = SystemClock.elapsedRealtime() + SUPERVISOR_TIMEOUT_MS
+                        socket.soTimeout = SUPERVISOR_TIMEOUT_MS
+                        val out = socket.outputStream
+                        val payload = JSONObject().put("method", method).put("parameters", parameters).toString().toByteArray(Charsets.UTF_8)
+                        val frame = ByteArray(payload.size + 1)
+                        System.arraycopy(payload, 0, frame, 0, payload.size)
+                        out.write(frame)
+                        out.flush()
+                        val reply = readVarlinkMessage(socket, deadlineMs) ?: throw IOException("connection closed")
+                        if (reply.has("error")) {
+                            val detail = "${reply.getString("error")} ${reply.optJSONObject("parameters") ?: ""}".trim()
+                            Log.w(TAG, "$method: $detail")
+                            onReply?.invoke(false, detail)
+                        } else {
+                            onReply?.invoke(true, "")
+                        }
                     }
+                } catch (e: IOException) {
+                    Log.d(TAG, "$method: ${e.message}")
+                    onReply?.invoke(false, e.message ?: "I/O error")
+                } catch (e: JSONException) {
+                    Log.w(TAG, "$method: malformed reply: ${e.message}")
+                    onReply?.invoke(false, "malformed reply")
                 }
-            } catch (e: IOException) {
-                Log.d(TAG, "$method: ${e.message}")
-                onReply?.invoke(false, e.message ?: "I/O error")
-            } catch (e: JSONException) {
-                Log.w(TAG, "$method: malformed reply: ${e.message}")
-                onReply?.invoke(false, "malformed reply")
             }
+        }.onFailure {
+            Log.d(TAG, "$method: executor rejected: ${it.message}")
+            onReply?.invoke(false, it.message ?: "executor rejected")
         }
     }
 
-    private fun readVarlinkMessage(input: InputStream): JSONObject? {
+    private fun readVarlinkMessage(socket: LocalSocket, deadlineMs: Long): JSONObject? {
+        val input: InputStream = socket.inputStream
         val chunk = ByteArray(4096)
         var accum: ByteArrayOutputStream? = null
         while (true) {
+            val remainingMs = deadlineMs - SystemClock.elapsedRealtime()
+            if (remainingMs <= 0L) {
+                throw IOException("timed out reading reply")
+            }
+            socket.soTimeout = remainingMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             val n = input.read(chunk)
             if (n < 0) {
                 if (accum != null && accum.size() > 0) {

@@ -4,6 +4,7 @@ package org.andy.framework.impl
 import android.net.LocalSocket
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructTimeval
 import android.util.Log
 import java.io.ByteArrayOutputStream
 import org.andy.framework.service.Camera2StreamBridge
@@ -20,41 +21,60 @@ import org.json.JSONObject
 object UpgradeSessions {
     private const val MAX_PEEK_BYTES = 8192
     private const val MAX_HEADER_BYTES = 65536
+    private const val PEEK_TIMEOUT_MS = 2_000L
 
     fun handle(svc: AndyFrameworkService, client: LocalSocket): Boolean {
+        val cred = runCatching { client.peerCredentials }.getOrNull()
+        val uid = cred?.uid ?: -1
+        val pid = cred?.pid ?: -1
+        if (!svc.peerAllowed(uid)) {
+            Log.w(AndyFrameworkService.TAG, "Refused connection from uid=$uid pid=$pid")
+            runCatching { client.close() }
+            return true
+        }
+
         val fd = runCatching { client.fileDescriptor }.getOrNull() ?: return false
         val peekBuf = ByteArray(MAX_PEEK_BYTES)
         var peekLen = 0
         var nlIdx = -1
-        for (attempt in 0 until 5) {
-            peekLen = runCatching {
-                Os.recvfrom(fd, peekBuf, 0, peekBuf.size, OsConstants.MSG_PEEK, null)
-            }.getOrDefault(-1)
-            if (peekLen <= 0) return false
+        runCatching {
+            Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, StructTimeval.fromMillis(PEEK_TIMEOUT_MS))
+        }
+        try {
+            for (attempt in 0 until 5) {
+                peekLen = runCatching {
+                    Os.recvfrom(fd, peekBuf, 0, peekBuf.size, OsConstants.MSG_PEEK, null)
+                }.getOrDefault(-1)
+                if (peekLen <= 0) return false
 
-            var nulIdx = -1
-            nlIdx = -1
-            for (i in 0 until peekLen) {
-                val b = peekBuf[i].toInt()
-                if (b == 0) {
-                    nulIdx = i
-                    break
+                var nulIdx = -1
+                nlIdx = -1
+                for (i in 0 until peekLen) {
+                    val b = peekBuf[i].toInt()
+                    if (b == 0) {
+                        nulIdx = i
+                        break
+                    }
+                    if (b == '\n'.code) {
+                        nlIdx = i
+                        break
+                    }
                 }
-                if (b == '\n'.code) {
-                    nlIdx = i
-                    break
+                if (nulIdx >= 0) return false
+                if (nlIdx >= 0) break
+                // Normal Varlink messages do not carry a newline; stop early if this cannot be a stream upgrade.
+                if (peekLen >= 64) {
+                    val head = String(peekBuf, 0, peekLen, Charsets.UTF_8)
+                    if (!head.contains("app/stream") && !head.contains("camera/stream") && !head.contains("media/decode") && !head.contains("jsonrpc")) {
+                        return false
+                    }
                 }
+                runCatching { Thread.sleep(2L) }
             }
-            if (nulIdx >= 0) return false
-            if (nlIdx >= 0) break
-            // Normal Varlink messages do not carry a newline; stop early if this cannot be a stream upgrade.
-            if (peekLen >= 64) {
-                val head = String(peekBuf, 0, peekLen, Charsets.UTF_8)
-                if (!head.contains("app/stream") && !head.contains("camera/stream") && !head.contains("media/decode") && !head.contains("jsonrpc")) {
-                    return false
-                }
+        } finally {
+            runCatching {
+                Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, StructTimeval.fromMillis(0L))
             }
-            runCatching { Thread.sleep(2L) }
         }
         if (nlIdx < 0) return false
 
@@ -64,14 +84,6 @@ object UpgradeSessions {
         if (method != "app/stream" && method != "camera/stream" && method != "media/decode") return false
 
         client.use { sock ->
-            val cred = runCatching { sock.peerCredentials }.getOrNull()
-            val uid = cred?.uid ?: -1
-            val pid = cred?.pid ?: -1
-            if (!svc.peerAllowed(uid)) {
-                Log.w(AndyFrameworkService.TAG, "Refused upgrade session '$method' from uid=$uid pid=$pid")
-                return true
-            }
-
             val rawIn = sock.inputStream
             val rawOut = sock.outputStream
             val consumed = ByteArrayOutputStream(nlIdx + 1)

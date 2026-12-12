@@ -101,6 +101,10 @@ class WaylandHostServer {
     // (e.g., transitions to 0 when the nested compositor exits or crashes).
     void set_clients_changed_callback(std::function<void(uint64_t active_clients)> cb);
 
+    // Optional lifecycle hooks invoked once when the background event thread starts and exits
+    // (e.g., for attaching/detaching the thread to/from JavaVM once per thread lifetime).
+    void set_event_thread_callbacks(std::function<void()> on_start, std::function<void()> on_exit);
+
     bool                  has_pending_frame_callbacks() const;
     bool                  is_direct_passthrough_active() const;
     WaylandHostStats      stats() const;

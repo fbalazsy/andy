@@ -28,6 +28,9 @@ pub const SUPERVISOR_SOCKET: &str = "/run/andy/org.andy.Supervisor";
 /// The same socket as seen from the Android side.
 pub const SUPERVISOR_SOCKET_ANDROID: &str = "/data/andy/run/org.andy.Supervisor";
 
+/// Maximum Varlink reply frame size (4 MiB) to bound memory growth.
+pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
+
 #[derive(Debug)]
 pub enum Error {
     Io(std::io::Error),
@@ -120,10 +123,32 @@ impl Connection {
 
     async fn recv(&mut self) -> Result<RawReply, Error> {
         let mut buf = Vec::new();
-        if self.rd.read_until(0, &mut buf).await? == 0 {
-            return Err(Error::Closed);
+        loop {
+            let avail = self.rd.fill_buf().await?;
+            if avail.is_empty() {
+                return Err(Error::Closed);
+            }
+            if let Some(nul_pos) = avail.iter().position(|&b| b == 0) {
+                if buf.len() + nul_pos > MAX_FRAME_BYTES {
+                    return Err(Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "varlink frame exceeds 4 MiB limit",
+                    )));
+                }
+                buf.extend_from_slice(&avail[..nul_pos]);
+                self.rd.consume(nul_pos + 1);
+                break;
+            }
+            let n = avail.len();
+            if buf.len() + n > MAX_FRAME_BYTES {
+                return Err(Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "varlink frame exceeds 4 MiB limit",
+                )));
+            }
+            buf.extend_from_slice(avail);
+            self.rd.consume(n);
         }
-        buf.pop();
         let raw: RawReply = serde_json::from_slice(&buf)?;
         if let Some(name) = raw.error {
             return Err(Error::Call { name, parameters: raw.parameters });

@@ -9,26 +9,36 @@
 // subprocesses (both incompatible with Android `MS_NOSUID` + `PR_SET_NO_NEW_PRIVS` containers).
 //
 // Hash file resolution order:
-//   1. `$ANDY_LOCK_HASH_FILE` (explicit override)
-//   2. `$HOME/.config/andy/lock.hash` (generic `andy` path, if present)
-//   3. `$HOME/.config/omarchy/lock.hash` (profile-compatible fallback)
-//   4. `/home/<user>/.config/andy/lock.hash` or `/home/<user>/.config/omarchy/lock.hash`
+//   1. PAM module argument `hash_file=<path>` (explicit admin override in `/etc/pam.d/*`)
+//   2. `<pw_dir>/.config/andy/lock.hash` (resolved strictly via `getpwnam_r`)
+//   3. `<pw_dir>/.config/omarchy/lock.hash` (profile-compatible fallback via `getpwnam_r`)
+// Environment variables (`HOME`, `ANDY_LOCK_HASH_FILE`) are never trusted.
 // Format: `sha256$<rounds>$<salt_hex>$<digest_hex>` (100,000-round salted SHA-256, constant-time
-// compare). When no hash file exists yet, accepts the documented initial PIN `"0000"`.
+// compare). Fails closed (`PAM_AUTH_ERR`) on any `stat`/`fopen` error other than `ENOENT`;
+// only accepts the documented initial PIN `"0000"` when every candidate path returns `ENOENT`.
 
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <errno.h>
+#include <pwd.h>
 #include <security/pam_ext.h>
 #include <security/pam_modules.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define DEFAULT_LOCK_PIN "0000"
 #define MAX_LOCK_ROUNDS 2000000u
+
+static void secure_wipe(void* ptr, size_t len) {
+    volatile uint8_t* p = (volatile uint8_t*)ptr;
+    while (len--) {
+        *p++ = 0;
+    }
+}
 
 /* --- Self-contained FIPS 180-4 SHA-256 (zero external libcrypto SONAME coupling) --- */
 
@@ -91,6 +101,7 @@ static void sha256_transform(Sha256Ctx* ctx, const uint8_t block[64]) {
     }
     ctx->state[0] += a; ctx->state[1] += b; ctx->state[2] += c; ctx->state[3] += d;
     ctx->state[4] += e; ctx->state[5] += f; ctx->state[6] += g; ctx->state[7] += h;
+    secure_wipe(w, sizeof(w));
 }
 
 static void sha256_init(Sha256Ctx* ctx) {
@@ -188,49 +199,50 @@ static void derive_lock_hash(
         sha256_update(&ctx, salt, salt_len);
         sha256_final(&ctx, digest);
     }
+    secure_wipe(&ctx, sizeof(ctx));
 }
 
-static void resolve_hash_path(const char* user, char* out, size_t out_sz) {
-    const char* explicit_path = getenv("ANDY_LOCK_HASH_FILE");
-    if (explicit_path && explicit_path[0] != '\0') {
-        snprintf(out, out_sz, "%s", explicit_path);
-        return;
+static const char* parse_argv_hash_file(int argc, const char** argv) {
+    static const char prefix[] = "hash_file=";
+    const size_t plen = sizeof(prefix) - 1;
+    for (int i = 0; i < argc; ++i) {
+        if (argv[i] && strncmp(argv[i], prefix, plen) == 0 && argv[i][plen] != '\0') {
+            return argv[i] + plen;
+        }
     }
-    char base_home[384];
-    const char* home = getenv("HOME");
-    if (home && home[0] != '\0' && strcmp(home, "/") != 0) {
-        snprintf(base_home, sizeof(base_home), "%s", home);
-    } else if (user && user[0] != '\0' && strchr(user, '/') == NULL && strcmp(user, "..") != 0) {
-        snprintf(base_home, sizeof(base_home), "/home/%s", user);
-    } else {
-        snprintf(base_home, sizeof(base_home), "/home/andy");
-    }
-
-    char cand[512];
-    snprintf(cand, sizeof(cand), "%s/.config/andy/lock.hash", base_home);
-    if (access(cand, R_OK) == 0) {
-        snprintf(out, out_sz, "%s", cand);
-        return;
-    }
-    snprintf(out, out_sz, "%s/.config/omarchy/lock.hash", base_home);
+    return NULL;
 }
 
-static int verify_lock_secret(const char* hash_path, const char* candidate) {
-    if (!candidate || candidate[0] == '\0') {
+static int resolve_user_home(const char* user, char* out, size_t out_sz) {
+    if (!user || user[0] == '\0') {
         return 0;
     }
-    FILE* f = fopen(hash_path, "r");
-    if (!f) {
-        return constant_time_eq(
-            (const uint8_t*)candidate, strlen(candidate),
-            (const uint8_t*)DEFAULT_LOCK_PIN, strlen(DEFAULT_LOCK_PIN)
-        );
+    struct passwd pwd;
+    struct passwd* res = NULL;
+    char pwbuf[4096];
+    int rc = getpwnam_r(user, &pwd, pwbuf, sizeof(pwbuf), &res);
+    if (rc != 0 || !res || !res->pw_dir || res->pw_dir[0] != '/') {
+        return 0;
     }
+    int n = snprintf(out, out_sz, "%s", res->pw_dir);
+    return n > 0 && (size_t)n < out_sz;
+}
+
+static int verify_lock_file(FILE* f, const char* candidate) {
     char line[512];
+    uint8_t salt[64];
+    uint8_t expected[32];
+    uint8_t actual[32];
+    int ok = 0;
+
+    memset(line, 0, sizeof(line));
+    memset(salt, 0, sizeof(salt));
+    memset(expected, 0, sizeof(expected));
+    memset(actual, 0, sizeof(actual));
+
     char* got = fgets(line, sizeof(line), f);
-    fclose(f);
     if (!got) {
-        return 0;
+        goto cleanup;
     }
     size_t len = strlen(line);
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || isspace((unsigned char)line[len - 1]))) {
@@ -238,47 +250,88 @@ static int verify_lock_secret(const char* hash_path, const char* candidate) {
     }
 
     char* p1 = strchr(line, '$');
-    if (!p1) return 0;
+    if (!p1) goto cleanup;
     *p1++ = '\0';
     char* p2 = strchr(p1, '$');
-    if (!p2) return 0;
+    if (!p2) goto cleanup;
     *p2++ = '\0';
     char* p3 = strchr(p2, '$');
-    if (!p3) return 0;
+    if (!p3) goto cleanup;
     *p3++ = '\0';
-    if (strchr(p3, '$') != NULL) return 0;
-    if (strcmp(line, "sha256") != 0) return 0;
+    if (strchr(p3, '$') != NULL) goto cleanup;
+    if (strcmp(line, "sha256") != 0) goto cleanup;
 
     char* endp = NULL;
     unsigned long rounds = strtoul(p1, &endp, 10);
     if (!endp || *endp != '\0' || rounds == 0 || rounds > MAX_LOCK_ROUNDS) {
-        return 0;
+        goto cleanup;
     }
 
-    uint8_t salt[64];
     size_t salt_len = 0;
-    uint8_t expected[32];
     size_t expected_len = 0;
-    if (!hex_decode(p2, salt, sizeof(salt), &salt_len)) return 0;
-    if (!hex_decode(p3, expected, sizeof(expected), &expected_len) || expected_len != 32) return 0;
+    if (!hex_decode(p2, salt, sizeof(salt), &salt_len)) goto cleanup;
+    if (!hex_decode(p3, expected, sizeof(expected), &expected_len) || expected_len != 32) goto cleanup;
 
-    uint8_t actual[32];
     derive_lock_hash(
         salt, salt_len,
         (const uint8_t*)candidate, strlen(candidate),
         (uint32_t)rounds,
         actual
     );
-    return constant_time_eq(actual, 32, expected, 32);
+    ok = constant_time_eq(actual, 32, expected, 32);
+
+cleanup:
+    secure_wipe(line, sizeof(line));
+    secure_wipe(salt, sizeof(salt));
+    secure_wipe(expected, sizeof(expected));
+    secure_wipe(actual, sizeof(actual));
+    return ok;
+}
+
+static int verify_lock_candidates(const char* const* paths, size_t count, const char* candidate) {
+    if (!candidate || candidate[0] == '\0' || count == 0) {
+        return 0;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const char* path = paths[i];
+        struct stat st;
+        if (stat(path, &st) != 0) {
+            if (errno == ENOENT) {
+                continue;
+            }
+            /* Fail closed on any stat error other than ENOENT (e.g. EACCES, ELOOP, ENOTDIR). */
+            return 0;
+        }
+        if (!S_ISREG(st.st_mode)) {
+            return 0;
+        }
+        FILE* f = fopen(path, "r");
+        if (!f) {
+            if (errno == ENOENT) {
+                continue;
+            }
+            /* Fail closed on any fopen error other than ENOENT. */
+            return 0;
+        }
+        int matched = verify_lock_file(f, candidate);
+        fclose(f);
+        return matched;
+    }
+
+    /* Every candidate path genuinely returned ENOENT: allow initial PIN "0000". */
+    return constant_time_eq(
+        (const uint8_t*)candidate, strlen(candidate),
+        (const uint8_t*)DEFAULT_LOCK_PIN, strlen(DEFAULT_LOCK_PIN)
+    );
 }
 
 PAM_EXTERN int pam_sm_authenticate(pam_handle_t* pamh, int flags, int argc, const char** argv) {
     (void)flags;
-    (void)argc;
-    (void)argv;
 
     const char* user = NULL;
-    (void)pam_get_user(pamh, &user, NULL);
+    if (pam_get_user(pamh, &user, NULL) != PAM_SUCCESS || !user || user[0] == '\0') {
+        return PAM_AUTH_ERR;
+    }
 
     const char* authtok = NULL;
     int rc = pam_get_authtok(pamh, PAM_AUTHTOK, &authtok, "Password: ");
@@ -286,9 +339,27 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t* pamh, int flags, int argc, cons
         return PAM_AUTH_ERR;
     }
 
-    char hash_path[512];
-    resolve_hash_path(user, hash_path, sizeof(hash_path));
-    return verify_lock_secret(hash_path, authtok) ? PAM_SUCCESS : PAM_AUTH_ERR;
+    const char* argv_hash_file = parse_argv_hash_file(argc, argv);
+    if (argv_hash_file) {
+        const char* paths[1] = { argv_hash_file };
+        return verify_lock_candidates(paths, 1, authtok) ? PAM_SUCCESS : PAM_AUTH_ERR;
+    }
+
+    char home_dir[384];
+    if (!resolve_user_home(user, home_dir, sizeof(home_dir))) {
+        return PAM_AUTH_ERR;
+    }
+
+    char cand_andy[512];
+    char cand_fallback[512];
+    int n1 = snprintf(cand_andy, sizeof(cand_andy), "%s/.config/andy/lock.hash", home_dir);
+    int n2 = snprintf(cand_fallback, sizeof(cand_fallback), "%s/.config/omarchy/lock.hash", home_dir);
+    if (n1 <= 0 || (size_t)n1 >= sizeof(cand_andy) || n2 <= 0 || (size_t)n2 >= sizeof(cand_fallback)) {
+        return PAM_AUTH_ERR;
+    }
+
+    const char* paths[2] = { cand_andy, cand_fallback };
+    return verify_lock_candidates(paths, 2, authtok) ? PAM_SUCCESS : PAM_AUTH_ERR;
 }
 
 PAM_EXTERN int pam_sm_setcred(pam_handle_t* pamh, int flags, int argc, const char** argv) {

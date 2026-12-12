@@ -63,6 +63,7 @@ class IPresentationBackend {
     virtual bool              present(const PresentFrameRequest& req)       = 0;
     virtual PresentationStats stats() const                                 = 0;
     virtual void              set_geometry(uint32_t width, uint32_t height, uint32_t refresh_mhz, float scale, uint32_t cutout_top_px) = 0;
+    virtual void              on_dmabuf_destroyed(const DmabufDescriptor& /*desc*/) {}
 };
 
 std::unique_ptr<IPresentationBackend> create_host_presentation_backend();

@@ -46,13 +46,18 @@ class BiometricConfirmActivity : Activity() {
         private const val EXTRA_SUBTITLE = "subtitle"
         private const val EXTRA_CHALLENGE = "challenge"
 
-        private val pendingRequests = ConcurrentHashMap<String, CompletableFuture<Result>>()
+        private class PendingRequest(
+            val future: CompletableFuture<Result> = CompletableFuture(),
+            @Volatile var cancelAction: (() -> Unit)? = null,
+        )
+
+        private val pendingRequests = ConcurrentHashMap<String, PendingRequest>()
 
         /** Shows the prompt and blocks until the user answers or [timeoutSeconds] pass. */
         fun request(context: Context, title: String, subtitle: String, challenge: String, timeoutSeconds: Long = 45L): Result {
             val reqId = UUID.randomUUID().toString()
-            val future = CompletableFuture<Result>()
-            pendingRequests[reqId] = future
+            val req = PendingRequest()
+            pendingRequests[reqId] = req
             return try {
                 context.startActivity(
                     Intent(context, BiometricConfirmActivity::class.java)
@@ -62,10 +67,12 @@ class BiometricConfirmActivity : Activity() {
                         .putExtra(EXTRA_CHALLENGE, challenge)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY),
                 )
-                future.get(timeoutSeconds, TimeUnit.SECONDS)
+                req.future.get(timeoutSeconds, TimeUnit.SECONDS)
             } catch (e: TimeoutException) {
+                req.cancelAction?.invoke()
                 Result.Cancelled("no answer within $timeoutSeconds s")
             } catch (e: Exception) {
+                req.cancelAction?.invoke()
                 Result.Unavailable(e.message ?: e::class.java.simpleName)
             } finally {
                 pendingRequests.remove(reqId)
@@ -85,9 +92,18 @@ class BiometricConfirmActivity : Activity() {
         val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE) ?: ""
         val challenge = intent?.getStringExtra(EXTRA_CHALLENGE) ?: ""
 
-        if (reqId.isBlank() || !pendingRequests.containsKey(reqId)) {
+        val pending = if (reqId.isBlank()) null else pendingRequests[reqId]
+        if (pending == null) {
             finish()
             return
+        }
+        pending.cancelAction = {
+            runOnUiThread {
+                cancellationSignal?.cancel()
+                if (!isFinishing) {
+                    finish()
+                }
+            }
         }
 
         val sig = runCatching { initSignature() }.getOrElse { err ->
@@ -147,14 +163,14 @@ class BiometricConfirmActivity : Activity() {
     override fun onDestroy() {
         cancellationSignal?.cancel()
         if (reqId.isNotBlank()) {
-            pendingRequests[reqId]?.complete(Result.Cancelled("prompt dismissed"))
+            pendingRequests[reqId]?.future?.complete(Result.Cancelled("prompt dismissed"))
         }
         super.onDestroy()
     }
 
     private fun completeAndFinish(result: Result) {
         if (reqId.isNotBlank()) {
-            pendingRequests.remove(reqId)?.complete(result)
+            pendingRequests.remove(reqId)?.future?.complete(result)
         }
         if (!isFinishing) {
             finish()

@@ -47,6 +47,7 @@ pub struct MmCallRecord {
     /// MMCallStateReason
     pub state_reason: i32,
     pub created_at: Instant,
+    pub terminated_at: Option<Instant>,
 }
 
 /// One `org.freedesktop.ModemManager1.Sms` object.

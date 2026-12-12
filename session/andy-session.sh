@@ -105,6 +105,46 @@ run() {
     fi
 }
 
+BG_PIDS=()
+COMP_PID=""
+CLEANUP_DONE=0
+HYPR_DIAG_ON_EXIT=0
+
+cleanup_session() {
+    if [[ "$CLEANUP_DONE" -eq 1 ]]; then
+        return
+    fi
+    CLEANUP_DONE=1
+    if [[ "$HYPR_DIAG_ON_EXIT" -eq 1 ]]; then
+        echo "=== COMPOSITOR EXIT DIAGNOSTICS ==="
+        for f in "$HOME"/.cache/hyprland/hyprlandCrashReport*.txt "$XDG_RUNTIME_DIR"/hypr/*/hyprland.log "$HOME/.local/state/andy"/*.log; do
+            if [[ -f "$f" ]]; then
+                echo "--- $f ---"
+                tail -n 120 "$f" || true
+            fi
+        done
+    fi
+    if [[ -n "$COMP_PID" ]]; then
+        kill "$COMP_PID" 2>/dev/null || true
+        wait "$COMP_PID" 2>/dev/null || true
+        COMP_PID=""
+    fi
+    local pid
+    for pid in "${BG_PIDS[@]}"; do
+        kill "$pid" 2>/dev/null || true
+    done
+    for pid in "${BG_PIDS[@]}"; do
+        wait "$pid" 2>/dev/null || true
+    done
+}
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+    trap 'cleanup_session' EXIT
+    trap 'cleanup_session; exit 143' TERM
+    trap 'cleanup_session; exit 130' INT
+    trap 'cleanup_session; exit 129' HUP
+fi
+
 run_bg() {
     if [[ "$DRY_RUN" -eq 1 ]]; then
         printf '[dry-run]'
@@ -112,6 +152,7 @@ run_bg() {
         printf ' &\n'
     else
         ( exec "$@" ) &
+        BG_PIDS+=("$!")
     fi
 }
 
@@ -126,7 +167,7 @@ supervise_bg() {
     fi
     (
         _child=""
-        trap '[ -n "$_child" ] && kill "$_child" 2>/dev/null || true; exit 0' TERM INT HUP
+        trap '[ -n "$_child" ] && { kill "$_child" 2>/dev/null || true; wait "$_child" 2>/dev/null || true; }; exit 0' TERM INT HUP
         _delay=0.2
         while :; do
             _start=$(date +%s 2>/dev/null || echo 0)
@@ -138,13 +179,17 @@ supervise_bg() {
             if (( _now - _start >= 10 )); then
                 _delay=0.2
             fi
-            sleep "$_delay"
+            sleep "$_delay" &
+            _child=$!
+            wait "$_child" || true
+            _child=""
             case "$_delay" in
                 0.2) _delay=1 ;;
                 1)   _delay=5 ;;
             esac
         done
     ) &
+    BG_PIDS+=("$!")
 }
 
 run mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/applications" "$MESA_SHADER_CACHE_DIR" "$HOME/.local/bin"
@@ -289,6 +334,7 @@ if [[ "${ANDY_ENABLE_VIRGL_GL:-0}" == "1" && -c /dev/kgsl-3d0 && -x /usr/bin/vir
             NODEVICE_SELECT=1 \
             VK_LOADER_LAYERS_DISABLE="~implicit~" \
             /usr/bin/virgl_test_server --use-egl-surfaceless --socket-path "$ANDY_VIRGL_GL_SOCK" >/dev/null 2>&1 &
+        BG_PIDS+=("$!")
         for _ in $(seq 1 100); do
             [[ -S "$ANDY_VIRGL_GL_SOCK" ]] && break
             sleep 0.02
@@ -327,6 +373,7 @@ launch_x11_wm() {
     rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
     mkdir -p /tmp/.X11-unix 2>/dev/null || true
     Xwayland :0 -fullscreen -noreset &
+    BG_PIDS+=("$!")
     for _ in $(seq 1 100); do
         [[ -S /tmp/.X11-unix/X0 ]] && break
         sleep 0.02
@@ -388,22 +435,15 @@ case "$SESSION" in
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[dry-run] exec Hyprland (AQ_BACKENDS=wayland, profile=$ANDY_PROFILE)"
         else
-            dump_hypr_logs() {
-                echo "=== COMPOSITOR EXIT DIAGNOSTICS ==="
-                for f in "$HOME"/.cache/hyprland/hyprlandCrashReport*.txt "$XDG_RUNTIME_DIR"/hypr/*/hyprland.log "$HOME/.local/state/andy"/*.log; do
-                    if [[ -f "$f" ]]; then
-                        echo "--- $f ---"
-                        tail -n 120 "$f" || true
-                    fi
-                done
-            }
-            trap dump_hypr_logs EXIT
+            HYPR_DIAG_ON_EXIT=1
             if [[ ! -e /dev/dri/renderD128 && -f /usr/local/lib/libandy_kgsl_egl.so ]]; then
                 local_zink="${ANDY_KGSL_ZINK:-1}"
-                ANDY_KGSL_ZINK="$local_zink" LD_PRELOAD="/usr/local/lib/libandy_kgsl_egl.so" Hyprland
+                ANDY_KGSL_ZINK="$local_zink" LD_PRELOAD="/usr/local/lib/libandy_kgsl_egl.so" Hyprland &
             else
-                Hyprland
+                Hyprland &
             fi
+            COMP_PID=$!
+            wait "$COMP_PID" || true
         fi
         ;;
     custom)

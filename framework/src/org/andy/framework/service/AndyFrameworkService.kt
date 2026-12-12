@@ -47,7 +47,10 @@ import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 import android.util.Log
 import java.io.File
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.andy.framework.impl.AppsServiceImpl
 import org.andy.framework.impl.AudioServiceImpl
 import org.andy.framework.impl.AuditLog
@@ -151,7 +154,15 @@ class AndyFrameworkService : Service() {
         }
     }
 
-    internal val executor = Executors.newCachedThreadPool { r -> Thread(r, "andy-framework").apply { isDaemon = true } }
+    internal val executor = ThreadPoolExecutor(
+        4,
+        64,
+        60L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(128),
+        { r -> Thread(r, "andy-framework").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy(),
+    ).apply { allowCoreThreadTimeOut(true) }
     internal val audit = AuditLog()
     internal val confirmations = Confirmations()
     internal val supervisor = SupervisorClient()
@@ -359,8 +370,19 @@ class AndyFrameworkService : Service() {
             listener = srv
             while (running) {
                 val client = srv.accept()
-                executor.execute {
-                    if (!UpgradeSessions.handle(this, client)) server.serve(client)
+                val cred = runCatching { client.peerCredentials }.getOrNull()
+                val uid = cred?.uid ?: -1
+                if (!peerAllowed(uid)) {
+                    runCatching { client.close() }
+                    continue
+                }
+                try {
+                    executor.execute {
+                        if (!UpgradeSessions.handle(this, client)) server.serve(client)
+                    }
+                } catch (_: RejectedExecutionException) {
+                    Log.w(TAG, "Framework executor saturated; closing incoming client uid=$uid")
+                    runCatching { client.close() }
                 }
             }
         } catch (e: Exception) {
@@ -626,9 +648,11 @@ class AndyFrameworkService : Service() {
         unregisterObservers()
         runCatching { listener?.close() }
         File(SOCKET_PATH).delete()
+        runCatching { camera.close() }
         for (hub in listOf(apps.hub, bluetooth.hub, camera.hub, display.hub, network.hub, nfc.hub, notifications.hub, power.hub, telephony.hub, usb.hub)) {
             hub.close()
         }
+        runCatching { server.shutdown() }
         executor.shutdownNow()
         super.onDestroy()
     }

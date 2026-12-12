@@ -92,20 +92,33 @@ pub const ICON_BADGE_MARKER: &str = ".andy-badge-v2";
 
 pub async fn hydrate_android_app_icons(applications_dir: &Path, apps: &[App], fw: &Framework) {
     let icons_dir = android_icons_dir(applications_dir);
-    let _ = fs::create_dir_all(&icons_dir);
     let badge_marker = icons_dir.join(ICON_BADGE_MARKER);
-    let force_refresh = !badge_marker.is_file();
+    let icons_dir_init = icons_dir.clone();
+    let badge_marker_init = badge_marker.clone();
+    let force_refresh = tokio::task::spawn_blocking(move || {
+        let _ = fs::create_dir_all(&icons_dir_init);
+        !badge_marker_init.is_file()
+    })
+    .await
+    .unwrap_or(false);
+
     let mut refreshed_any = false;
     for app in apps {
         if !app.launchable || !is_valid_package_name(&app.package) {
             continue;
         }
         let png_path = icons_dir.join(format!("{MANAGED_PREFIX}{}.png", app.package));
-        if !force_refresh
-            && png_path.is_file()
-            && fs::metadata(&png_path).map(|m| m.len() > 64).unwrap_or(false)
-        {
-            continue;
+        if !force_refresh {
+            let png_check = png_path.clone();
+            let cached = tokio::task::spawn_blocking(move || {
+                png_check.is_file()
+                    && fs::metadata(&png_check).map(|m| m.len() > 64).unwrap_or(false)
+            })
+            .await
+            .unwrap_or(false);
+            if cached {
+                continue;
+            }
         }
         if let Ok(mut conn) = fw.connect().await {
             if let Ok(reply) = Apps::new(&mut conn)
@@ -118,8 +131,17 @@ pub async fn hydrate_android_app_icons(applications_dir: &Path, apps: &[App], fw
                 if let Some(bytes) = decode_base64_png(&reply.png) {
                     let tmp =
                         icons_dir.join(format!(".{MANAGED_PREFIX}{}.png.tmp", app.package));
-                    if fs::write(&tmp, &bytes).is_ok() {
-                        let _ = fs::rename(&tmp, &png_path);
+                    let dst = png_path.clone();
+                    let wrote = tokio::task::spawn_blocking(move || {
+                        if fs::write(&tmp, &bytes).is_ok() {
+                            fs::rename(&tmp, &dst).is_ok()
+                        } else {
+                            false
+                        }
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if wrote {
                         refreshed_any = true;
                     }
                 }
@@ -127,7 +149,10 @@ pub async fn hydrate_android_app_icons(applications_dir: &Path, apps: &[App], fw
         }
     }
     if force_refresh && (refreshed_any || apps.iter().all(|a| !a.launchable)) {
-        let _ = fs::write(&badge_marker, b"v2\n");
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = fs::write(&badge_marker, b"v2\n");
+        })
+        .await;
     }
 }
 

@@ -107,27 +107,28 @@ static SlotBinding  gTexBindings[MAX_TRACKED_SLOTS];
 static FboBinding   gFboBindings[MAX_TRACKED_SLOTS];
 static GLuint       gCurrentDrawFbo = 0;
 
-static int          gKgslFdInit = 0;
-static int          gKgslFd     = -1;
-static dev_t        gKgslRdev   = 0;
+static pthread_once_t gKgslFdOnce = PTHREAD_ONCE_INIT;
+static int            gKgslFd     = -1;
+static dev_t          gKgslRdev   = 0;
 
 static int is_hyprland_process(void) {
     return program_invocation_short_name != NULL &&
            strcmp(program_invocation_short_name, "Hyprland") == 0;
 }
 
-static int get_kgsl_fd(void) {
-    if (!gKgslFdInit) {
-        gKgslFdInit = 1;
-        int fd = open("/dev/kgsl-3d0", O_RDONLY | O_CLOEXEC);
-        if (fd >= 0) {
-            struct stat st;
-            if (fstat(fd, &st) == 0) {
-                gKgslRdev = st.st_rdev;
-            }
-            gKgslFd = fd;
+static void init_kgsl_fd_once(void) {
+    int fd = open("/dev/kgsl-3d0", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        struct stat st;
+        if (fstat(fd, &st) == 0) {
+            gKgslRdev = st.st_rdev;
         }
+        gKgslFd = fd;
     }
+}
+
+static int get_kgsl_fd(void) {
+    pthread_once(&gKgslFdOnce, init_kgsl_fd_once);
     return gKgslFd;
 }
 
@@ -1196,15 +1197,18 @@ static void drain_deferred_kgsl_frees(
     }
 }
 
+static pthread_once_t gRealDlsymOnce = PTHREAD_ONCE_INIT;
 static void* (*gRealLibcDlsym)(void*, const char*) = NULL;
 
-static void init_real_dlsym(void) {
+static void init_real_dlsym_once(void) {
+    gRealLibcDlsym = (void* (*)(void*, const char*))dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.34");
     if (!gRealLibcDlsym) {
-        gRealLibcDlsym = (void* (*)(void*, const char*))dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.34");
-        if (!gRealLibcDlsym) {
-            gRealLibcDlsym = (void* (*)(void*, const char*))dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.17");
-        }
+        gRealLibcDlsym = (void* (*)(void*, const char*))dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.17");
     }
+}
+
+static void init_real_dlsym(void) {
+    pthread_once(&gRealDlsymOnce, init_real_dlsym_once);
 }
 
 static int should_block_kgsl_vbo(void) {
@@ -1855,11 +1859,13 @@ void* dlsym(void* handle, const char* symbol) {
 // active in the GUI process while executing every `QProcess::start` and
 // `QProcess::startDetached` transparently with full stdio/cwd/env/pidfd semantics.
 
+#include <dirent.h>
 #include <poll.h>
 #include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -1867,6 +1873,13 @@ void* dlsym(void* handle, const char* symbol) {
 #ifndef P_PIDFD
 #define P_PIDFD 3
 #endif
+
+#ifndef CLONE_PIDFD
+#define CLONE_PIDFD 0x00001000
+#endif
+
+#define ANDY_ZYGOTE_MAX_PAYLOAD (16u * 1024u * 1024u)
+#define ANDY_ZYGOTE_MAX_ARGC    65536u
 
 typedef struct {
     uint32_t magic;
@@ -1937,20 +1950,26 @@ static int   (*gRealPthreadSigmaskFn)(int, const sigset_t*, sigset_t*) = NULL;
 static void  (*gRealUnderscoreExitFn)(int) = NULL;
 static long  (*gRealSyscallFn)(long, long, long, long, long, long, long) = NULL;
 
-static void init_zygote_libc_syms(void) {
+static pthread_once_t gZygoteSymsOnce = PTHREAD_ONCE_INIT;
+
+static void init_zygote_libc_syms_once(void) {
     init_real_dlsym();
     if (!gRealLibcDlsym) return;
-    if (!gRealForkFn)           gRealForkFn           = (pid_t (*)(void))gRealLibcDlsym(RTLD_NEXT, "fork");
-    if (!gRealCloseFn)          gRealCloseFn          = (int (*)(int))gRealLibcDlsym(RTLD_NEXT, "close");
-    if (!gRealExecveFn)         gRealExecveFn         = (int (*)(const char*, char* const[], char* const[]))gRealLibcDlsym(RTLD_NEXT, "execve");
-    if (!gRealExecvpFn)         gRealExecvpFn         = (int (*)(const char*, char* const[]))gRealLibcDlsym(RTLD_NEXT, "execvp");
-    if (!gRealDup2Fn)           gRealDup2Fn           = (int (*)(int, int))gRealLibcDlsym(RTLD_NEXT, "dup2");
-    if (!gRealDup3Fn)           gRealDup3Fn           = (int (*)(int, int, int))gRealLibcDlsym(RTLD_NEXT, "dup3");
-    if (!gRealFchdirFn)         gRealFchdirFn         = (int (*)(int))gRealLibcDlsym(RTLD_NEXT, "fchdir");
-    if (!gRealChdirFn)          gRealChdirFn          = (int (*)(const char*))gRealLibcDlsym(RTLD_NEXT, "chdir");
-    if (!gRealPthreadSigmaskFn) gRealPthreadSigmaskFn = (int (*)(int, const sigset_t*, sigset_t*))gRealLibcDlsym(RTLD_NEXT, "pthread_sigmask");
-    if (!gRealUnderscoreExitFn) gRealUnderscoreExitFn = (void (*)(int))gRealLibcDlsym(RTLD_NEXT, "_exit");
-    if (!gRealSyscallFn)        gRealSyscallFn        = (long (*)(long, long, long, long, long, long, long))gRealLibcDlsym(RTLD_NEXT, "syscall");
+    gRealForkFn           = (pid_t (*)(void))gRealLibcDlsym(RTLD_NEXT, "fork");
+    gRealCloseFn          = (int (*)(int))gRealLibcDlsym(RTLD_NEXT, "close");
+    gRealExecveFn         = (int (*)(const char*, char* const[], char* const[]))gRealLibcDlsym(RTLD_NEXT, "execve");
+    gRealExecvpFn         = (int (*)(const char*, char* const[]))gRealLibcDlsym(RTLD_NEXT, "execvp");
+    gRealDup2Fn           = (int (*)(int, int))gRealLibcDlsym(RTLD_NEXT, "dup2");
+    gRealDup3Fn           = (int (*)(int, int, int))gRealLibcDlsym(RTLD_NEXT, "dup3");
+    gRealFchdirFn         = (int (*)(int))gRealLibcDlsym(RTLD_NEXT, "fchdir");
+    gRealChdirFn          = (int (*)(const char*))gRealLibcDlsym(RTLD_NEXT, "chdir");
+    gRealPthreadSigmaskFn = (int (*)(int, const sigset_t*, sigset_t*))gRealLibcDlsym(RTLD_NEXT, "pthread_sigmask");
+    gRealUnderscoreExitFn = (void (*)(int))gRealLibcDlsym(RTLD_NEXT, "_exit");
+    gRealSyscallFn        = (long (*)(long, long, long, long, long, long, long))gRealLibcDlsym(RTLD_NEXT, "syscall");
+}
+
+static void init_zygote_libc_syms(void) {
+    pthread_once(&gZygoteSymsOnce, init_zygote_libc_syms_once);
 }
 
 static int write_all_fd(int fd, const void* buf, size_t len) {
@@ -2107,25 +2126,47 @@ __attribute__((noreturn)) static void andy_kgsl_zygote_loop(int sock_fd) {
             }
         }
 
-        char* payload = (char*)malloc(hdr.payload_len + 1);
-        if (!payload || read_all_fd(sock_fd, payload, hdr.payload_len) < 0) {
+        if (hdr.payload_len > ANDY_ZYGOTE_MAX_PAYLOAD ||
+            hdr.argc > ANDY_ZYGOTE_MAX_ARGC ||
+            hdr.envc > ANDY_ZYGOTE_MAX_ARGC) {
+            for (int i = 0; i < num_recv_fds; ++i) {
+                if (recv_fds[i] >= 0) gRealCloseFn(recv_fds[i]);
+            }
+            break;
+        }
+
+        char* payload = (char*)malloc((size_t)hdr.payload_len + 1u);
+        if (!payload || read_all_fd(sock_fd, payload, (size_t)hdr.payload_len) < 0) {
             free(payload);
-            for (int i = 0; i < num_recv_fds; ++i) gRealCloseFn(recv_fds[i]);
+            for (int i = 0; i < num_recv_fds; ++i) {
+                if (recv_fds[i] >= 0) gRealCloseFn(recv_fds[i]);
+            }
             break;
         }
         payload[hdr.payload_len] = '\0';
 
-        char** argv = (char**)calloc((size_t)hdr.argc + 1, sizeof(char*));
-        char** envp = (char**)calloc((size_t)hdr.envc + 1, sizeof(char*));
+        char** argv = (char**)calloc((size_t)hdr.argc + 1u, sizeof(char*));
+        char** envp = (char**)calloc((size_t)hdr.envc + 1u, sizeof(char*));
+        if (!argv || !envp) {
+            free(argv);
+            free(envp);
+            free(payload);
+            for (int i = 0; i < num_recv_fds; ++i) {
+                if (recv_fds[i] >= 0) gRealCloseFn(recv_fds[i]);
+            }
+            break;
+        }
         const char* cur = payload;
-        const char* end = payload + hdr.payload_len;
+        const char* end = payload + (size_t)hdr.payload_len;
         const char* pathname = cur;
-        cur += strlen(cur) + 1;
-        for (uint32_t i = 0; i < hdr.argc && cur <= end; ++i) {
+        if (cur < end) {
+            cur += strlen(cur) + 1;
+        }
+        for (uint32_t i = 0; i < hdr.argc && cur < end; ++i) {
             argv[i] = (char*)cur;
             cur += strlen(cur) + 1;
         }
-        for (uint32_t i = 0; i < hdr.envc && cur <= end; ++i) {
+        for (uint32_t i = 0; i < hdr.envc && cur < end; ++i) {
             envp[i] = (char*)cur;
             cur += strlen(cur) + 1;
         }
@@ -2148,6 +2189,21 @@ __attribute__((noreturn)) static void andy_kgsl_zygote_loop(int sock_fd) {
             for (int i = 0; i < ANDY_MAX_ZYGOTE_CHILDREN; ++i) {
                 if (slots[i].status_sock >= 0) {
                     gRealCloseFn(slots[i].status_sock);
+                }
+            }
+
+            // Relocate any received FD that landed in 0..2 before dup2() onto stdin/stdout/stderr
+            // so redirecting fd k never clobbers another received FD.
+            for (int i = 0; i < num_recv_fds; ++i) {
+                if (recv_fds[i] >= 0 && recv_fds[i] <= 2) {
+                    int relocated = fcntl(recv_fds[i], F_DUPFD_CLOEXEC, 3);
+                    if (relocated < 0) {
+                        int e = errno;
+                        (void)write(err_pipe[1], &e, sizeof(e));
+                        gRealUnderscoreExitFn(127);
+                    }
+                    gRealCloseFn(recv_fds[i]);
+                    recv_fds[i] = relocated;
                 }
             }
 
@@ -2354,12 +2410,52 @@ __attribute__((constructor)) static void andy_kgsl_zygote_init(void) {
                 gRealCloseFn(nfd);
             }
         }
-        for (int fd = 3; fd < 256; ++fd) {
-            if (fd != sv[1]) {
-                gRealCloseFn(fd);
+        int keep_fd = sv[1];
+        if (keep_fd <= 2) {
+            int moved = fcntl(keep_fd, F_DUPFD_CLOEXEC, 3);
+            if (moved >= 0) {
+                gRealCloseFn(keep_fd);
+                keep_fd = moved;
             }
         }
-        andy_kgsl_zygote_loop(sv[1]);
+        int closed_via_range = 0;
+#ifdef SYS_close_range
+        if (gRealSyscallFn) {
+            int ok_low = (keep_fd <= 3) ||
+                         (gRealSyscallFn(SYS_close_range, 3, (long)(keep_fd - 1), 0, 0, 0, 0) == 0);
+            int ok_high = (gRealSyscallFn(SYS_close_range, (long)(keep_fd + 1), (long)(~0U), 0, 0, 0, 0) == 0);
+            if (ok_low && ok_high) {
+                closed_via_range = 1;
+            }
+        }
+#endif
+        if (!closed_via_range) {
+            DIR* d = opendir("/proc/self/fd");
+            if (d) {
+                int dfd = dirfd(d);
+                struct dirent* ent;
+                while ((ent = readdir(d)) != NULL) {
+                    if (ent->d_name[0] == '.') continue;
+                    char* endp = NULL;
+                    long fd = strtol(ent->d_name, &endp, 10);
+                    if (endp && *endp == '\0' && fd >= 3 && fd != keep_fd && fd != dfd) {
+                        gRealCloseFn((int)fd);
+                    }
+                }
+                closedir(d);
+            } else {
+                long max_fd = sysconf(_SC_OPEN_MAX);
+                if (max_fd < 256 || max_fd > 65536) {
+                    max_fd = 1024;
+                }
+                for (int fd = 3; fd < (int)max_fd; ++fd) {
+                    if (fd != keep_fd) {
+                        gRealCloseFn(fd);
+                    }
+                }
+            }
+        }
+        andy_kgsl_zygote_loop(keep_fd);
     }
     gRealCloseFn(sv[1]);
     gZygoteSock = sv[0];
@@ -2387,21 +2483,8 @@ static int andy_zygote_request_spawn(const char* pathname, char* const argv[], c
             envc++;
         }
     }
-    char ppid_cmd_buf[256];
-    char* patched_av[8];
-    if (argc == 3 && av[1] && strcmp(av[1], "-c") == 0 && av[2] &&
-        strcmp(av[2], "omarchy-hyprland-session-lock-stranded \"$PPID\"") == 0) {
-        snprintf(ppid_cmd_buf, sizeof(ppid_cmd_buf),
-                 "omarchy-hyprland-session-lock-stranded %d", (int)getpid());
-        patched_av[0] = av[0];
-        patched_av[1] = av[1];
-        patched_av[2] = ppid_cmd_buf;
-        patched_av[3] = NULL;
-        av = patched_av;
-        plen = strlen(pathname) + 1 + strlen(av[0]) + 1 + strlen(av[1]) + 1 + strlen(av[2]) + 1;
-        for (uint32_t i = 0; i < envc; ++i) {
-            plen += strlen(ev[i]) + 1;
-        }
+    if (plen > ANDY_ZYGOTE_MAX_PAYLOAD || argc > ANDY_ZYGOTE_MAX_ARGC || envc > ANDY_ZYGOTE_MAX_ARGC) {
+        return E2BIG;
     }
 
     char* payload = (char*)malloc(plen);
@@ -2689,8 +2772,9 @@ int clone(int (*fn)(void*), void* stack, int flags, void* arg, ...) {
     void* ctid = va_arg(ap, void*);
     va_end(ap);
 
-    if (!gZygoteServerMode && gZygoteSock >= 0 && fn != NULL &&
-        (flags & CLONE_THREAD) == 0 && (flags & CLONE_VM) != 0) {
+    if (!gZygoteServerMode && gZygoteSock >= 0 && fn != NULL && ptid != NULL &&
+        (flags & CLONE_THREAD) == 0 &&
+        (flags & (CLONE_VM | CLONE_VFORK | CLONE_PIDFD)) == (CLONE_VM | CLONE_VFORK | CLONE_PIDFD)) {
         const char* dbg = getenv("ANDY_KGSL_DEBUG");
         if (dbg && dbg[0] == '1') {
             fprintf(stderr, "[kgsl-dbg] clone() -> ZYGOTE flags=0x%x\n", flags);
@@ -2807,7 +2891,7 @@ long syscall(long number, ...) {
                     infop->si_status = emsg.msg_status;
                 }
                 if (ru) {
-                    memset(ru, 0, 144);
+                    memset(ru, 0, sizeof(struct rusage));
                 }
                 return 0;
             }
@@ -2941,8 +3025,13 @@ void _ZN13QSGRhiSupport10destroyRhiEP4QRhiRK27QQuickGraphicsConfiguration(
         real_fn = (DestroyRhiFn)gRealLibcDlsym(
             RTLD_NEXT, "_ZN13QSGRhiSupport10destroyRhiEP4QRhiRK27QQuickGraphicsConfiguration");
     }
-    if (rhi != NULL && rhi == gSharedQtRhi && should_share_qt_rhi()) {
-        return;
+    if (rhi != NULL && should_share_qt_rhi()) {
+        pthread_mutex_lock(&gSharedQtRhiMutex);
+        int is_shared = (rhi == gSharedQtRhi);
+        pthread_mutex_unlock(&gSharedQtRhiMutex);
+        if (is_shared) {
+            return;
+        }
     }
     if (real_fn) {
         real_fn(self, rhi, config);

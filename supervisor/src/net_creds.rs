@@ -85,10 +85,24 @@ impl NetCredentials {
         Ok(())
     }
 
+    /// Reset inherited daemon signal/timer defaults in a forked child (`pre_exec` safe, zero alloc).
+    ///
+    /// Restores `SIGPIPE` to `SIG_DFL` (the supervisor ignores `SIGPIPE`) and resets
+    /// `PR_SET_TIMERSLACK` to the Linux default 50 us (the supervisor raises it to 50 ms).
+    pub fn reset_child_process_defaults_noalloc() {
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+            // PR_SET_TIMERSLACK = 29 (<linux/prctl.h>; omitted by Android Bionic libc crate bindings).
+            const PR_SET_TIMERSLACK: libc::c_int = 29;
+            let _ = libc::prctl(PR_SET_TIMERSLACK, 50_000 as libc::c_ulong, 0, 0, 0);
+        }
+    }
+
     /// Drop privileges inside a forked child (`pre_exec` safe: performs no heap allocation).
     ///
-    /// Order is strictly `setgroups` -> `setresgid` -> `setresuid` so `CAP_SETGID`
-    /// is still held while installing supplementary groups.
+    /// Order is strictly `setgroups` -> `setresgid` -> `setresuid` -> `PR_SET_NO_NEW_PRIVS`
+    /// so `CAP_SETGID` is still held while installing supplementary groups and the child
+    /// cannot re-acquire privileges across `execve`.
     pub fn apply_in_child_noalloc(
         uid: libc::uid_t,
         gid: libc::gid_t,
@@ -101,6 +115,11 @@ impl NetCredentials {
             return Err(io::Error::last_os_error());
         }
         if unsafe { libc::setresuid(uid, uid, uid) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // PR_SET_NO_NEW_PRIVS = 38 (<linux/prctl.h>).
+        const PR_SET_NO_NEW_PRIVS: libc::c_int = 38;
+        if unsafe { libc::prctl(PR_SET_NO_NEW_PRIVS, 1 as libc::c_ulong, 0, 0, 0) } != 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())

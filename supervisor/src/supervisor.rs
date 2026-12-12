@@ -5,10 +5,10 @@ use crate::interface::{LaunchSpec, Process, Status};
 use crate::mount_ns::{self, MountConfig};
 use crate::net_creds::{self, DnsConfig, NetCredentials};
 use crate::DaemonConfig;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io;
 use std::os::unix::fs as unix_fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::RawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
@@ -79,6 +79,7 @@ impl Supervisor {
         let cg_cfg = CgroupConfig {
             cgroup_root: cfg.cgroup_root.clone(),
             top_app_rel: cfg.top_app_cgroup.clone(),
+            session_uid: Some(cfg.creds.uid),
             ..Default::default()
         };
         let cgroup = CgroupManager::init(cg_cfg)?;
@@ -124,6 +125,7 @@ impl Supervisor {
                 }
             }
         }
+        self.children.retain(|c| c.alive);
         reaped
     }
 
@@ -200,6 +202,7 @@ impl Supervisor {
             .collect();
         unsafe {
             cmd.pre_exec(move || {
+                NetCredentials::reset_child_process_defaults_noalloc();
                 let _ = libc::setpgid(0, 0);
                 mount_ns::join_mount_namespace(mnt_ns_fd)?;
                 NetCredentials::apply_in_child_noalloc(uid_t, gid_t, &gids)?;
@@ -236,6 +239,7 @@ impl Supervisor {
             .stderr(Stdio::null());
         unsafe {
             cmd.pre_exec(move || {
+                NetCredentials::reset_child_process_defaults_noalloc();
                 let _ = libc::setpgid(0, 0);
                 mount_ns::join_mount_namespace(mnt_ns_fd)?;
                 Ok(())
@@ -564,7 +568,20 @@ impl Supervisor {
     /// started against a Wayland socket that has since been replaced, in which case the
     /// stale instance and its process group are terminated and a new one is started.
     pub fn ensure_session(&mut self, spec: LaunchSpec) -> Result<Process, SupervisorError> {
+        self.ensure_session_with_sync(spec, true)
+    }
+
+    /// Like [`Self::ensure_session`], with explicit control over whether privileged profile
+    /// rootfs sync is permitted for the caller.
+    pub fn ensure_session_with_sync(
+        &mut self,
+        spec: LaunchSpec,
+        allow_profile_sync: bool,
+    ) -> Result<Process, SupervisorError> {
         self.reap_exited();
+        if let Some(ref raw_name) = spec.name {
+            validate_name(raw_name)?;
+        }
         let target_name = child_name(&spec, "session");
         let display = self.display_identity();
         let existing = self
@@ -590,9 +607,9 @@ impl Supervisor {
             }
             Some(_) => {
                 self.terminate_named(&target_name);
-                self.launch(spec)
+                self.launch_with_sync(spec, allow_profile_sync)
             }
-            None => self.launch(spec),
+            None => self.launch_with_sync(spec, allow_profile_sync),
         }
     }
 
@@ -650,8 +667,21 @@ impl Supervisor {
     /// privileged mount/credential syscalls so offline E2E tests can exercise the
     /// full cgroup + reaping + shutdown pipeline unprivileged.
     pub fn launch(&mut self, spec: LaunchSpec) -> Result<Process, SupervisorError> {
+        self.launch_with_sync(spec, true)
+    }
+
+    /// Like [`Self::launch`], with explicit control over whether privileged profile rootfs
+    /// sync is permitted (denied for unprivileged `Caller::Session` callers).
+    pub fn launch_with_sync(
+        &mut self,
+        spec: LaunchSpec,
+        allow_profile_sync: bool,
+    ) -> Result<Process, SupervisorError> {
         self.reap_exited();
         validate_program(&spec.program)?;
+        if let Some(ref raw_name) = spec.name {
+            validate_name(raw_name)?;
+        }
         if !self.cfg.dry_run && !self.rootfs_present() {
             return Err(SupervisorError::RootfsMissing {
                 searched: vec![self.cfg.rootfs.display().to_string()],
@@ -679,12 +709,25 @@ impl Supervisor {
                     .join(format!("andy-{name}.log"))
             }
         };
-        let (stdout_cfg, stderr_cfg) = match fs::File::create(&session_log_path) {
+        let log_open = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o640)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&session_log_path);
+        let (stdout_cfg, stderr_cfg) = match log_open {
             Ok(f1) => match f1.try_clone() {
                 Ok(f2) => (Stdio::from(f1), Stdio::from(f2)),
                 Err(_) => (Stdio::from(f1), Stdio::null()),
             },
-            Err(_) => (Stdio::null(), Stdio::null()),
+            Err(e) => {
+                eprintln!(
+                    "andy-supervisor: warning: cannot safely open session log {}: {e}; using /dev/null",
+                    session_log_path.display()
+                );
+                (Stdio::null(), Stdio::null())
+            }
         };
         cmd.args(&spec.args)
             .stdin(Stdio::null())
@@ -694,7 +737,7 @@ impl Supervisor {
         // Keep core WM/DE-agnostic `andy` runtime binaries, GPU/PAM shims, and optional
         // `/system_ext/etc/andy/profiles/*` bundles in sync across OTA updates.
         let mut active_profile = String::from("generic");
-        if !self.cfg.dry_run && spec.program == "/usr/local/bin/andy-session" {
+        if allow_profile_sync && !self.cfg.dry_run && spec.program == "/usr/local/bin/andy-session" {
             for (src, rel, mode) in [
                 ("/system_ext/bin/andy", "usr/local/bin/andy", 0o755u32),
                 (
@@ -865,7 +908,7 @@ impl Supervisor {
                     fd
                 }
             };
-            if spec.program == "/usr/local/bin/andy-session" {
+            if allow_profile_sync && spec.program == "/usr/local/bin/andy-session" {
                 self.run_profile_rootfs_sync(mnt_ns_fd, &active_profile);
             }
             let uid = self.cfg.creds.uid as libc::uid_t;
@@ -881,6 +924,7 @@ impl Supervisor {
             // SAFETY: runs strictly in the freshly forked child right before exec (zero heap alloc).
             unsafe {
                 cmd.pre_exec(move || {
+                    NetCredentials::reset_child_process_defaults_noalloc();
                     let _ = libc::setpgid(0, 0);
                     mount_ns::join_mount_namespace(mnt_ns_fd)?;
                     NetCredentials::apply_in_child_noalloc(uid, gid, &gids)?;
@@ -890,6 +934,7 @@ impl Supervisor {
         } else {
             unsafe {
                 cmd.pre_exec(|| {
+                    NetCredentials::reset_child_process_defaults_noalloc();
                     let _ = libc::setpgid(0, 0);
                     Ok(())
                 });
@@ -897,12 +942,20 @@ impl Supervisor {
         }
 
         let display = self.display_identity();
-        let child = cmd.spawn().map_err(SupervisorError::system("spawn"))?;
+        let mut child = cmd.spawn().map_err(SupervisorError::system("spawn"))?;
         let pid = child.id();
-        let cgroup_path = self
-            .cgroup
-            .attach_pid(spec.class, pid)
-            .map_err(SupervisorError::system("cgroup attach"))?;
+        let cgroup_path = match self.cgroup.attach_pid(spec.class, pid) {
+            Ok(path) => path,
+            Err(err) => {
+                let p = pid as libc::pid_t;
+                unsafe {
+                    let _ = libc::kill(-p, libc::SIGKILL);
+                    let _ = libc::kill(p, libc::SIGKILL);
+                }
+                let _ = child.wait();
+                return Err(SupervisorError::system("cgroup attach")(err));
+            }
+        };
 
         self.children.push(ManagedChild {
             pid,
@@ -925,15 +978,17 @@ impl Supervisor {
     pub fn terminate_all(&mut self, grace: Duration) {
         self.reap_exited();
 
-        // Thaw frozen GUI processes so they can observe SIGTERM/SIGKILL cleanly.
+        // Thaw frozen GUI processes directly without invoking profile `wake` hooks during teardown.
         if self.cgroup.is_gui_frozen() {
-            let _ = self.set_screen_off(false);
+            let _ = self.cgroup.set_screen_off(false, &[]);
         }
 
         for entry in &self.children {
             if entry.alive {
+                let pid = entry.pid as libc::pid_t;
                 unsafe {
-                    libc::kill(entry.pid as libc::pid_t, libc::SIGTERM);
+                    let _ = libc::kill(-pid, libc::SIGTERM);
+                    let _ = libc::kill(pid, libc::SIGTERM);
                 }
             }
         }
@@ -942,20 +997,37 @@ impl Supervisor {
         while Instant::now() < deadline {
             self.reap_exited();
             if self.children.iter().all(|c| !c.alive) {
-                return;
+                break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
 
-        // Escalate remaining live children to SIGKILL and wait synchronously to leave zero zombies.
+        // Escalate remaining live children (and their process groups) to SIGKILL and wait synchronously.
         for entry in &mut self.children {
             if entry.alive {
+                let pid = entry.pid as libc::pid_t;
                 unsafe {
-                    libc::kill(entry.pid as libc::pid_t, libc::SIGKILL);
+                    let _ = libc::kill(-pid, libc::SIGKILL);
+                    let _ = libc::kill(pid, libc::SIGKILL);
                 }
                 if entry.child.wait().is_ok() {
                     entry.alive = false;
                     self.cgroup.remove_dead_pid(entry.pid);
+                }
+            }
+        }
+        self.children.retain(|c| c.alive);
+
+        // Sweep any surviving descendants still present in `andy/gui` or `andy/background`.
+        let my_pid = std::process::id();
+        for dir in [self.cgroup.gui_dir(), self.cgroup.background_dir()] {
+            if let Ok(pids) = self.cgroup.list_pids(&dir) {
+                for pid in pids {
+                    if pid > 1 && pid != my_pid {
+                        unsafe {
+                            let _ = libc::kill(pid as libc::pid_t, libc::SIGKILL);
+                        }
+                    }
                 }
             }
         }
@@ -1133,12 +1205,31 @@ fn repair_tar_hardlinks_from_log(rootfs: &Path, log_txt: &str) -> Result<usize, 
     Ok(repaired)
 }
 
+/// Validate a child name strictly (`[A-Za-z0-9._-]+`, 1..=64 chars, no `/` or `..`).
+fn validate_name(name: &str) -> Result<(), SupervisorError> {
+    if !is_valid_name(name) {
+        return Err(SupervisorError::InvalidParameter("spec.name"));
+    }
+    Ok(())
+}
+
+fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name != "."
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 /// Name of a child: the explicit `name`, else the program's file name, else `fallback`.
 fn child_name(spec: &LaunchSpec, fallback: &str) -> String {
     spec.name.clone().unwrap_or_else(|| {
         Path::new(&spec.program)
             .file_name()
             .and_then(|s| s.to_str())
+            .filter(|s| is_valid_name(s))
             .unwrap_or(fallback)
             .to_string()
     })
@@ -1242,8 +1333,29 @@ fn detect_active_andy_profile(rootfs: &Path) -> String {
 
 #[cfg(test)]
 mod hardlink_repair_tests {
-    use super::{detect_active_andy_profile, repair_tar_hardlinks_from_log};
+    use super::{detect_active_andy_profile, repair_tar_hardlinks_from_log, validate_name};
     use std::fs;
+
+    #[test]
+    fn validate_name_rejects_traversal_slashes_and_oversized() {
+        assert!(validate_name("andy-session").is_ok());
+        assert!(validate_name("app_1.2-beta").is_ok());
+        assert!(validate_name(&"a".repeat(64)).is_ok());
+
+        for bad in [
+            "",
+            ".",
+            "..",
+            "foo..bar",
+            "../evil",
+            "dir/child",
+            "bad name",
+            "bad\nname",
+            &"a".repeat(65),
+        ] {
+            assert!(validate_name(bad).is_err(), "expected {bad:?} to be rejected");
+        }
+    }
 
     #[test]
     fn profile_detection_defaults_to_generic_and_reads_session_conf() {

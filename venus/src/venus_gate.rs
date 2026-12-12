@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 
 pub const MAX_SCM_FDS: usize = 8;
 
+#[repr(C, align(8))]
+struct AlignedCmsgBuf([u8; 256]);
+
 #[derive(Debug, Clone)]
 pub struct VenusGateConfig {
     /// Public socket exposed to the Linux container (`/data/andy/run/venus.sock` -> `/run/andy/venus.sock`).
@@ -91,13 +94,13 @@ pub fn recv_msg_with_fds(fd: RawFd, buf: &mut [u8]) -> io::Result<(usize, Vec<Ow
     };
     let cmsg_space =
         unsafe { libc::CMSG_SPACE((mem::size_of::<RawFd>() * MAX_SCM_FDS) as u32) } as usize;
-    let mut cmsg_buf = [0u8; 256];
-    debug_assert!(cmsg_space <= cmsg_buf.len());
+    let mut cmsg_buf = AlignedCmsgBuf([0u8; 256]);
+    debug_assert!(cmsg_space <= cmsg_buf.0.len());
 
     let mut msg: libc::msghdr = unsafe { mem::zeroed() };
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
-    msg.msg_control = cmsg_buf.as_mut_ptr().cast();
+    msg.msg_control = cmsg_buf.0.as_mut_ptr().cast();
     msg.msg_controllen = cmsg_space as _;
 
     let n = loop {
@@ -130,19 +133,31 @@ pub fn recv_msg_with_fds(fd: RawFd, buf: &mut [u8]) -> io::Result<(usize, Vec<Ow
             cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
         }
     }
+    if (msg.msg_flags & libc::MSG_CTRUNC) != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "control message truncated (MSG_CTRUNC)",
+        ));
+    }
     Ok((n as usize, fds))
 }
 
 /// Sends bytes AND `0..=MAX_SCM_FDS` file descriptors via `sendmsg(SCM_RIGHTS)` (`MSG_NOSIGNAL`),
 /// draining any short stream writes cleanly while delivering FDs exclusively on the first chunk.
 pub fn send_all_with_fds(fd: RawFd, mut data: &[u8], fds: &[RawFd]) -> io::Result<()> {
+    if fds.len() > MAX_SCM_FDS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("too many SCM_RIGHTS fds: {} > {}", fds.len(), MAX_SCM_FDS),
+        ));
+    }
     let mut first = true;
     while !data.is_empty() || (first && !fds.is_empty()) {
         let mut iov = libc::iovec {
             iov_base: data.as_ptr() as *mut libc::c_void,
             iov_len: data.len(),
         };
-        let mut cmsg_buf = [0u8; 256];
+        let mut cmsg_buf = AlignedCmsgBuf([0u8; 256]);
         let mut msg: libc::msghdr = unsafe { mem::zeroed() };
         msg.msg_iov = &mut iov;
         msg.msg_iovlen = 1;
@@ -150,7 +165,7 @@ pub fn send_all_with_fds(fd: RawFd, mut data: &[u8], fds: &[RawFd]) -> io::Resul
         if first && !fds.is_empty() {
             let fds_bytes = mem::size_of_val(fds);
             let space = unsafe { libc::CMSG_SPACE(fds_bytes as u32) } as usize;
-            msg.msg_control = cmsg_buf.as_mut_ptr().cast();
+            msg.msg_control = cmsg_buf.0.as_mut_ptr().cast();
             msg.msg_controllen = space as _;
             unsafe {
                 let cmsg = libc::CMSG_FIRSTHDR(&msg);
@@ -360,7 +375,7 @@ fn pump_scm_rights_direction(src: UnixStream, dst: UnixStream) {
             Err(_) => break,
         }
     }
-    let _ = dst.shutdown(std::net::Shutdown::Both);
+    let _ = dst.shutdown(std::net::Shutdown::Write);
 }
 
 /// Binds `cfg.public_socket` (`0666`, guarded by `SO_PEERCRED`) and serves lazy-activated
@@ -397,17 +412,17 @@ pub fn run_venus_gate(state: Arc<VenusGateState>) -> io::Result<()> {
             continue;
         }
 
-        let upstream = match state.ensure_backend_and_connect() {
-            Ok(s) => s,
-            Err(_) => {
-                let _ = client.shutdown(std::net::Shutdown::Both);
-                continue;
-            }
-        };
-
         state.active_clients.fetch_add(1, Ordering::AcqRel);
         let state_clone = Arc::clone(&state);
         thread::spawn(move || {
+            let upstream = match state_clone.ensure_backend_and_connect() {
+                Ok(s) => s,
+                Err(_) => {
+                    let _ = client.shutdown(std::net::Shutdown::Both);
+                    state_clone.active_clients.fetch_sub(1, Ordering::AcqRel);
+                    return;
+                }
+            };
             let Ok(client_rx) = client.try_clone() else {
                 state_clone.active_clients.fetch_sub(1, Ordering::AcqRel);
                 return;

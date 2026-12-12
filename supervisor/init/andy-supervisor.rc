@@ -24,10 +24,8 @@ on post-fs-data
     rm /data/andy/run/wayland-0
     rm /data/andy/run/aaudio-sink.pipe
     rm /data/andy/run/aaudio-source.pipe
-    restorecon_recursive /data/andy
-    # Raise default AF_UNIX stream socket buffer (224 KiB -> 8 MiB) for low-latency Wayland transfers.
-    write /proc/sys/net/core/wmem_default 8388608
-    write /proc/sys/net/core/rmem_default 8388608
+    restorecon /data/andy /data/andy/arch /data/andy/cache /data/andy/cache/mesa
+    restorecon_recursive /data/andy/run
     # Disable Android SystemUI ScreenDecorations / privacy dots on Display 0 so Linux owns the screen.
     setprop debug.disable_screen_decorations true
 
@@ -178,4 +176,3 @@ service andy-supervisor /system_ext/bin/andy-supervisor \
     group root system readproc package_info graphics media_rw 10500
     capabilities SYS_ADMIN SYS_CHROOT SETUID SETGID CHOWN FOWNER KILL
     task_profiles ServiceCapacityLow
-    shutdown critical

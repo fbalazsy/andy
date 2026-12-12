@@ -43,6 +43,8 @@ pub struct CgroupConfig {
     pub v1_cpuset_root: Option<PathBuf>,
     /// Optional Android cgroup v1 `cpuctl` (`cpu` + `uclamp`) root (default `/dev/cpuctl` when present).
     pub v1_cpuctl_root: Option<PathBuf>,
+    /// Optional session UID used to identify Linux GUI descendants in shared `top-app` cgroups.
+    pub session_uid: Option<u32>,
 }
 
 impl Default for CgroupConfig {
@@ -56,6 +58,7 @@ impl Default for CgroupConfig {
             background_rel: PathBuf::from("andy/background"),
             v1_cpuset_root: default_cpuset.is_dir().then_some(default_cpuset),
             v1_cpuctl_root: default_cpuctl.is_dir().then_some(default_cpuctl),
+            session_uid: None,
         }
     }
 }
@@ -68,6 +71,7 @@ pub struct CgroupManager {
     has_v2_top_app: bool,
     focused: bool,
     screen_off: bool,
+    promoted_top_app_pids: BTreeSet<u32>,
 }
 
 impl CgroupManager {
@@ -132,15 +136,19 @@ impl CgroupManager {
             has_v2_top_app,
             focused: false,
             screen_off: false,
+            promoted_top_app_pids: BTreeSet::new(),
         };
         mgr.apply_resource_tuning();
         Ok(mgr)
     }
 
-    /// Apply best-effort `uclamp` and `memory.low` tuning across v2 (when unified) and v1 `cpuctl`:
+    /// Apply best-effort `uclamp` and `memory.low` tuning to `andy/{gui,background}`:
     /// - `andy/gui/cpu.uclamp.min = 25.00` (eliminates 120 Hz scroll/compositor dips)
     /// - `andy/gui/memory.low = 268435456` (256 MiB reclaim floor for Wayland compositor + Turnip)
     /// - `andy/background/cpu.uclamp.max = 40.00` (keeps compiles/daemons on efficiency cores)
+    ///
+    /// Deliberately avoids mutating Android's global `/dev/cpuctl/top-app/cpu.uclamp.min`
+    /// so we never fight Android PowerHAL's dynamic boost hints.
     pub fn apply_resource_tuning(&self) {
         let targets = [
             (self.gui_dir().join("cpu.uclamp.min"), "25.00\n"),
@@ -150,15 +158,6 @@ impl CgroupManager {
         for (path, val) in targets {
             if self.is_real_cgroupfs || path.exists() {
                 let _ = fs::write(&path, val);
-            }
-        }
-        // On Android GKI 5.10 hybrid cgroups, also apply EAS uclamp boost on v1 cpuctl/top-app
-        // so WALT immediately ramps Cortex-X2/A710 big cores on interactive touch frames.
-        if self.is_real_cgroupfs {
-            if let Some(ref cpuctl) = self.cfg.v1_cpuctl_root {
-                let top_app = cpuctl.join("top-app");
-                let _ = fs::write(top_app.join("cpu.uclamp.min"), "25.00\n");
-                let _ = fs::write(top_app.join("cpu.uclamp.latency_sensitive"), "1\n");
             }
         }
     }
@@ -195,7 +194,7 @@ impl CgroupManager {
 
     /// Attach a PID to its appropriate v2 (`andy/gui` or `andy/background`) and Android v1
     /// (`cpuset` + `cpuctl`) cgroups based on process class and current focus state.
-    pub fn attach_pid(&self, class: ProcessClass, pid: u32) -> io::Result<PathBuf> {
+    pub fn attach_pid(&mut self, class: ProcessClass, pid: u32) -> io::Result<PathBuf> {
         let v2_target = match class {
             ProcessClass::Gui if self.has_v2_top_app && self.focused && !self.screen_off => {
                 self.cfg.cgroup_root.join(&self.cfg.top_app_rel)
@@ -217,14 +216,16 @@ impl CgroupManager {
         self.move_v1_controllers(pid, v1_lane);
 
         if class == ProcessClass::Gui && self.focused && !self.screen_off {
+            self.promoted_top_app_pids.insert(pid);
             Ok(self.top_app_dir())
         } else {
             Ok(v2_target)
         }
     }
 
-    /// Remove a dead/exited PID from mock `cgroup.procs` files (no-op on real cgroupfs).
-    pub fn remove_dead_pid(&self, pid: u32) {
+    /// Remove a dead/exited PID from tracked top-app sets and mock `cgroup.procs` files.
+    pub fn remove_dead_pid(&mut self, pid: u32) {
+        self.promoted_top_app_pids.remove(&pid);
         if self.is_real_cgroupfs {
             return;
         }
@@ -271,12 +272,35 @@ impl CgroupManager {
                     ok = true;
                 }
                 if ok {
+                    self.promoted_top_app_pids.insert(pid);
                     moved += 1;
                 }
             }
             self.focused = true;
             Ok(moved)
         } else {
+            pids.extend(self.promoted_top_app_pids.iter().copied());
+            if let Some(session_uid) = self.cfg.session_uid {
+                let mut top_dirs = Vec::new();
+                if self.has_v2_top_app {
+                    top_dirs.push(self.cfg.cgroup_root.join(&self.cfg.top_app_rel));
+                }
+                for root in [&self.cfg.v1_cpuset_root, &self.cfg.v1_cpuctl_root]
+                    .into_iter()
+                    .flatten()
+                {
+                    top_dirs.push(root.join("top-app"));
+                }
+                for dir in top_dirs {
+                    if let Ok(top_pids) = read_pids(&dir.join("cgroup.procs")) {
+                        for pid in top_pids {
+                            if pid_owned_by_uid(pid, session_uid) {
+                                pids.insert(pid);
+                            }
+                        }
+                    }
+                }
+            }
             let gui_dir = self.gui_dir();
             for pid in pids {
                 let mut ok = false;
@@ -290,6 +314,7 @@ impl CgroupManager {
                     moved += 1;
                 }
             }
+            self.promoted_top_app_pids.clear();
             self.focused = false;
             Ok(moved)
         }
@@ -303,7 +328,7 @@ impl CgroupManager {
         tracked_gui_pids: &[u32],
     ) -> io::Result<()> {
         if screen_off {
-            if self.focused {
+            if self.focused || !self.promoted_top_app_pids.is_empty() {
                 self.set_focus(false, tracked_gui_pids)?;
             }
             self.write_gui_freeze(true)?;
@@ -315,8 +340,16 @@ impl CgroupManager {
         Ok(())
     }
 
-    /// Read current freeze state (`true` if `cgroup.freeze` == `1`) for a cgroup directory.
+    /// Read current freeze state (`frozen 1` in `cgroup.events` when available,
+    /// falling back to `cgroup.freeze` == `1`) for a cgroup directory.
     pub fn is_frozen(&self, dir: &Path) -> bool {
+        if let Ok(events) = fs::read_to_string(dir.join("cgroup.events")) {
+            for line in events.lines() {
+                if let Some(val) = line.strip_prefix("frozen ") {
+                    return val.trim() == "1";
+                }
+            }
+        }
         fs::read_to_string(dir.join("cgroup.freeze"))
             .map(|s| s.trim() == "1")
             .unwrap_or(false)
@@ -393,6 +426,20 @@ impl CgroupManager {
         }
         moved_any
     }
+}
+
+fn pid_owned_by_uid(pid: u32, expected_uid: u32) -> bool {
+    let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) else {
+        return false;
+    };
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            if let Some(real_uid) = rest.split_ascii_whitespace().next() {
+                return real_uid.parse::<u32>().ok() == Some(expected_uid);
+            }
+        }
+    }
+    false
 }
 
 fn detect_cgroupfs(path: &Path) -> bool {
@@ -597,5 +644,43 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn is_frozen_prefers_cgroup_events_and_demotes_tracked_top_app_descendants() {
+        let root = temp_dir("events-demote");
+        fs::create_dir_all(root.join("top-app")).unwrap();
+        fs::write(root.join("top-app/cgroup.procs"), "9999\n").unwrap();
+
+        let cfg = CgroupConfig {
+            cgroup_root: root.clone(),
+            ..Default::default()
+        };
+        let mut mgr = CgroupManager::init(cfg).unwrap();
+
+        let gui_leader = 43001;
+        let gui_child = 43002;
+        mgr.attach_pid(ProcessClass::Gui, gui_leader).unwrap();
+        mgr.attach_pid(ProcessClass::Gui, gui_child).unwrap();
+        mgr.set_focus(true, &[gui_leader]).unwrap();
+        assert_eq!(
+            mgr.list_pids(&mgr.top_app_dir()).unwrap(),
+            vec![9999, gui_leader, gui_child]
+        );
+
+        // Even if caller only passes gui_leader on screen-off, promoted gui_child is demoted too.
+        mgr.set_screen_off(true, &[gui_leader]).unwrap();
+        assert_eq!(mgr.list_pids(&mgr.top_app_dir()).unwrap(), vec![9999]);
+        let gui_pids = mgr.list_pids(&mgr.gui_dir()).unwrap();
+        assert!(gui_pids.contains(&gui_leader));
+        assert!(gui_pids.contains(&gui_child));
+
+        // cgroup.events takes precedence over cgroup.freeze when present.
+        fs::write(mgr.gui_dir().join("cgroup.events"), "populated 1\nfrozen 0\n").unwrap();
+        assert!(!mgr.is_gui_frozen());
+        fs::write(mgr.gui_dir().join("cgroup.events"), "populated 1\nfrozen 1\n").unwrap();
+        assert!(mgr.is_gui_frozen());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

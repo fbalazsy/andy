@@ -850,6 +850,9 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
             });
             cfg.applications_dir = Some(PathBuf::from(xdg).join("applications"));
         }
+        if cfg.supervisor_socket.is_none() && cfg.enable_projections {
+            cfg.supervisor_socket = Some(PathBuf::from(andyd::daemon::DEFAULT_SUPERVISOR_SOCKET));
+        }
         match AndydHandle::start(cfg).await {
             Ok(h) => {
                 let mesh_label = h
@@ -861,7 +864,22 @@ fn run_andyd_applet(rest: &[String]) -> ExitCode {
                     env!("CARGO_PKG_VERSION"),
                     mesh_label
                 );
-                let _ = tokio::signal::ctrl_c().await;
+                #[cfg(unix)]
+                {
+                    use tokio::signal::unix::{signal, SignalKind};
+                    if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
+                        tokio::select! {
+                            _ = tokio::signal::ctrl_c() => {}
+                            _ = sigterm.recv() => {}
+                        }
+                    } else {
+                        let _ = tokio::signal::ctrl_c().await;
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = tokio::signal::ctrl_c().await;
+                }
                 h.stop().await;
                 ExitCode::SUCCESS
             }

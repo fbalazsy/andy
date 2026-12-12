@@ -221,7 +221,10 @@ impl AndydHandle {
                 let mcfg = MonitorConfig {
                     framework_socket: cfg.framework_socket.clone(),
                     applications_dir: cfg.applications_dir.clone(),
-                    supervisor_socket: cfg.supervisor_socket.clone(),
+                    supervisor_socket: cfg
+                        .supervisor_socket
+                        .clone()
+                        .or_else(|| Some(PathBuf::from(DEFAULT_SUPERVISOR_SOCKET))),
                 };
                 let task = tokio::spawn(run_monitors(mcfg, st.clone(), handle.clone(), rx));
                 (Some(st), Some(handle), Some(tx), Some(task))

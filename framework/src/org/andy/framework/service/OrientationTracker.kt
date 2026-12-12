@@ -155,6 +155,7 @@ class OrientationTracker(
     private val claims = ConcurrentHashMap<String, Int>()
     private val screenAwake = AtomicBoolean(true)
     private val sensorRegistered = AtomicBoolean(false)
+    private val sensorLock = Any()
 
     private var lpfInit = false
     private var lpfX = 0f
@@ -258,11 +259,11 @@ class OrientationTracker(
         return raw to hint
     }
 
-    private fun updateSensorRegistration() {
-        val sm = sensorManager ?: return
-        val sensor = activeSensor ?: return
+    private fun updateSensorRegistration(): Unit = synchronized(sensorLock) {
+        val sm = sensorManager ?: return@synchronized
+        val sensor = activeSensor ?: return@synchronized
         val shouldRun = screenAwake.get() && claims.isNotEmpty()
-        if (shouldRun && sensorRegistered.compareAndSet(false, true)) {
+        if (shouldRun && !sensorRegistered.get()) {
             lpfInit = false
             runCatching {
                 if (isOnChangeOrientation) {
@@ -272,21 +273,23 @@ class OrientationTracker(
                     // Continuous fallback: 333 ms sampling with 1 s hardware FIFO batching.
                     sm.registerListener(this, sensor, 333_000, 1_000_000, mainHandler)
                 }
+                sensorRegistered.set(true)
                 Log.i(TAG, "Registered orientation sensor (${sensor.name}, onChange=$isOnChangeOrientation, claims=${claims.values.sum()})")
             }.onFailure {
                 sensorRegistered.set(false)
                 Log.w(TAG, "Failed to register orientation sensor: ${it.message}")
             }
-        } else if (!shouldRun && sensorRegistered.compareAndSet(true, false)) {
+        } else if (!shouldRun && sensorRegistered.get()) {
             runCatching { sm.unregisterListener(this) }
+            sensorRegistered.set(false)
             mainHandler.removeCallbacks(commitOrientationRunnable)
             pendingOrientation = null
             Log.i(TAG, "Unregistered orientation sensor (awake=${screenAwake.get()}, claims=${claims.values.sum()})")
         }
     }
 
-    private fun unregisterSensor() {
-        if (sensorRegistered.compareAndSet(true, false)) {
+    private fun unregisterSensor() = synchronized(sensorLock) {
+        if (sensorRegistered.getAndSet(false)) {
             runCatching { sensorManager?.unregisterListener(this) }
         }
     }

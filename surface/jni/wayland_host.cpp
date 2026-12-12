@@ -20,6 +20,7 @@
 #endif
 #include <fcntl.h>
 #include <functional>
+#include <linux/input-event-codes.h>
 #include <list>
 #include <mutex>
 #include <poll.h>
@@ -33,10 +34,6 @@
 #include <unistd.h>
 #include <vector>
 #include <wayland-server.h>
-
-#ifndef DRM_FORMAT_MOD_QCOM_COMPRESSED
-#define DRM_FORMAT_MOD_QCOM_COMPRESSED fourcc_mod_code(QCOM, 1)
-#endif
 
 namespace andy::surface {
 
@@ -191,18 +188,14 @@ struct FormatModifierPair {
 };
 static_assert(sizeof(FormatModifierPair) == 16, "zwp_linux_dmabuf_feedback_v1 format_table entry must be 16 bytes");
 
-constexpr std::array<FormatModifierPair, 12> kSupportedDmabufFormats = {{
+constexpr std::array<FormatModifierPair, 8> kSupportedDmabufFormats = {{
     {DRM_FORMAT_ABGR8888, 0, DRM_FORMAT_MOD_LINEAR},
-    {DRM_FORMAT_ABGR8888, 0, DRM_FORMAT_MOD_QCOM_COMPRESSED},
     {DRM_FORMAT_ABGR8888, 0, DRM_FORMAT_MOD_INVALID},
     {DRM_FORMAT_XBGR8888, 0, DRM_FORMAT_MOD_LINEAR},
-    {DRM_FORMAT_XBGR8888, 0, DRM_FORMAT_MOD_QCOM_COMPRESSED},
     {DRM_FORMAT_XBGR8888, 0, DRM_FORMAT_MOD_INVALID},
     {DRM_FORMAT_ARGB8888, 0, DRM_FORMAT_MOD_LINEAR},
-    {DRM_FORMAT_ARGB8888, 0, DRM_FORMAT_MOD_QCOM_COMPRESSED},
     {DRM_FORMAT_ARGB8888, 0, DRM_FORMAT_MOD_INVALID},
     {DRM_FORMAT_XRGB8888, 0, DRM_FORMAT_MOD_LINEAR},
-    {DRM_FORMAT_XRGB8888, 0, DRM_FORMAT_MOD_QCOM_COMPRESSED},
     {DRM_FORMAT_XRGB8888, 0, DRM_FORMAT_MOD_INVALID},
 }};
 
@@ -305,8 +298,9 @@ struct DmabufParams {
 };
 
 struct DmabufBuffer {
-    wl_resource*     resource = nullptr;
-    DmabufDescriptor desc{};
+    WaylandHostServer::Impl* host     = nullptr;
+    wl_resource*             resource = nullptr;
+    DmabufDescriptor         desc{};
 
     ~DmabufBuffer() {
         for (auto& p : desc.planes) {
@@ -461,6 +455,10 @@ struct WaylandHostServer::Impl {
 
     Surface*                              focused_surface   = nullptr;
     Surface*                              keyboard_entered  = nullptr;
+    Surface*                              touch_target      = nullptr;
+    std::vector<int32_t>                  active_touch_ids;
+    uint32_t                              mods_depressed    = 0;
+    uint32_t                              mods_locked       = 0;
 
     std::atomic<bool>                     active{true};
     std::atomic<bool>                     running{false};
@@ -480,6 +478,8 @@ struct WaylandHostServer::Impl {
     std::mutex                            cb_mutex;
     std::function<void()>                 on_frame_requested_cb;
     std::function<void(uint64_t)>         on_clients_changed_cb;
+    std::function<void()>                 on_event_thread_start_cb;
+    std::function<void()>                 on_event_thread_exit_cb;
 
     std::thread                           event_thread;
     std::atomic<bool>                     event_thread_running{false};
@@ -554,6 +554,17 @@ struct WaylandHostServer::Impl {
             focused_surface = top_toplevel;
         } else if (focused_surface && !focused_surface->mapped) {
             focused_surface = nullptr;
+        }
+
+        if (keyboard_entered && keyboard_entered != focused_surface && keyboard_entered->resource && display) {
+            wl_client*     prev_client  = wl_resource_get_client(keyboard_entered->resource);
+            const uint32_t leave_serial = wl_display_next_serial(display);
+            for (auto* res : keyboard_resources) {
+                if (wl_resource_get_client(res) == prev_client) {
+                    wl_keyboard_send_leave(res, leave_serial, keyboard_entered->resource);
+                }
+            }
+            keyboard_entered = nullptr;
         }
 
         bool passthrough = false;
@@ -669,15 +680,19 @@ struct WaylandHostServer::Impl {
         if (!samples || count == 0 || touch_resources.empty()) {
             return;
         }
-        Surface* target = focused_surface;
-        if (!target) {
+        auto resolve_surface = [&]() -> Surface* {
+            if (focused_surface) {
+                return focused_surface;
+            }
             for (auto* s : surfaces) {
                 if (s->mapped && !s->is_cursor_surface) {
-                    target = s;
-                    break;
+                    return s;
                 }
             }
-        }
+            return nullptr;
+        };
+
+        Surface* target = touch_target ? touch_target : resolve_surface();
         if (!target) {
             return;
         }
@@ -700,13 +715,27 @@ struct WaylandHostServer::Impl {
 
         for (size_t i = 0; i < count; ++i) {
             const auto& ev = samples[i];
+            if (ev.type == TouchEventType::Down && active_touch_ids.empty()) {
+                Surface* next_target = resolve_surface();
+                if (!next_target) {
+                    continue;
+                }
+                if (next_target != target) {
+                    flush_touch_frame();
+                    target        = next_target;
+                    target_client = wl_resource_get_client(target->resource);
+                }
+                touch_target = target;
+            }
+
             if (frame_pending && ev.time_ms != last_time_ms) {
                 flush_touch_frame();
             }
             last_time_ms = ev.time_ms;
 
-            const wl_fixed_t fx = wl_fixed_from_double(static_cast<double>(ev.x));
-            const wl_fixed_t fy = wl_fixed_from_double(static_cast<double>(ev.y));
+            const double     inv_scale = 1.0 / static_cast<double>(std::max(1, target->buffer_scale));
+            const wl_fixed_t fx        = wl_fixed_from_double(static_cast<double>(ev.x) * inv_scale);
+            const wl_fixed_t fy        = wl_fixed_from_double(static_cast<double>(ev.y) * inv_scale);
 
             for (auto* res : touch_resources) {
                 if (wl_resource_get_client(res) != target_client) {
@@ -737,6 +766,29 @@ struct WaylandHostServer::Impl {
                     }
                 }
             }
+
+            switch (ev.type) {
+                case TouchEventType::Down:
+                    if (std::find(active_touch_ids.begin(), active_touch_ids.end(), ev.id) == active_touch_ids.end()) {
+                        active_touch_ids.push_back(ev.id);
+                    }
+                    touch_target = target;
+                    break;
+                case TouchEventType::Up:
+                    active_touch_ids.erase(
+                        std::remove(active_touch_ids.begin(), active_touch_ids.end(), ev.id),
+                        active_touch_ids.end());
+                    if (active_touch_ids.empty()) {
+                        touch_target = nullptr;
+                    }
+                    break;
+                case TouchEventType::Cancel:
+                    active_touch_ids.clear();
+                    touch_target = nullptr;
+                    break;
+                case TouchEventType::Move:
+                    break;
+            }
             touch_events_dispatched.fetch_add(1, std::memory_order_relaxed);
         }
 
@@ -765,12 +817,23 @@ struct WaylandHostServer::Impl {
 
         wl_client* target_client = wl_resource_get_client(target->resource);
         if (keyboard_entered != target) {
+            if (keyboard_entered && keyboard_entered->resource) {
+                wl_client*     prev_client  = wl_resource_get_client(keyboard_entered->resource);
+                const uint32_t leave_serial = wl_display_next_serial(display);
+                for (auto* res : keyboard_resources) {
+                    if (wl_resource_get_client(res) == prev_client) {
+                        wl_keyboard_send_leave(res, leave_serial, keyboard_entered->resource);
+                    }
+                }
+            }
             wl_array keys{};
             wl_array_init(&keys);
             const uint32_t enter_serial = wl_display_next_serial(display);
+            const uint32_t mods_serial  = wl_display_next_serial(display);
             for (auto* res : keyboard_resources) {
                 if (wl_resource_get_client(res) == target_client) {
                     wl_keyboard_send_enter(res, enter_serial, target->resource, &keys);
+                    wl_keyboard_send_modifiers(res, mods_serial, mods_depressed, 0, mods_locked, 0);
                 }
             }
             wl_array_release(&keys);
@@ -784,6 +847,42 @@ struct WaylandHostServer::Impl {
                 wl_keyboard_send_key(res, serial, time_ms, scancode, state);
             }
         }
+
+        const uint32_t prev_depressed = mods_depressed;
+        const uint32_t prev_locked    = mods_locked;
+        uint32_t       mod_bit        = 0;
+        switch (scancode) {
+            case KEY_LEFTSHIFT:
+            case KEY_RIGHTSHIFT: mod_bit = 1U << 0; break;
+            case KEY_CAPSLOCK:
+                if (pressed) {
+                    mods_locked ^= (1U << 1);
+                }
+                break;
+            case KEY_LEFTCTRL:
+            case KEY_RIGHTCTRL: mod_bit = 1U << 2; break;
+            case KEY_LEFTALT:
+            case KEY_RIGHTALT: mod_bit = 1U << 3; break;
+            case KEY_LEFTMETA:
+            case KEY_RIGHTMETA: mod_bit = 1U << 6; break;
+            default: break;
+        }
+        if (mod_bit != 0) {
+            if (pressed) {
+                mods_depressed |= mod_bit;
+            } else {
+                mods_depressed &= ~mod_bit;
+            }
+        }
+        if (mods_depressed != prev_depressed || mods_locked != prev_locked) {
+            const uint32_t mods_serial = wl_display_next_serial(display);
+            for (auto* res : keyboard_resources) {
+                if (wl_resource_get_client(res) == target_client) {
+                    wl_keyboard_send_modifiers(res, mods_serial, mods_depressed, 0, mods_locked, 0);
+                }
+            }
+        }
+
         key_events_dispatched.fetch_add(1, std::memory_order_relaxed);
         if (display) {
             wl_display_flush_clients(display);
@@ -939,6 +1038,12 @@ void on_client_created(wl_listener* listener, void* data) {
     host->clients_connected.fetch_add(1, std::memory_order_relaxed);
     const uint64_t count = host->active_clients.fetch_add(1, std::memory_order_acq_rel) + 1;
     if (auto* client = static_cast<wl_client*>(data)) {
+        const int client_fd = wl_client_get_fd(client);
+        if (client_fd >= 0) {
+            constexpr int kWaylandSockBuf = 4 * 1024 * 1024;
+            (void)setsockopt(client_fd, SOL_SOCKET, SO_SNDBUF, &kWaylandSockBuf, sizeof(kWaylandSockBuf));
+            (void)setsockopt(client_fd, SOL_SOCKET, SO_RCVBUF, &kWaylandSockBuf, sizeof(kWaylandSockBuf));
+        }
         auto* hook = new ClientDestroyHook{};
         hook->host = host;
         hook->destroy_listener.notify = on_client_destroyed;
@@ -1050,7 +1155,13 @@ constexpr struct wl_buffer_interface kDmabufBufferImpl = {
 };
 
 void dmabuf_wl_buffer_resource_destroy(wl_resource* resource) {
-    delete static_cast<DmabufBuffer*>(wl_resource_get_user_data(resource));
+    auto* buf = static_cast<DmabufBuffer*>(wl_resource_get_user_data(resource));
+    if (buf) {
+        if (buf->host && buf->host->backend) {
+            buf->host->backend->on_dmabuf_destroyed(buf->desc);
+        }
+        delete buf;
+    }
 }
 
 bool is_dmabuf_buffer_resource(wl_resource* resource) {
@@ -1124,6 +1235,7 @@ void surface_commit(wl_client* /*client*/, wl_resource* resource) {
     auto* host = s->host;
 
     s->buffer_scale = std::max(1, s->pending_scale);
+    bool frame_requested = false;
 
     // Move pending frame callbacks to active VSYNC-gated list (never fired here).
     if (!s->pending_callbacks.empty()) {
@@ -1132,7 +1244,7 @@ void surface_commit(wl_client* /*client*/, wl_resource* resource) {
         }
         s->pending_callbacks.clear();
         host->recompute_pending_callbacks();
-        host->notify_frame_requested();
+        frame_requested = true;
     }
 
     // Initial xdg_toplevel commit (before first configure, no non-null buffer attached;
@@ -1142,6 +1254,9 @@ void surface_commit(wl_client* /*client*/, wl_resource* resource) {
         s->pending_buffer_set = false;
         host->send_toplevel_configure(s->xdg_surface->toplevel);
         wl_display_flush_clients(host->display);
+        if (frame_requested) {
+            host->notify_frame_requested();
+        }
         return;
     }
 
@@ -1155,6 +1270,9 @@ void surface_commit(wl_client* /*client*/, wl_resource* resource) {
             s->width  = 0;
             s->height = 0;
             host->recompute_focus_and_passthrough();
+            if (frame_requested) {
+                host->notify_frame_requested();
+            }
             return;
         }
 
@@ -1200,6 +1318,7 @@ void surface_commit(wl_client* /*client*/, wl_resource* resource) {
             s->mapped = true;
             host->recompute_focus_and_passthrough();
             host->notify_frame_requested();
+            frame_requested                   = false;
             req.fullscreen_direct_passthrough = host->direct_passthrough.load(std::memory_order_acquire);
 
             // Track buffer resource liveness for safe release delivery.
@@ -1314,6 +1433,10 @@ void surface_commit(wl_client* /*client*/, wl_resource* resource) {
         s->pending_opaque_set = false;
         host->recompute_focus_and_passthrough();
     }
+
+    if (frame_requested) {
+        host->notify_frame_requested();
+    }
 }
 
 void surface_set_buffer_transform(wl_client* /*client*/, wl_resource* /*resource*/, int32_t /*transform*/) {}
@@ -1373,6 +1496,10 @@ void surface_resource_destroy(wl_resource* resource) {
         }
         if (s->host->keyboard_entered == s) {
             s->host->keyboard_entered = nullptr;
+        }
+        if (s->host->touch_target == s) {
+            s->host->touch_target = nullptr;
+            s->host->active_touch_ids.clear();
         }
         s->host->recompute_pending_callbacks();
         s->host->recompute_focus_and_passthrough();
@@ -2092,6 +2219,7 @@ void dmabuf_params_create_common(wl_client*   client,
     }
 
     auto* buf     = new DmabufBuffer();
+    buf->host     = params->host;
     buf->resource = buf_res;
     buf->desc     = params->desc;
     // Transfer FD ownership from params to DmabufBuffer
@@ -2200,6 +2328,9 @@ int bind_unix_socket(const std::string& path) {
     if (fd < 0) {
         return -1;
     }
+    constexpr int kWaylandSockBuf = 4 * 1024 * 1024;
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &kWaylandSockBuf, sizeof(kWaylandSockBuf));
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &kWaylandSockBuf, sizeof(kWaylandSockBuf));
     unlink(path.c_str());
 
     sockaddr_un addr{};
@@ -2336,23 +2467,56 @@ bool WaylandHostServer::start_event_thread() {
     if (impl_->event_thread_running.exchange(true)) {
         return true;
     }
-    impl_->event_thread = std::thread([this]() {
-        impl_->event_thread_id = std::this_thread::get_id();
-        // Run native Wayland + Vulkan zero-copy presenter loop at Android URGENT_DISPLAY priority (-8)
-        // with tight 100 us timer slack (epoll still blocks with -1 for zero idle wakeups).
-        (void)setpriority(PRIO_PROCESS, 0, -8);
-        (void)prctl(PR_SET_TIMERSLACK, 100000UL, 0, 0, 0);
-        while (impl_->running.load(std::memory_order_acquire)) {
-            impl_->drain_commands();
-            wl_display_flush_clients(impl_->display);
-            int rc = wl_event_loop_dispatch(impl_->event_loop, -1);
-            if (rc < 0 && errno != EINTR) {
-                break;
+    {
+        std::lock_guard<std::mutex> lock(impl_->release_bridge->mu);
+        impl_->event_thread = std::thread([this]() {
+            struct ThreadExitGuard {
+                WaylandHostServer::Impl* impl = nullptr;
+                ~ThreadExitGuard() {
+                    if (!impl) {
+                        return;
+                    }
+                    std::function<void()> exit_cb;
+                    {
+                        std::lock_guard<std::mutex> cb_lock(impl->cb_mutex);
+                        exit_cb = impl->on_event_thread_exit_cb;
+                    }
+                    if (exit_cb) {
+                        exit_cb();
+                    }
+                    {
+                        std::lock_guard<std::mutex> bridge_lock(impl->release_bridge->mu);
+                        impl->event_thread_id = std::thread::id{};
+                    }
+                    impl->event_thread_running.store(false, std::memory_order_release);
+                }
+            } exit_guard{impl_.get()};
+
+            {
+                std::function<void()> start_cb;
+                {
+                    std::lock_guard<std::mutex> cb_lock(impl_->cb_mutex);
+                    start_cb = impl_->on_event_thread_start_cb;
+                }
+                if (start_cb) {
+                    start_cb();
+                }
             }
-        }
-        impl_->event_thread_id = std::thread::id{};
-        impl_->event_thread_running.store(false, std::memory_order_release);
-    });
+            // Run native Wayland + Vulkan zero-copy presenter loop at Android URGENT_DISPLAY priority (-8)
+            // with tight 100 us timer slack (epoll still blocks with -1 for zero idle wakeups).
+            (void)setpriority(PRIO_PROCESS, 0, -8);
+            (void)prctl(PR_SET_TIMERSLACK, 100000UL, 0, 0, 0);
+            while (impl_->running.load(std::memory_order_acquire)) {
+                impl_->drain_commands();
+                wl_display_flush_clients(impl_->display);
+                int rc = wl_event_loop_dispatch(impl_->event_loop, -1);
+                if (rc < 0 && errno != EINTR) {
+                    break;
+                }
+            }
+        });
+        impl_->event_thread_id = impl_->event_thread.get_id();
+    }
     return true;
 }
 
@@ -2495,6 +2659,12 @@ void WaylandHostServer::set_frame_requested_callback(std::function<void()> cb) {
 void WaylandHostServer::set_clients_changed_callback(std::function<void(uint64_t active_clients)> cb) {
     std::lock_guard<std::mutex> lock(impl_->cb_mutex);
     impl_->on_clients_changed_cb = std::move(cb);
+}
+
+void WaylandHostServer::set_event_thread_callbacks(std::function<void()> on_start, std::function<void()> on_exit) {
+    std::lock_guard<std::mutex> lock(impl_->cb_mutex);
+    impl_->on_event_thread_start_cb = std::move(on_start);
+    impl_->on_event_thread_exit_cb  = std::move(on_exit);
 }
 
 bool WaylandHostServer::has_pending_frame_callbacks() const {

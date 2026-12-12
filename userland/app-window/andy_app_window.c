@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +26,8 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
@@ -165,7 +168,7 @@ typedef struct {
     uint32_t                  output_int_scale;
     bool                      configured;
     bool                      activated;
-    bool                      running;
+    _Atomic bool              running;
 
     int                       mcp_fd;
     pthread_mutex_t           mcp_write_mu;
@@ -212,6 +215,10 @@ typedef struct {
     double                    ptr_y;
     uint32_t                  vd_w;
     uint32_t                  vd_h;
+    uint64_t                  last_resize_req_ms;
+    uint32_t                  last_resize_req_w;
+    uint32_t                  last_resize_req_h;
+    uint32_t                  resize_req_retries;
     uint64_t                  frames_presented;
     char                      stat_path[512];
 } AppWin;
@@ -221,6 +228,47 @@ static volatile sig_atomic_t g_stop = 0;
 static void on_sig(int sig) {
     (void)sig;
     g_stop = 1;
+}
+
+static uint64_t monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+static bool is_valid_pkg_name(const char* s) {
+    if (!s || s[0] == '\0') return false;
+    if (strstr(s, "..") != NULL) return false;
+    size_t len = 0;
+    for (const unsigned char* p = (const unsigned char*)s; *p != '\0'; ++p) {
+        if (++len > 128U) return false;
+        unsigned char c = *p;
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static int run_hyprctl_quiet(char* const argv[]) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, STDIN_FILENO);
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            if (devnull > 2) close(devnull);
+        }
+        execvp("hyprctl", argv);
+        _exit(127);
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
 }
 
 static bool write_all(int fd, const void* buf, size_t len) {
@@ -265,7 +313,7 @@ static void send_input(AppWin* app, uint32_t kind, int32_t a, int32_t b, float x
     };
     pthread_mutex_lock(&app->mcp_write_mu);
     if (!write_all(app->mcp_fd, &pkt, sizeof(pkt))) {
-        app->running = false;
+        atomic_store(&app->running, false);
     }
     pthread_mutex_unlock(&app->mcp_write_mu);
 }
@@ -284,7 +332,7 @@ static void send_utf8_text(AppWin* app, const char* utf8) {
     };
     pthread_mutex_lock(&app->mcp_write_mu);
     if (!write_all(app->mcp_fd, &pkt, sizeof(pkt)) || !write_all(app->mcp_fd, utf8, len)) {
-        app->running = false;
+        atomic_store(&app->running, false);
     }
     pthread_mutex_unlock(&app->mcp_write_mu);
 }
@@ -657,10 +705,25 @@ static void present_staged_frame(AppWin* app) {
         wp_viewport_set_destination(app->viewport, app->logical_w, app->logical_h);
     }
     /* If the incoming frame dimensions disagree with our requested VirtualDisplay size
-       while focused, re-request KIND_RESIZE so Android relayouts to match 1:1. */
+       while focused, re-request KIND_RESIZE (throttled: 500 ms cooldown, max 3 retries/target)
+       so Android relayouts to match 1:1 without flooding resize requests. */
     if (app->activated && app->mcp_fd >= 0 && app->vd_w >= 320U && app->vd_h >= 320U &&
         (w != app->vd_w || h != app->vd_h)) {
-        send_input(app, KIND_RESIZE, (int32_t)app->vd_w, (int32_t)app->vd_h, 0.0f, 0.0f);
+        uint64_t now_ms = monotonic_ms();
+        if (app->last_resize_req_w != app->vd_w || app->last_resize_req_h != app->vd_h) {
+            app->last_resize_req_w = app->vd_w;
+            app->last_resize_req_h = app->vd_h;
+            app->resize_req_retries = 0;
+            app->last_resize_req_ms = 0;
+        }
+        if (app->resize_req_retries < 3U &&
+            (app->last_resize_req_ms == 0 || now_ms - app->last_resize_req_ms >= 500ULL)) {
+            app->last_resize_req_ms = now_ms;
+            app->resize_req_retries++;
+            send_input(app, KIND_RESIZE, (int32_t)app->vd_w, (int32_t)app->vd_h, 0.0f, 0.0f);
+        }
+    } else if (w == app->vd_w && h == app->vd_h) {
+        app->resize_req_retries = 0;
     }
     app->frame_cb = wl_surface_frame(app->surface);
     wl_callback_add_listener(app->frame_cb, &frame_cb_listener, app);
@@ -728,7 +791,7 @@ static void* frame_reader_thread(void* arg) {
     uint8_t* tmp = NULL;
     size_t tmp_cap = 0;
 
-    while (app->running && !g_stop) {
+    while (atomic_load(&app->running) && !g_stop) {
         int recv_fd = -1;
         if (!read_all_with_fd(app->mcp_fd, &hdr, sizeof(hdr), &recv_fd)) break;
         if (hdr.magic == FRAME_DMABUF_MAGIC_LE) {
@@ -786,6 +849,11 @@ static void* frame_reader_thread(void* arg) {
             bool coalesced = false;
             pthread_mutex_lock(&app->stage_mu);
             coalesced          = app->stage_dirty;
+            if (app->stage_dmabuf_fd >= 0) {
+                close(app->stage_dmabuf_fd);
+                app->stage_dmabuf_fd = -1;
+            }
+            app->stage_is_dmabuf = false;
             app->stage_w       = hdr.width;
             app->stage_h       = hdr.height;
             app->stage_stride  = hdr.stride;
@@ -827,6 +895,11 @@ static void* frame_reader_thread(void* arg) {
             app->stage_cap = hdr.len;
         }
         coalesced          = app->stage_dirty;
+        if (app->stage_dmabuf_fd >= 0) {
+            close(app->stage_dmabuf_fd);
+            app->stage_dmabuf_fd = -1;
+        }
+        app->stage_is_dmabuf = false;
         memcpy(app->stage_pixels, tmp, hdr.len);
         app->stage_w       = hdr.width;
         app->stage_h       = hdr.height;
@@ -844,7 +917,7 @@ static void* frame_reader_thread(void* arg) {
     }
 
     free(tmp);
-    app->running = false;
+    atomic_store(&app->running, false);
     uint64_t one = 1;
     ssize_t ignored = write(app->frame_efd, &one, sizeof(one));
     (void)ignored;
@@ -1242,6 +1315,10 @@ static void recompute_vd_size(AppWin* app, bool send_resize, bool force_scale) {
         }
         app->vd_w = target_w;
         app->vd_h = target_h;
+        app->last_resize_req_w = target_w;
+        app->last_resize_req_h = target_h;
+        app->last_resize_req_ms = monotonic_ms();
+        app->resize_req_retries = 0;
         send_input(app, KIND_RESIZE, (int32_t)target_w, (int32_t)target_h, 0.0f, 0.0f);
     }
 }
@@ -1332,7 +1409,7 @@ static void xdg_toplevel_close(void* data, struct xdg_toplevel* tl) {
     (void)tl;
     AppWin* app = (AppWin*)data;
     send_input(app, KIND_CLOSE, 0, 0, 0.0f, 0.0f);
-    app->running = false;
+    atomic_store(&app->running, false);
 }
 static const struct xdg_toplevel_listener xdg_toplevel_listener = {
     .configure = xdg_toplevel_configure,
@@ -1526,6 +1603,10 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Usage: andy-app-window <android.package.name>\n");
         return 2;
     }
+    if (!is_valid_pkg_name(argv[1])) {
+        fprintf(stderr, "andy-app-window: invalid package name\n");
+        return 2;
+    }
 
     signal(SIGINT, on_sig);
     signal(SIGTERM, on_sig);
@@ -1545,7 +1626,7 @@ int main(int argc, char** argv) {
     app.logical_h = 972;
     app.vd_w = 1080;
     app.vd_h = 2188;
-    app.running = true;
+    atomic_init(&app.running, true);
     app.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     pthread_mutex_init(&app.mcp_write_mu, NULL);
     pthread_mutex_init(&app.stage_mu, NULL);
@@ -1562,14 +1643,15 @@ int main(int argc, char** argv) {
     snprintf(app.stat_path, sizeof(app.stat_path), "%s/andy-win-%s.stat", rdir, app.pkg);
     int lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (lock_fd >= 0 && flock(lock_fd, LOCK_EX | LOCK_NB) < 0) {
-        char cmd[768];
-        snprintf(
-            cmd, sizeof(cmd),
-            "hyprctl dispatch 'hl.dsp.focus({ window = \"class:^%s$\" })' >/dev/null 2>&1 || "
-            "hyprctl dispatch focuswindow 'class:^%s$' >/dev/null 2>&1",
-            app.app_id, app.app_id);
-        int rc = system(cmd);
-        (void)rc;
+        char lua_arg[384];
+        char focus_arg[340];
+        snprintf(lua_arg, sizeof(lua_arg), "hl.dsp.focus({ window = \"class:^%s$\" })", app.app_id);
+        snprintf(focus_arg, sizeof(focus_arg), "class:^%s$", app.app_id);
+        char* argv1[] = { "hyprctl", "dispatch", lua_arg, NULL };
+        if (run_hyprctl_quiet(argv1) != 0) {
+            char* argv2[] = { "hyprctl", "dispatch", "focuswindow", focus_arg, NULL };
+            (void)run_hyprctl_quiet(argv2);
+        }
         close(lock_fd);
         return 0;
     }
@@ -1726,14 +1808,14 @@ int main(int argc, char** argv) {
     pthread_create(&reader_tid, NULL, frame_reader_thread, &app);
 
     int wl_fd = wl_display_get_fd(app.display);
-    while (app.running && !g_stop) {
+    while (atomic_load(&app.running) && !g_stop) {
         while (wl_display_prepare_read(app.display) != 0) {
             if (wl_display_dispatch_pending(app.display) < 0) {
-                app.running = false;
+                atomic_store(&app.running, false);
                 break;
             }
         }
-        if (!app.running) break;
+        if (!atomic_load(&app.running)) break;
         wl_display_flush(app.display);
 
         struct pollfd fds[2] = {
@@ -1746,13 +1828,18 @@ int main(int argc, char** argv) {
             if (errno == EINTR) continue;
             break;
         }
+        if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            wl_display_cancel_read(app.display);
+            atomic_store(&app.running, false);
+            break;
+        }
         if (fds[0].revents & POLLIN) {
             if (wl_display_read_events(app.display) < 0) {
-                app.running = false;
+                atomic_store(&app.running, false);
                 break;
             }
             if (wl_display_dispatch_pending(app.display) < 0) {
-                app.running = false;
+                atomic_store(&app.running, false);
                 break;
             }
         } else {
@@ -1810,7 +1897,6 @@ int main(int argc, char** argv) {
         unlink(app.stat_path);
     }
     if (lock_fd >= 0) {
-        unlink(lock_path);
         close(lock_fd);
     }
     return 0;

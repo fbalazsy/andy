@@ -53,29 +53,37 @@ bool validate_sync_fence_fd(int fence_fd) {
 class HostPresentationBackend final : public IPresentationBackend {
   public:
     bool validate_dmabuf(const DmabufDescriptor& desc) override {
-        if (desc.width == 0 || desc.height == 0 || desc.num_planes == 0 || desc.num_planes > 4) {
+        if (desc.width == 0 || desc.height == 0 || desc.num_planes != 1) {
             return false;
         }
         if (!is_supported_drm_format(desc.format)) {
             return false;
         }
-        for (uint32_t i = 0; i < desc.num_planes; ++i) {
-            const auto& plane = desc.planes[i];
-            if (plane.fd < 0) {
-                return false;
-            }
-            if (plane.stride < desc.width * 4U) {
-                return false;
-            }
-            struct stat st {};
-            if (fstat(plane.fd, &st) != 0) {
-                return false;
-            }
-            const uint64_t required = static_cast<uint64_t>(plane.offset) +
-                                      static_cast<uint64_t>(plane.stride) * static_cast<uint64_t>(desc.height);
-            if (st.st_size > 0 && static_cast<uint64_t>(st.st_size) < required) {
-                return false;
-            }
+        const auto& plane = desc.planes[0];
+        if (plane.fd < 0) {
+            return false;
+        }
+        if (plane.modifier != DRM_FORMAT_MOD_LINEAR && plane.modifier != DRM_FORMAT_MOD_INVALID) {
+            return false;
+        }
+        const uint64_t min_stride = static_cast<uint64_t>(desc.width) * 4ULL;
+        if (static_cast<uint64_t>(plane.stride) < min_stride) {
+            return false;
+        }
+        struct stat st {};
+        if (fstat(plane.fd, &st) != 0) {
+            return false;
+        }
+        const uint64_t plane_bytes = static_cast<uint64_t>(plane.stride) * static_cast<uint64_t>(desc.height);
+        if (desc.height > 0 && plane_bytes / desc.height != plane.stride) {
+            return false;
+        }
+        const uint64_t required = static_cast<uint64_t>(plane.offset) + plane_bytes;
+        if (required < plane_bytes) {
+            return false;
+        }
+        if (st.st_size > 0 && static_cast<uint64_t>(st.st_size) < required) {
+            return false;
         }
         return true;
     }

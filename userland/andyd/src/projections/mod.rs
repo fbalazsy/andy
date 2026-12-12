@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 use zbus::fdo::ObjectManager;
@@ -518,6 +518,7 @@ impl ProjectionHandle {
                             state: target_state,
                             state_reason: 0,
                             created_at: Instant::now(),
+                            terminated_at: None,
                         },
                     );
                     (id, p)
@@ -553,12 +554,42 @@ impl ProjectionHandle {
                 let mut g = self.state.write().await;
                 if let Some(rec) = g.mm_calls.get_mut(&local_id) {
                     rec.state = MM_CALL_TERMINATED;
+                    rec.terminated_at = Some(Instant::now());
                 }
             }
             if let Ok(ci) = obj.interface::<_, MmCall>(path.as_str()).await {
                 let em = ci.signal_emitter();
                 let _ = ci.get().await.state_changed(em).await;
                 let _ = MmCall::state_changed_signal(em, old_state, MM_CALL_TERMINATED, 0).await;
+            }
+        }
+
+        // Prune terminated call objects after 60 s if the client never called DeleteCall.
+        const TERMINATED_CALL_TTL: Duration = Duration::from_secs(60);
+        let expired: Vec<(u32, String)> = {
+            let mut g = self.state.write().await;
+            let mut out = Vec::new();
+            g.mm_calls.retain(|&id, rec| {
+                if rec.state == MM_CALL_TERMINATED {
+                    let term = rec.terminated_at.get_or_insert_with(Instant::now);
+                    if term.elapsed() >= TERMINATED_CALL_TTL {
+                        out.push((id, rec.path.clone()));
+                        return false;
+                    }
+                }
+                true
+            });
+            out
+        };
+        if !expired.is_empty() {
+            for (_, path) in &expired {
+                let _ = obj.remove::<MmCall, _>(path.as_str()).await;
+                if let (Some(ref vi), Ok(op)) = (&voice_iface, OwnedObjectPath::try_from(path.as_str())) {
+                    let _ = MmModemVoice::call_deleted(vi.signal_emitter(), op).await;
+                }
+            }
+            if let Some(ref vi) = voice_iface {
+                let _ = vi.get().await.calls_changed(vi.signal_emitter()).await;
             }
         }
     }
@@ -801,7 +832,12 @@ pub async fn run_monitors(
                     let list = reply.event.apps;
                     st.write().await.apps = list.clone();
                     hydrate_android_app_icons(&dir, &list, &fw_inner).await;
-                    let _ = sync_android_desktop_entries(&dir, &list);
+                    let dir_sync = dir.clone();
+                    let list_sync = list.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = sync_android_desktop_entries(&dir_sync, &list_sync);
+                    })
+                    .await;
                 }
             })
             .await;

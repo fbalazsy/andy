@@ -6,7 +6,7 @@
 //! Wayland compositors (`wayland-0`), and desktop/mobile applications.
 
 use crate::venus_gate::{peer_uid, recv_msg_with_fds, send_all_with_fds};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CString;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -32,6 +32,8 @@ const PKT_EOF: u8 = 4;
 
 const PAGE_CHUNK: usize = 4096;
 const OMCA_MAGIC_LE: u32 = 0x4F4D_4341;
+const MAX_TRACKED_VFDS: usize = 64;
+const MAX_SYNC_VFD_LEN: usize = 16 * 1024 * 1024;
 
 /// Runtime directory sockets bridged between the Android host and an AVF/pKVM guest.
 pub const DEFAULT_CHANNELS: &[&str] = &[
@@ -390,7 +392,11 @@ fn register_outbound_fd(
         let mut guard = tx.lock().unwrap();
         write_pkt_create_vfd(&mut *guard, vfd_id, size as u64, &init)?;
     }
-    tracked.lock().unwrap().push(TrackedOutboundMmap {
+    let mut tracked_guard = tracked.lock().unwrap();
+    while tracked_guard.len() >= MAX_TRACKED_VFDS {
+        tracked_guard.remove(0);
+    }
+    tracked_guard.push(TrackedOutboundMmap {
         vfd_id,
         ptr,
         size,
@@ -489,6 +495,7 @@ pub fn run_tunnel_session(unix: UnixStream, vsock: RawStream) {
     // Direction B: `AF_VSOCK` -> Local `AF_UNIX`
     let mut vsock_rx = vsock;
     let mut inbound_vfds: HashMap<u32, MaterializedInboundMemfd> = HashMap::new();
+    let mut inbound_vfd_order: VecDeque<u32> = VecDeque::new();
     let ufd_tx = unix.as_raw_fd();
 
     loop {
@@ -539,6 +546,16 @@ pub fn run_tunnel_session(unix: UnixStream, vsock: RawStream) {
                     ptr::copy_nonoverlapping(init.as_ptr(), ptr, init_len);
                 }
                 fence(Ordering::Release);
+                if !inbound_vfds.contains_key(&vfd_id) {
+                    while inbound_vfds.len() >= MAX_TRACKED_VFDS {
+                        if let Some(evict_id) = inbound_vfd_order.pop_front() {
+                            inbound_vfds.remove(&evict_id);
+                        } else {
+                            break;
+                        }
+                    }
+                    inbound_vfd_order.push_back(vfd_id);
+                }
                 inbound_vfds.insert(
                     vfd_id,
                     MaterializedInboundMemfd {
@@ -556,22 +573,27 @@ pub fn run_tunnel_session(unix: UnixStream, vsock: RawStream) {
                 let vfd_id = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
                 let offset = u64::from_le_bytes(hdr[4..12].try_into().unwrap()) as usize;
                 let data_len = u32::from_le_bytes(hdr[12..16].try_into().unwrap()) as usize;
+                if data_len > MAX_SYNC_VFD_LEN {
+                    break;
+                }
+                let Some(entry) = inbound_vfds.get_mut(&vfd_id) else {
+                    break;
+                };
+                if offset.checked_add(data_len).is_none_or(|end| end > entry.size) {
+                    break;
+                }
                 let mut data = vec![0u8; data_len];
                 if vsock_rx.read_exact(&mut data).is_err() {
                     break;
                 }
-                if let Some(entry) = inbound_vfds.get_mut(&vfd_id) {
-                    if offset.saturating_add(data_len) <= entry.size {
-                        unsafe {
-                            ptr::copy_nonoverlapping(
-                                data.as_ptr(),
-                                entry.ptr.add(offset),
-                                data_len,
-                            );
-                        }
-                        fence(Ordering::Release);
-                    }
+                unsafe {
+                    ptr::copy_nonoverlapping(
+                        data.as_ptr(),
+                        entry.ptr.add(offset),
+                        data_len,
+                    );
                 }
+                fence(Ordering::Release);
             }
             PKT_MSG => {
                 let mut hdr = [0u8; 4 + 1];
@@ -623,12 +645,20 @@ pub fn run_tunnel_session(unix: UnixStream, vsock: RawStream) {
 fn read_channel_handshake(stream: &mut RawStream) -> io::Result<String> {
     let mut line = Vec::with_capacity(64);
     let mut byte = [0u8; 1];
+    let mut saw_newline = false;
     while line.len() < 128 {
         stream.read_exact(&mut byte)?;
         if byte[0] == b'\n' {
+            saw_newline = true;
             break;
         }
         line.push(byte[0]);
+    }
+    if !saw_newline {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "handshake exceeds 128 bytes without newline",
+        ));
     }
     let text = String::from_utf8(line)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8 handshake"))?;

@@ -129,7 +129,7 @@ impl PeerPolicy {
 
 fn permitted(method: &str, caller: Caller) -> bool {
     match method {
-        methods::SET_FOCUS | methods::SET_SCREEN => caller != Caller::Session,
+        methods::SET_FOCUS | methods::SET_SCREEN | methods::SET_DNS => caller != Caller::Session,
         methods::BOOTSTRAP | methods::SHUTDOWN => caller == Caller::Root,
         _ => true,
     }
@@ -234,13 +234,14 @@ pub fn dispatch(
     if !permitted(&call.method, caller) {
         return Reply::permission_denied();
     }
-    match call_method(supervisor, call) {
+    match call_method(supervisor, caller, call) {
         Ok(reply) => reply,
         Err(reply) => reply,
     }
 }
 
-fn call_method(supervisor: &mut Supervisor, call: &Call) -> Result<Reply, Reply> {
+fn call_method(supervisor: &mut Supervisor, caller: Caller, call: &Call) -> Result<Reply, Reply> {
+    let allow_profile_sync = caller != Caller::Session;
     Ok(match call.method.as_str() {
         methods::GET_STATUS => Reply::Ok(json!({ "status": to_json(&supervisor.status()) })),
         methods::SET_FOCUS => {
@@ -269,12 +270,16 @@ fn call_method(supervisor: &mut Supervisor, call: &Call) -> Result<Reply, Reply>
         }
         methods::LAUNCH => {
             let p: LaunchParams = params(call)?;
-            let process = supervisor.launch(p.spec).map_err(supervisor_error)?;
+            let process = supervisor
+                .launch_with_sync(p.spec, allow_profile_sync)
+                .map_err(supervisor_error)?;
             Reply::Ok(json!({ "process": to_json(&process) }))
         }
         methods::ENSURE_SESSION => {
             let p: LaunchParams = params(call)?;
-            let process = supervisor.ensure_session(p.spec).map_err(supervisor_error)?;
+            let process = supervisor
+                .ensure_session_with_sync(p.spec, allow_profile_sync)
+                .map_err(supervisor_error)?;
             Reply::Ok(json!({ "process": to_json(&process) }))
         }
         methods::BOOTSTRAP => {
@@ -511,10 +516,12 @@ mod tests {
         }
         assert!(!permitted(methods::SET_FOCUS, Caller::Session));
         assert!(!permitted(methods::SET_SCREEN, Caller::Session));
+        assert!(!permitted(methods::SET_DNS, Caller::Session));
         assert!(!permitted(methods::BOOTSTRAP, Caller::Android));
         assert!(!permitted(methods::SHUTDOWN, Caller::Android));
         assert!(!permitted(methods::SHUTDOWN, Caller::Session));
         assert!(permitted(methods::SET_FOCUS, Caller::Android));
+        assert!(permitted(methods::SET_DNS, Caller::Android));
         assert!(permitted(methods::GET_STATUS, Caller::Session));
         assert!(permitted(methods::ENSURE_SESSION, Caller::Android));
     }

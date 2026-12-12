@@ -42,8 +42,12 @@ object AndyDmabufBridge {
     fun extract(hb: HardwareBuffer): DmabufInfo? {
         if (!loaded) return null
         val raw = runCatching { nativeExtractDmabuf(hb) }.getOrNull() ?: return null
-        if (raw.size < 5 || raw[0] < 0 || raw[1] <= 0 || raw[2] <= 0 || raw[3] <= 0) return null
+        if (raw.isEmpty() || raw[0] < 0) return null
         val pfd = ParcelFileDescriptor.adoptFd(raw[0])
+        if (raw.size < 5 || raw[1] <= 0 || raw[2] <= 0 || raw[3] <= 0) {
+            runCatching { pfd.close() }
+            return null
+        }
         return DmabufInfo(
             pfd = pfd,
             width = raw[1],

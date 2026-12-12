@@ -228,8 +228,11 @@ object Camera2StreamBridge {
 
         val ht = HandlerThread("andy-cam2-still-$camId").apply { start() }
         val handler = Handler(ht.looper)
+        val timedOut = AtomicBoolean(false)
         var openedCam: CameraDevice? = null
+        var prevReader: ImageReader? = null
         var reader: ImageReader? = null
+        var session: CameraCaptureSession? = null
         try {
             val openLatch = CountDownLatch(1)
             var openErr: String? = null
@@ -237,7 +240,11 @@ object Camera2StreamBridge {
                 camId,
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(camera: CameraDevice) {
-                        openedCam = camera
+                        if (timedOut.get()) {
+                            runCatching { camera.close() }
+                        } else {
+                            openedCam = camera
+                        }
                         openLatch.countDown()
                     }
                     override fun onDisconnected(camera: CameraDevice) {
@@ -254,14 +261,16 @@ object Camera2StreamBridge {
                 handler,
             )
             if (!openLatch.await(5, TimeUnit.SECONDS) || openedCam == null) {
+                timedOut.set(true)
                 throw IllegalStateException(openErr ?: "Timed out opening camera $camId")
             }
             val cam = openedCam!!
 
             // Warm up 3A on a lightweight preview stream for ~350ms, then fire full-res JPEG snapshot.
             val prevSize = chooseBestSize(chars, ImageFormat.YUV_420_888, 1280, 960)
-            val prevReader = ImageReader.newInstance(prevSize.width, prevSize.height, ImageFormat.YUV_420_888, 2)
-            prevReader.setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.close() } }, handler)
+            val previewReader = ImageReader.newInstance(prevSize.width, prevSize.height, ImageFormat.YUV_420_888, 2)
+            prevReader = previewReader
+            previewReader.setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.close() } }, handler)
 
             val jpgReader = ImageReader.newInstance(chosen.width, chosen.height, ImageFormat.JPEG, 2)
             reader = jpgReader
@@ -281,13 +290,16 @@ object Camera2StreamBridge {
             }, handler)
 
             val sessLatch = CountDownLatch(1)
-            var session: CameraCaptureSession? = null
             @Suppress("DEPRECATION")
             cam.createCaptureSession(
-                listOf(prevReader.surface, jpgReader.surface),
+                listOf(previewReader.surface, jpgReader.surface),
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(s: CameraCaptureSession) {
-                        session = s
+                        if (timedOut.get()) {
+                            runCatching { s.close() }
+                        } else {
+                            session = s
+                        }
                         sessLatch.countDown()
                     }
                     override fun onConfigureFailed(s: CameraCaptureSession) {
@@ -297,11 +309,11 @@ object Camera2StreamBridge {
                 handler,
             )
             if (!sessLatch.await(5, TimeUnit.SECONDS) || session == null) {
-                prevReader.close()
+                timedOut.set(true)
                 throw IllegalStateException("Camera $camId session configure failed")
             }
             val prevReq = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                addTarget(prevReader.surface)
+                addTarget(previewReader.surface)
                 set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
                 set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                 set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
@@ -320,8 +332,6 @@ object Camera2StreamBridge {
             }
             session!!.capture(stillReq.build(), null, handler)
             val got = jpgLatch.await(5, TimeUnit.SECONDS)
-            runCatching { session!!.close() }
-            runCatching { prevReader.close() }
             if (!got || jpegBytes == null) {
                 throw IllegalStateException("Timed out waiting for JPEG frame from camera $camId")
             }
@@ -335,6 +345,9 @@ object Camera2StreamBridge {
             FileOutputStream(outFile).use { it.write(uprightBytes) }
             return outFile
         } finally {
+            timedOut.set(true)
+            runCatching { session?.close() }
+            runCatching { prevReader?.close() }
             runCatching { reader?.close() }
             runCatching { openedCam?.close() }
             runCatching { ht.quitSafely() }
@@ -516,7 +529,11 @@ object Camera2StreamBridge {
                 camId,
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(camera: CameraDevice) {
-                        openedCam = camera
+                        if (closed.get()) {
+                            runCatching { camera.close() }
+                        } else {
+                            openedCam = camera
+                        }
                         openLatch.countDown()
                     }
                     override fun onDisconnected(camera: CameraDevice) {
@@ -535,6 +552,7 @@ object Camera2StreamBridge {
                 handler,
             )
             if (!openLatch.await(5, TimeUnit.SECONDS) || openedCam == null) {
+                closed.set(true)
                 writeJsonLine(out, writeLock, JSONObject().put("ok", false).put("error", openErr ?: "open timeout"))
                 return
             }
@@ -577,8 +595,12 @@ object Camera2StreamBridge {
                                     headerBuf.putInt(meta.afState)
                                     headerBuf.putInt(meta.aeState)
                                     sock.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor))
-                                    rawOut.write(headerBuf.array(), 0, 40)
-                                    rawOut.flush()
+                                    try {
+                                        rawOut.write(headerBuf.array(), 0, 40)
+                                        rawOut.flush()
+                                    } finally {
+                                        runCatching { sock.setFileDescriptorsForSend(null) }
+                                    }
                                 }
                             }
                             return@setOnImageAvailableListener
@@ -631,7 +653,11 @@ object Camera2StreamBridge {
                 listOf(imgReader.surface),
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(s: CameraCaptureSession) {
-                        activeSession = s
+                        if (closed.get()) {
+                            runCatching { s.close() }
+                        } else {
+                            activeSession = s
+                        }
                         sessLatch.countDown()
                     }
                     override fun onConfigureFailed(s: CameraCaptureSession) {
@@ -641,6 +667,7 @@ object Camera2StreamBridge {
                 handler,
             )
             if (!sessLatch.await(5, TimeUnit.SECONDS) || activeSession == null) {
+                closed.set(true)
                 writeJsonLine(out, writeLock, JSONObject().put("ok", false).put("error", "configure failed"))
                 return
             }

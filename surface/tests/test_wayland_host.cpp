@@ -395,14 +395,14 @@ int main() {
     CHECK((st.seat_caps & WL_SEAT_CAPABILITY_TOUCH) != 0);
     CHECK((st.seat_caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0);
 
-    // 2. Verify zwp_linux_dmabuf_feedback_v1 advertises linear ABGR8888 + QCOM UBWC.
+    // 2. Verify zwp_linux_dmabuf_feedback_v1 advertises linear ABGR8888 and excludes unsupported QCOM UBWC.
     zwp_linux_dmabuf_feedback_v1* fb = zwp_linux_dmabuf_v1_get_default_feedback(st.dmabuf);
     zwp_linux_dmabuf_feedback_v1_add_listener(fb, &kFeedbackListener, &st);
     CHECK(wl_display_roundtrip(display) >= 0);
     CHECK(st.feedback_tranche);
     CHECK(st.feedback_done);
     CHECK(st.saw_linear_abgr);
-    CHECK(st.saw_qcom_ubwc);
+    CHECK(!st.saw_qcom_ubwc);
     zwp_linux_dmabuf_feedback_v1_destroy(fb);
 
     // 3. Create fullscreen xdg_toplevel matching phone physical surface (1080x2412).
@@ -441,9 +441,9 @@ int main() {
     wl_surface_commit(surf);
     CHECK(wl_display_roundtrip(display) >= 0);
 
-    // Verify frame request woke Choreographer hook, buffer was presented with direct passthrough,
-    // and wl_surface.frame has NOT fired before VSYNC (LTPO strict VSYNC pacing).
-    CHECK(frame_requested_hits.load() >= 1);
+    // Verify frame request woke Choreographer hook (coalesced to once per commit), buffer was presented
+    // with direct passthrough, and wl_surface.frame has NOT fired before VSYNC (LTPO strict VSYNC pacing).
+    CHECK(frame_requested_hits.load() == 1);
     CHECK(st.frame_done_count == 0);
     CHECK(st.buffer_release_cnt == 1);
     CHECK(server.is_direct_passthrough_active());

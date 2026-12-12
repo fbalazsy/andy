@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #if __has_include(<drm/drm_fourcc.h>)
 #include <drm/drm_fourcc.h>
@@ -174,29 +175,42 @@ struct ZeroCopyVulkanPresenter {
     static constexpr size_t   kMaxDmabufCache  = 8;
 
     struct CachedDmabuf {
-        ino_t          inode        = 0;
-        uint32_t       width        = 0;
-        uint32_t       height       = 0;
-        uint32_t       drm_format   = 0;
-        uint32_t       stride       = 0;
-        uint32_t       offset       = 0;
-        uint64_t       last_used    = 0;
-        bool           is_image     = false;
-        VkImage        image        = VK_NULL_HANDLE;
-        VkBuffer       buffer       = VK_NULL_HANDLE;
-        VkDeviceMemory memory       = VK_NULL_HANDLE;
-        VkFormat       vk_format    = VK_FORMAT_R8G8B8A8_UNORM;
-        bool           layout_ready = false;
+        ino_t          inode           = 0;
+        uint32_t       width           = 0;
+        uint32_t       height          = 0;
+        uint32_t       drm_format      = 0;
+        uint32_t       stride          = 0;
+        uint32_t       offset          = 0;
+        uint64_t       last_used       = 0;
+        uint64_t       last_submit_seq = 0;
+        bool           is_image        = false;
+        VkImage        image           = VK_NULL_HANDLE;
+        VkBuffer       buffer          = VK_NULL_HANDLE;
+        VkDeviceMemory memory          = VK_NULL_HANDLE;
+        VkFormat       vk_format       = VK_FORMAT_R8G8B8A8_UNORM;
+        bool           layout_ready    = false;
     };
 
     struct FrameSlot {
-        VkCommandBuffer cmd              = VK_NULL_HANDLE;
-        VkSemaphore     image_available  = VK_NULL_HANDLE;
-        VkSemaphore     render_finished  = VK_NULL_HANDLE;
-        VkSemaphore     acquire_sem      = VK_NULL_HANDLE;
-        VkSemaphore     release_sem      = VK_NULL_HANDLE;
-        VkFence         in_flight_fence  = VK_NULL_HANDLE;
-        bool            fence_submitted  = false;
+        VkCommandBuffer cmd               = VK_NULL_HANDLE;
+        VkSemaphore     image_available   = VK_NULL_HANDLE;
+        VkSemaphore     acquire_sem       = VK_NULL_HANDLE;
+        VkSemaphore     release_sem       = VK_NULL_HANDLE;
+        VkFence         in_flight_fence   = VK_NULL_HANDLE;
+        bool            fence_submitted   = false;
+        bool            fence_needs_reset = false;
+        uint64_t        submit_seq        = 0;
+
+        // Per-slot staging resources so CPU memcpy / transfer commands never race with in-flight GPU work
+        VkBuffer        shm_buf           = VK_NULL_HANDLE;
+        VkDeviceMemory  shm_mem           = VK_NULL_HANDLE;
+        void*           shm_mapped        = nullptr;
+        size_t          shm_size          = 0;
+        VkImage         staging_img       = VK_NULL_HANDLE;
+        VkDeviceMemory  staging_img_mem   = VK_NULL_HANDLE;
+        uint32_t        staging_w         = 0;
+        uint32_t        staging_h         = 0;
+        VkFormat        staging_img_fmt   = VK_FORMAT_UNDEFINED;
     };
 
     VkInstance       instance          = VK_NULL_HANDLE;
@@ -220,22 +234,16 @@ struct ZeroCopyVulkanPresenter {
     VkExtent2D               swap_extent{0, 0};
     VkFormat                 swap_format      = VK_FORMAT_R8G8B8A8_UNORM;
     std::vector<VkImage>     swap_images;
+    std::vector<VkSemaphore> render_finished_per_image;
+    std::atomic<bool>        swapchain_dirty{false};
 
     std::array<FrameSlot, kMaxInFlight> slots{};
-    uint32_t                            slot_idx = 0;
-    uint64_t                            use_seq  = 0;
+    uint32_t                            slot_idx             = 0;
+    uint64_t                            use_seq              = 0;
+    uint64_t                            submit_seq           = 0;
+    uint64_t                            completed_submit_seq = 0;
     std::vector<CachedDmabuf>           dmabuf_cache;
-
-    // Reusable host-visible staging buffer + optimal intermediate image for wl_shm / arbitrary-stride fallback
-    VkBuffer       shm_buf         = VK_NULL_HANDLE;
-    VkDeviceMemory shm_mem         = VK_NULL_HANDLE;
-    void*          shm_mapped      = nullptr;
-    size_t         shm_buf_size    = 0;
-    VkImage        staging_img     = VK_NULL_HANDLE;
-    VkDeviceMemory staging_img_mem = VK_NULL_HANDLE;
-    uint32_t       staging_img_w   = 0;
-    uint32_t       staging_img_h   = 0;
-    VkFormat       staging_img_fmt = VK_FORMAT_UNDEFINED;
+    std::vector<CachedDmabuf>           retired_dmabufs;
 
     bool           init_attempted  = false;
     bool           usable          = false;
@@ -440,12 +448,11 @@ struct ZeroCopyVulkanPresenter {
 
         VkFenceCreateInfo fci{};
         fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+        fci.flags = 0;
 
         for (uint32_t i = 0; i < kMaxInFlight; ++i) {
             slots[i].cmd = cmds[i];
             if (vkCreateSemaphore(device, &sci, nullptr, &slots[i].image_available) != VK_SUCCESS ||
-                vkCreateSemaphore(device, &sci, nullptr, &slots[i].render_finished) != VK_SUCCESS ||
                 vkCreateFence(device, &fci, nullptr, &slots[i].in_flight_fence) != VK_SUCCESS) {
                 shutdown();
                 return false;
@@ -492,47 +499,123 @@ struct ZeroCopyVulkanPresenter {
         }
     }
 
+    void mark_swapchain_dirty() {
+        swapchain_dirty.store(true, std::memory_order_release);
+    }
+
+    void reap_retired_dmabufs() {
+        auto it = retired_dmabufs.begin();
+        while (it != retired_dmabufs.end()) {
+            if (it->last_submit_seq <= completed_submit_seq) {
+                destroy_dmabuf_entry(*it);
+                it = retired_dmabufs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    bool wait_slot_fence(FrameSlot& slot) {
+        if (!slot.fence_submitted) {
+            return true;
+        }
+        if (vkWaitForFences(device, 1, &slot.in_flight_fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) {
+            return false;
+        }
+        slot.fence_submitted   = false;
+        slot.fence_needs_reset = true;
+        if (slot.submit_seq > completed_submit_seq) {
+            completed_submit_seq = slot.submit_seq;
+        }
+        reap_retired_dmabufs();
+        return true;
+    }
+
+    void wait_all_in_flight_fences() {
+        for (auto& s : slots) {
+            if (s.fence_submitted && s.in_flight_fence != VK_NULL_HANDLE) {
+                (void)wait_slot_fence(s);
+            }
+        }
+    }
+
+    void evict_dmabuf(const DmabufDescriptor& desc) {
+        if (device == VK_NULL_HANDLE || desc.num_planes == 0 || desc.planes[0].fd < 0) {
+            return;
+        }
+        struct stat st {};
+        if (fstat(desc.planes[0].fd, &st) != 0) {
+            return;
+        }
+        const uint32_t stride = desc.planes[0].stride;
+        const uint32_t offset = desc.planes[0].offset;
+        for (auto it = dmabuf_cache.begin(); it != dmabuf_cache.end();) {
+            if (it->inode == st.st_ino && it->width == desc.width && it->height == desc.height &&
+                it->drm_format == desc.format && it->stride == stride && it->offset == offset) {
+                if (it->last_submit_seq <= completed_submit_seq) {
+                    destroy_dmabuf_entry(*it);
+                } else {
+                    retired_dmabufs.push_back(*it);
+                }
+                it = dmabuf_cache.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        reap_retired_dmabufs();
+    }
+
     void clear_dmabuf_cache() {
         for (auto& e : dmabuf_cache) {
             destroy_dmabuf_entry(e);
         }
         dmabuf_cache.clear();
+        for (auto& e : retired_dmabufs) {
+            destroy_dmabuf_entry(e);
+        }
+        retired_dmabufs.clear();
     }
 
-    void destroy_staging_resources() {
+    void destroy_slot_staging(FrameSlot& slot) {
         if (device == VK_NULL_HANDLE) {
             return;
         }
-        if (staging_img != VK_NULL_HANDLE) {
-            vkDestroyImage(device, staging_img, nullptr);
-            staging_img = VK_NULL_HANDLE;
+        if (slot.staging_img != VK_NULL_HANDLE) {
+            vkDestroyImage(device, slot.staging_img, nullptr);
+            slot.staging_img = VK_NULL_HANDLE;
         }
-        if (staging_img_mem != VK_NULL_HANDLE) {
-            vkFreeMemory(device, staging_img_mem, nullptr);
-            staging_img_mem = VK_NULL_HANDLE;
+        if (slot.staging_img_mem != VK_NULL_HANDLE) {
+            vkFreeMemory(device, slot.staging_img_mem, nullptr);
+            slot.staging_img_mem = VK_NULL_HANDLE;
         }
-        staging_img_w   = 0;
-        staging_img_h   = 0;
-        staging_img_fmt = VK_FORMAT_UNDEFINED;
+        slot.staging_w       = 0;
+        slot.staging_h       = 0;
+        slot.staging_img_fmt = VK_FORMAT_UNDEFINED;
 
-        if (shm_mapped && shm_mem != VK_NULL_HANDLE) {
-            vkUnmapMemory(device, shm_mem);
-            shm_mapped = nullptr;
+        if (slot.shm_mapped && slot.shm_mem != VK_NULL_HANDLE) {
+            vkUnmapMemory(device, slot.shm_mem);
+            slot.shm_mapped = nullptr;
         }
-        if (shm_buf != VK_NULL_HANDLE) {
-            vkDestroyBuffer(device, shm_buf, nullptr);
-            shm_buf = VK_NULL_HANDLE;
+        if (slot.shm_buf != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device, slot.shm_buf, nullptr);
+            slot.shm_buf = VK_NULL_HANDLE;
         }
-        if (shm_mem != VK_NULL_HANDLE) {
-            vkFreeMemory(device, shm_mem, nullptr);
-            shm_mem = VK_NULL_HANDLE;
+        if (slot.shm_mem != VK_NULL_HANDLE) {
+            vkFreeMemory(device, slot.shm_mem, nullptr);
+            slot.shm_mem = VK_NULL_HANDLE;
         }
-        shm_buf_size = 0;
+        slot.shm_size = 0;
     }
 
     void destroy_swapchain_only() {
         if (device != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(device);
+            for (auto& sem : render_finished_per_image) {
+                if (sem != VK_NULL_HANDLE) {
+                    vkDestroySemaphore(device, sem, nullptr);
+                }
+            }
+            render_finished_per_image.clear();
             if (swapchain != VK_NULL_HANDLE) {
                 vkDestroySwapchainKHR(device, swapchain, nullptr);
                 swapchain = VK_NULL_HANDLE;
@@ -540,6 +623,7 @@ struct ZeroCopyVulkanPresenter {
         }
         swap_images.clear();
         swap_extent = {0, 0};
+        swapchain_dirty.store(false, std::memory_order_release);
     }
 
     void destroy_window_surface() {
@@ -553,12 +637,11 @@ struct ZeroCopyVulkanPresenter {
 
     void shutdown() {
         destroy_window_surface();
-        destroy_staging_resources();
         if (device != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(device);
             for (auto& s : slots) {
+                destroy_slot_staging(s);
                 if (s.image_available != VK_NULL_HANDLE) vkDestroySemaphore(device, s.image_available, nullptr);
-                if (s.render_finished != VK_NULL_HANDLE) vkDestroySemaphore(device, s.render_finished, nullptr);
                 if (s.acquire_sem != VK_NULL_HANDLE) vkDestroySemaphore(device, s.acquire_sem, nullptr);
                 if (s.release_sem != VK_NULL_HANDLE) vkDestroySemaphore(device, s.release_sem, nullptr);
                 if (s.in_flight_fence != VK_NULL_HANDLE) vkDestroyFence(device, s.in_flight_fence, nullptr);
@@ -594,6 +677,9 @@ struct ZeroCopyVulkanPresenter {
                 return false;
             }
         }
+        if (swapchain != VK_NULL_HANDLE && swapchain_dirty.exchange(false, std::memory_order_acq_rel)) {
+            destroy_swapchain_only();
+        }
         if (swapchain != VK_NULL_HANDLE) {
             return true;
         }
@@ -615,6 +701,11 @@ struct ZeroCopyVulkanPresenter {
             const int32_t h = ANativeWindow_getHeight(window);
             extent.width    = w > 0 ? static_cast<uint32_t>(w) : 1080U;
             extent.height   = h > 0 ? static_cast<uint32_t>(h) : 2412U;
+        }
+        extent.width  = std::clamp(extent.width, caps.minImageExtent.width, caps.maxImageExtent.width);
+        extent.height = std::clamp(extent.height, caps.minImageExtent.height, caps.maxImageExtent.height);
+        if (extent.width == 0 || extent.height == 0) {
+            return false;
         }
 
         uint32_t fmt_count = 0;
@@ -653,6 +744,11 @@ struct ZeroCopyVulkanPresenter {
             comp_alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
         }
 
+        const VkSurfaceTransformFlagBitsKHR pre_transform =
+            (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+                ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+                : caps.currentTransform;
+
         VkSwapchainCreateInfoKHR swci{};
         swci.sType                 = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
         swci.surface               = surface;
@@ -663,7 +759,7 @@ struct ZeroCopyVulkanPresenter {
         swci.imageArrayLayers      = 1;
         swci.imageUsage            = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         swci.imageSharingMode      = VK_SHARING_MODE_EXCLUSIVE;
-        swci.preTransform          = caps.currentTransform;
+        swci.preTransform          = pre_transform;
         swci.compositeAlpha        = comp_alpha;
         swci.presentMode           = chosen_pm;
         swci.clipped               = VK_TRUE;
@@ -678,8 +774,20 @@ struct ZeroCopyVulkanPresenter {
         vkGetSwapchainImagesKHR(device, swapchain, &actual_imgs, nullptr);
         swap_images.resize(actual_imgs);
         vkGetSwapchainImagesKHR(device, swapchain, &actual_imgs, swap_images.data());
+
+        render_finished_per_image.resize(actual_imgs, VK_NULL_HANDLE);
+        VkSemaphoreCreateInfo sci{};
+        sci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        for (uint32_t i = 0; i < actual_imgs; ++i) {
+            if (vkCreateSemaphore(device, &sci, nullptr, &render_finished_per_image[i]) != VK_SUCCESS) {
+                destroy_swapchain_only();
+                return false;
+            }
+        }
+
         swap_extent = extent;
         swap_format = chosen_fmt.format;
+        swapchain_dirty.store(false, std::memory_order_release);
 
         __android_log_print(
             ANDROID_LOG_INFO,
@@ -693,20 +801,23 @@ struct ZeroCopyVulkanPresenter {
         return true;
     }
 
-    bool ensure_staging_image(uint32_t width, uint32_t height, VkFormat fmt) {
-        if (staging_img != VK_NULL_HANDLE && staging_img_w == width && staging_img_h == height &&
-            staging_img_fmt == fmt) {
+    bool ensure_staging_image(FrameSlot& slot, uint32_t width, uint32_t height, VkFormat fmt) {
+        if (slot.staging_img != VK_NULL_HANDLE && slot.staging_w == width && slot.staging_h == height &&
+            slot.staging_img_fmt == fmt) {
             return true;
         }
-        vkDeviceWaitIdle(device);
-        if (staging_img != VK_NULL_HANDLE) {
-            vkDestroyImage(device, staging_img, nullptr);
-            staging_img = VK_NULL_HANDLE;
+        if (slot.staging_img != VK_NULL_HANDLE) {
+            vkDestroyImage(device, slot.staging_img, nullptr);
+            slot.staging_img = VK_NULL_HANDLE;
         }
-        if (staging_img_mem != VK_NULL_HANDLE) {
-            vkFreeMemory(device, staging_img_mem, nullptr);
-            staging_img_mem = VK_NULL_HANDLE;
+        if (slot.staging_img_mem != VK_NULL_HANDLE) {
+            vkFreeMemory(device, slot.staging_img_mem, nullptr);
+            slot.staging_img_mem = VK_NULL_HANDLE;
         }
+        slot.staging_w       = 0;
+        slot.staging_h       = 0;
+        slot.staging_img_fmt = VK_FORMAT_UNDEFINED;
+
         VkImageCreateInfo ici{};
         ici.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         ici.imageType     = VK_IMAGE_TYPE_2D;
@@ -719,83 +830,82 @@ struct ZeroCopyVulkanPresenter {
         ici.usage         = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         ici.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
         ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        if (vkCreateImage(device, &ici, nullptr, &staging_img) != VK_SUCCESS) {
+        if (vkCreateImage(device, &ici, nullptr, &slot.staging_img) != VK_SUCCESS) {
             return false;
         }
         VkMemoryRequirements req{};
-        vkGetImageMemoryRequirements(device, staging_img, &req);
+        vkGetImageMemoryRequirements(device, slot.staging_img, &req);
         const int32_t mem_idx = find_memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (mem_idx < 0) {
-            vkDestroyImage(device, staging_img, nullptr);
-            staging_img = VK_NULL_HANDLE;
+            vkDestroyImage(device, slot.staging_img, nullptr);
+            slot.staging_img = VK_NULL_HANDLE;
             return false;
         }
         VkMemoryAllocateInfo mai{};
         mai.sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         mai.allocationSize  = req.size;
         mai.memoryTypeIndex = static_cast<uint32_t>(mem_idx);
-        if (vkAllocateMemory(device, &mai, nullptr, &staging_img_mem) != VK_SUCCESS ||
-            vkBindImageMemory(device, staging_img, staging_img_mem, 0) != VK_SUCCESS) {
-            vkDestroyImage(device, staging_img, nullptr);
-            if (staging_img_mem != VK_NULL_HANDLE) vkFreeMemory(device, staging_img_mem, nullptr);
-            staging_img     = VK_NULL_HANDLE;
-            staging_img_mem = VK_NULL_HANDLE;
+        if (vkAllocateMemory(device, &mai, nullptr, &slot.staging_img_mem) != VK_SUCCESS ||
+            vkBindImageMemory(device, slot.staging_img, slot.staging_img_mem, 0) != VK_SUCCESS) {
+            vkDestroyImage(device, slot.staging_img, nullptr);
+            if (slot.staging_img_mem != VK_NULL_HANDLE) vkFreeMemory(device, slot.staging_img_mem, nullptr);
+            slot.staging_img     = VK_NULL_HANDLE;
+            slot.staging_img_mem = VK_NULL_HANDLE;
             return false;
         }
-        staging_img_w   = width;
-        staging_img_h   = height;
-        staging_img_fmt = fmt;
+        slot.staging_w       = width;
+        slot.staging_h       = height;
+        slot.staging_img_fmt = fmt;
         return true;
     }
 
-    bool ensure_shm_buffer(size_t required_bytes) {
-        if (shm_buf != VK_NULL_HANDLE && shm_buf_size >= required_bytes) {
+    bool ensure_shm_buffer(FrameSlot& slot, size_t required_bytes) {
+        if (slot.shm_buf != VK_NULL_HANDLE && slot.shm_size >= required_bytes) {
             return true;
         }
-        vkDeviceWaitIdle(device);
-        if (shm_mapped && shm_mem != VK_NULL_HANDLE) {
-            vkUnmapMemory(device, shm_mem);
-            shm_mapped = nullptr;
+        if (slot.shm_mapped && slot.shm_mem != VK_NULL_HANDLE) {
+            vkUnmapMemory(device, slot.shm_mem);
+            slot.shm_mapped = nullptr;
         }
-        if (shm_buf != VK_NULL_HANDLE) {
-            vkDestroyBuffer(device, shm_buf, nullptr);
-            shm_buf = VK_NULL_HANDLE;
+        if (slot.shm_buf != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device, slot.shm_buf, nullptr);
+            slot.shm_buf = VK_NULL_HANDLE;
         }
-        if (shm_mem != VK_NULL_HANDLE) {
-            vkFreeMemory(device, shm_mem, nullptr);
-            shm_mem = VK_NULL_HANDLE;
+        if (slot.shm_mem != VK_NULL_HANDLE) {
+            vkFreeMemory(device, slot.shm_mem, nullptr);
+            slot.shm_mem = VK_NULL_HANDLE;
         }
-        shm_buf_size = 0;
+        slot.shm_size = 0;
 
         VkBufferCreateInfo bci{};
         bci.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bci.size        = required_bytes;
         bci.usage       = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (vkCreateBuffer(device, &bci, nullptr, &shm_buf) != VK_SUCCESS) {
+        if (vkCreateBuffer(device, &bci, nullptr, &slot.shm_buf) != VK_SUCCESS) {
             return false;
         }
         VkMemoryRequirements req{};
-        vkGetBufferMemoryRequirements(device, shm_buf, &req);
+        vkGetBufferMemoryRequirements(device, slot.shm_buf, &req);
         const int32_t mem_idx = find_memory_type(
             req.memoryTypeBits,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         if (mem_idx < 0) {
-            vkDestroyBuffer(device, shm_buf, nullptr);
-            shm_buf = VK_NULL_HANDLE;
+            vkDestroyBuffer(device, slot.shm_buf, nullptr);
+            slot.shm_buf = VK_NULL_HANDLE;
             return false;
         }
         VkMemoryAllocateInfo mai{};
         mai.sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         mai.allocationSize  = req.size;
         mai.memoryTypeIndex = static_cast<uint32_t>(mem_idx);
-        if (vkAllocateMemory(device, &mai, nullptr, &shm_mem) != VK_SUCCESS ||
-            vkBindBufferMemory(device, shm_buf, shm_mem, 0) != VK_SUCCESS ||
-            vkMapMemory(device, shm_mem, 0, required_bytes, 0, &shm_mapped) != VK_SUCCESS) {
-            destroy_staging_resources();
+        if (vkAllocateMemory(device, &mai, nullptr, &slot.shm_mem) != VK_SUCCESS ||
+            vkBindBufferMemory(device, slot.shm_buf, slot.shm_mem, 0) != VK_SUCCESS ||
+            vkMapMemory(device, slot.shm_mem, 0, required_bytes, 0, &slot.shm_mapped) != VK_SUCCESS) {
+            destroy_slot_staging(slot);
             return false;
         }
-        shm_buf_size = required_bytes;
+        slot.shm_size = required_bytes;
         return true;
     }
 
@@ -978,12 +1088,19 @@ struct ZeroCopyVulkanPresenter {
         }
 
         if (dmabuf_cache.size() >= kMaxDmabufCache) {
-            vkDeviceWaitIdle(device);
+            reap_retired_dmabufs();
             auto oldest = std::min_element(
                 dmabuf_cache.begin(),
                 dmabuf_cache.end(),
                 [](const CachedDmabuf& a, const CachedDmabuf& b) { return a.last_used < b.last_used; });
-            destroy_dmabuf_entry(*oldest);
+            if (oldest->last_submit_seq <= completed_submit_seq) {
+                destroy_dmabuf_entry(*oldest);
+            } else {
+                retired_dmabufs.push_back(*oldest);
+                if (retired_dmabufs.size() > kMaxDmabufCache * 2) {
+                    wait_all_in_flight_fences();
+                }
+            }
             *oldest = entry;
             return &(*oldest);
         }
@@ -994,17 +1111,16 @@ struct ZeroCopyVulkanPresenter {
 
     bool submit_and_present(
         ANativeWindow*                                      window,
+        FrameSlot&                                          slot,
         int                                                 acquire_fence_fd,
         int*                                                out_release_fence_fd,
         const std::function<void(VkCommandBuffer, VkImage)>& record_copy) {
         if (!ensure_swapchain(window)) {
             return false;
         }
-
-        FrameSlot& slot = slots[slot_idx];
-        slot_idx        = (slot_idx + 1) % kMaxInFlight;
-
-        vkWaitForFences(device, 1, &slot.in_flight_fence, VK_TRUE, UINT64_MAX);
+        if (!wait_slot_fence(slot)) {
+            return false;
+        }
 
         uint32_t img_idx = 0;
         VkResult acq     = vkAcquireNextImageKHR(
@@ -1020,8 +1136,11 @@ struct ZeroCopyVulkanPresenter {
         if (acq != VK_SUCCESS && acq != VK_SUBOPTIMAL_KHR) {
             return false;
         }
+        if (img_idx >= swap_images.size() || img_idx >= render_finished_per_image.size()) {
+            return false;
+        }
+        const bool acq_suboptimal = (acq == VK_SUBOPTIMAL_KHR);
 
-        vkResetFences(device, 1, &slot.in_flight_fence);
         vkResetCommandBuffer(slot.cmd, 0);
 
         VkCommandBufferBeginInfo bi{};
@@ -1108,7 +1227,8 @@ struct ZeroCopyVulkanPresenter {
         const bool want_rel_sem =
             out_release_fence_fd != nullptr && has_ext_sem_fd && pfn_get_sem_fd != nullptr &&
             slot.release_sem != VK_NULL_HANDLE;
-        VkSemaphore signal_sems[2] = {slot.render_finished, slot.release_sem};
+        VkSemaphore render_finished = render_finished_per_image[img_idx];
+        VkSemaphore signal_sems[2]  = {render_finished, slot.release_sem};
 
         VkSubmitInfo si{};
         si.sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -1120,10 +1240,22 @@ struct ZeroCopyVulkanPresenter {
         si.signalSemaphoreCount = want_rel_sem ? 2U : 1U;
         si.pSignalSemaphores    = signal_sems;
 
+        if (slot.fence_needs_reset) {
+            if (vkResetFences(device, 1, &slot.in_flight_fence) != VK_SUCCESS) {
+                mark_swapchain_dirty();
+                return false;
+            }
+            slot.fence_needs_reset = false;
+        }
+
         if (vkQueueSubmit(queue, 1, &si, slot.in_flight_fence) != VK_SUCCESS) {
+            mark_swapchain_dirty();
+            destroy_swapchain_only();
             return false;
         }
         slot.fence_submitted = true;
+        slot.submit_seq      = ++submit_seq;
+        slot_idx             = (slot_idx + 1) % kMaxInFlight;
 
         if (want_rel_sem) {
             VkSemaphoreGetFdInfoKHR sgfi{};
@@ -1133,19 +1265,32 @@ struct ZeroCopyVulkanPresenter {
             int rel_fd      = -1;
             if (pfn_get_sem_fd(device, &sgfi, &rel_fd) == VK_SUCCESS) {
                 *out_release_fence_fd = rel_fd;
+            } else {
+                // Failed SYNC_FD export may leave slot.release_sem in a signaled/unconsumed state;
+                // wait for this submission's fence, then recreate the exportable semaphore.
+                (void)wait_slot_fence(slot);
+                vkDestroySemaphore(device, slot.release_sem, nullptr);
+                slot.release_sem = VK_NULL_HANDLE;
+                VkExportSemaphoreCreateInfo esci{};
+                esci.sType       = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO;
+                esci.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+                VkSemaphoreCreateInfo rel_sci{};
+                rel_sci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+                rel_sci.pNext = &esci;
+                (void)vkCreateSemaphore(device, &rel_sci, nullptr, &slot.release_sem);
             }
         }
 
         VkPresentInfoKHR pi{};
         pi.sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         pi.waitSemaphoreCount = 1;
-        pi.pWaitSemaphores    = &slot.render_finished;
+        pi.pWaitSemaphores    = &render_finished;
         pi.swapchainCount     = 1;
         pi.pSwapchains        = &swapchain;
         pi.pImageIndices      = &img_idx;
 
         VkResult pres = vkQueuePresentKHR(queue, &pi);
-        if (pres == VK_ERROR_OUT_OF_DATE_KHR) {
+        if (pres == VK_ERROR_OUT_OF_DATE_KHR || pres == VK_SUBOPTIMAL_KHR || acq_suboptimal) {
             destroy_swapchain_only();
         }
         return pres == VK_SUCCESS || pres == VK_SUBOPTIMAL_KHR || pres == VK_ERROR_OUT_OF_DATE_KHR;
@@ -1163,6 +1308,11 @@ struct ZeroCopyVulkanPresenter {
         if (!ensure_swapchain(window)) {
             return false;
         }
+        FrameSlot& slot = slots[slot_idx];
+        if (!wait_slot_fence(slot)) {
+            return false;
+        }
+
         bool          cache_hit = false;
         CachedDmabuf* entry     = get_or_import_dmabuf(desc, &cache_hit);
         if (!entry) {
@@ -1170,7 +1320,7 @@ struct ZeroCopyVulkanPresenter {
         }
 
         if (!entry->is_image) {
-            if (!ensure_staging_image(desc.width, desc.height, entry->vk_format)) {
+            if (!ensure_staging_image(slot, desc.width, desc.height, entry->vk_format)) {
                 return false;
             }
         }
@@ -1199,9 +1349,10 @@ struct ZeroCopyVulkanPresenter {
 
         const bool ok = submit_and_present(
             window,
+            slot,
             eff_acq_fd,
             out_release_fence_fd,
-            [this, entry, &desc](VkCommandBuffer cmd, VkImage dst_swap) {
+            [this, &slot, entry, &desc](VkCommandBuffer cmd, VkImage dst_swap) {
                 VkImageSubresourceRange rng{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
                 if (entry->is_image) {
                     // Acquire external DMA-BUF ownership so Adreno invalidates UCHE/L2 cache lines
@@ -1269,12 +1420,22 @@ struct ZeroCopyVulkanPresenter {
                         1,
                         &src_rel);
                 } else {
+                    VkBufferMemoryBarrier buf_acq{};
+                    buf_acq.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                    buf_acq.srcAccessMask       = 0;
+                    buf_acq.dstAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+                    buf_acq.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+                    buf_acq.dstQueueFamilyIndex = queue_family;
+                    buf_acq.buffer              = entry->buffer;
+                    buf_acq.offset              = 0;
+                    buf_acq.size                = VK_WHOLE_SIZE;
+
                     VkImageMemoryBarrier stg_dst{};
                     stg_dst.sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
                     stg_dst.oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED;
                     stg_dst.newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
                     stg_dst.dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT;
-                    stg_dst.image            = staging_img;
+                    stg_dst.image            = slot.staging_img;
                     stg_dst.subresourceRange = rng;
                     vkCmdPipelineBarrier(
                         cmd,
@@ -1283,8 +1444,8 @@ struct ZeroCopyVulkanPresenter {
                         0,
                         0,
                         nullptr,
-                        0,
-                        nullptr,
+                        1,
+                        &buf_acq,
                         1,
                         &stg_dst);
 
@@ -1294,7 +1455,28 @@ struct ZeroCopyVulkanPresenter {
                     reg.bufferImageHeight = desc.height;
                     reg.imageSubresource  = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
                     reg.imageExtent       = {desc.width, desc.height, 1};
-                    vkCmdCopyBufferToImage(cmd, entry->buffer, staging_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+                    vkCmdCopyBufferToImage(cmd, entry->buffer, slot.staging_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+
+                    VkBufferMemoryBarrier buf_rel{};
+                    buf_rel.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                    buf_rel.srcAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+                    buf_rel.dstAccessMask       = 0;
+                    buf_rel.srcQueueFamilyIndex = queue_family;
+                    buf_rel.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+                    buf_rel.buffer              = entry->buffer;
+                    buf_rel.offset              = 0;
+                    buf_rel.size                = VK_WHOLE_SIZE;
+                    vkCmdPipelineBarrier(
+                        cmd,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                        0,
+                        0,
+                        nullptr,
+                        1,
+                        &buf_rel,
+                        0,
+                        nullptr);
 
                     VkImageMemoryBarrier stg_src{};
                     stg_src.sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1302,7 +1484,7 @@ struct ZeroCopyVulkanPresenter {
                     stg_src.newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
                     stg_src.srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT;
                     stg_src.dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT;
-                    stg_src.image            = staging_img;
+                    stg_src.image            = slot.staging_img;
                     stg_src.subresourceRange = rng;
                     vkCmdPipelineBarrier(
                         cmd,
@@ -1325,7 +1507,7 @@ struct ZeroCopyVulkanPresenter {
                     blit.dstOffsets[1]  = {static_cast<int32_t>(swap_extent.width), static_cast<int32_t>(swap_extent.height), 1};
                     vkCmdBlitImage(
                         cmd,
-                        staging_img,
+                        slot.staging_img,
                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                         dst_swap,
                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -1339,6 +1521,7 @@ struct ZeroCopyVulkanPresenter {
             close(owned_acq_fd);
         }
         if (ok) {
+            entry->last_submit_seq = slot.submit_seq;
             const uint32_t elapsed = static_cast<uint32_t>(steady_now_us() - t0);
             telemetry.record(entry->is_image ? "vk_dmabuf_zerocopy" : "vk_dmabuf_buf_zerocopy", elapsed, cache_hit);
         }
@@ -1353,22 +1536,40 @@ struct ZeroCopyVulkanPresenter {
         if (out_release_fence_fd) {
             *out_release_fence_fd = -1;
         }
-        if (!window || !shm.data || shm.width == 0 || shm.height == 0 || !ensure_swapchain(window)) {
+        if (!window || !shm.data || shm.width == 0 || shm.height == 0 || shm.width > (UINT32_MAX / 4U)) {
             return false;
         }
-        const uint64_t t0           = steady_now_us();
         const uint32_t tight_stride = shm.width * 4U;
-        const size_t   total_bytes  = static_cast<size_t>(tight_stride) * shm.height;
-        const VkFormat src_fmt      = shm_to_vk_format(shm.format);
-        if (!ensure_shm_buffer(total_bytes) || !ensure_staging_image(shm.width, shm.height, src_fmt)) {
+        if (shm.stride < tight_stride) {
+            return false;
+        }
+        const uint64_t total_bytes_u64 = static_cast<uint64_t>(tight_stride) * static_cast<uint64_t>(shm.height);
+        const uint64_t src_bytes_u64   = static_cast<uint64_t>(shm.stride) * static_cast<uint64_t>(shm.height);
+        if (total_bytes_u64 == 0 || total_bytes_u64 > SIZE_MAX || src_bytes_u64 > SIZE_MAX ||
+            total_bytes_u64 / shm.height != tight_stride || src_bytes_u64 / shm.height != shm.stride) {
+            return false;
+        }
+        if (!ensure_swapchain(window)) {
+            return false;
+        }
+        FrameSlot& slot = slots[slot_idx];
+        if (!wait_slot_fence(slot)) {
             return false;
         }
 
-        // Zero CPU swizzle: copy raw rows into Vulkan staging buffer; Adreno 730 blit does BGRA->RGBA in hardware!
+        const uint64_t t0          = steady_now_us();
+        const size_t   total_bytes = static_cast<size_t>(total_bytes_u64);
+        const VkFormat src_fmt     = shm_to_vk_format(shm.format);
+        if (!ensure_shm_buffer(slot, total_bytes) || !ensure_staging_image(slot, shm.width, shm.height, src_fmt)) {
+            return false;
+        }
+
+        // Zero CPU swizzle: copy raw rows into this slot's Vulkan staging buffer after its fence has completed;
+        // Adreno 730 blit does BGRA->RGBA in hardware.
         if (shm.stride == tight_stride) {
-            std::memcpy(shm_mapped, shm.data, total_bytes);
+            std::memcpy(slot.shm_mapped, shm.data, total_bytes);
         } else {
-            auto*       dst = static_cast<uint8_t*>(shm_mapped);
+            auto*       dst = static_cast<uint8_t*>(slot.shm_mapped);
             const auto* src = static_cast<const uint8_t*>(shm.data);
             for (uint32_t y = 0; y < shm.height; ++y) {
                 std::memcpy(dst + static_cast<size_t>(y) * tight_stride, src + static_cast<size_t>(y) * shm.stride, tight_stride);
@@ -1377,16 +1578,17 @@ struct ZeroCopyVulkanPresenter {
 
         const bool ok = submit_and_present(
             window,
+            slot,
             acquire_fence_fd,
             out_release_fence_fd,
-            [this, &shm](VkCommandBuffer cmd, VkImage dst_swap) {
+            [this, &slot, &shm](VkCommandBuffer cmd, VkImage dst_swap) {
                 VkImageSubresourceRange rng{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
                 VkImageMemoryBarrier stg_dst{};
                 stg_dst.sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
                 stg_dst.oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED;
                 stg_dst.newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
                 stg_dst.dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT;
-                stg_dst.image            = staging_img;
+                stg_dst.image            = slot.staging_img;
                 stg_dst.subresourceRange = rng;
                 vkCmdPipelineBarrier(
                     cmd,
@@ -1403,7 +1605,7 @@ struct ZeroCopyVulkanPresenter {
                 VkBufferImageCopy reg{};
                 reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
                 reg.imageExtent      = {shm.width, shm.height, 1};
-                vkCmdCopyBufferToImage(cmd, shm_buf, staging_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+                vkCmdCopyBufferToImage(cmd, slot.shm_buf, slot.staging_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
 
                 VkImageMemoryBarrier stg_src{};
                 stg_src.sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1411,7 +1613,7 @@ struct ZeroCopyVulkanPresenter {
                 stg_src.newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
                 stg_src.srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT;
                 stg_src.dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT;
-                stg_src.image            = staging_img;
+                stg_src.image            = slot.staging_img;
                 stg_src.subresourceRange = rng;
                 vkCmdPipelineBarrier(
                     cmd,
@@ -1434,7 +1636,7 @@ struct ZeroCopyVulkanPresenter {
                 blit.dstOffsets[1]  = {static_cast<int32_t>(swap_extent.width), static_cast<int32_t>(swap_extent.height), 1};
                 vkCmdBlitImage(
                     cmd,
-                    staging_img,
+                    slot.staging_img,
                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     dst_swap,
                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -1703,9 +1905,13 @@ struct UnifiedEglPresenter {
 
     bool present_shm(ANativeWindow* window, const ShmDescriptor& shm, int /*acquire_fence_fd*/, int* out_release_fence_fd) {
         if (out_release_fence_fd) *out_release_fence_fd = -1;
-        if (!window || !shm.data || shm.width == 0 || shm.height == 0 || !ensure_window_surface(window) || shm_program == 0) return false;
+        if (!window || !shm.data || shm.width == 0 || shm.height == 0 || shm.width > (UINT32_MAX / 4U)) return false;
         const uint32_t tight_stride = shm.width * 4U;
-        const size_t   total_bytes  = static_cast<size_t>(tight_stride) * shm.height;
+        if (shm.stride < tight_stride) return false;
+        const uint64_t total_bytes_u64 = static_cast<uint64_t>(tight_stride) * static_cast<uint64_t>(shm.height);
+        if (total_bytes_u64 == 0 || total_bytes_u64 > SIZE_MAX || total_bytes_u64 / shm.height != tight_stride) return false;
+        if (!ensure_window_surface(window) || shm_program == 0) return false;
+        const size_t total_bytes = static_cast<size_t>(total_bytes_u64);
         if (shm_rgba_staging.size() < total_bytes) shm_rgba_staging.resize(total_bytes);
         convert_shm_image_to_rgba8888(shm_rgba_staging.data(), tight_stride, static_cast<const uint8_t*>(shm.data), shm.stride, shm.width, shm.height, shm.format);
         if (!eglMakeCurrent(display, surface, surface, context)) return false;
@@ -1747,7 +1953,10 @@ class AndroidPresentationBackend final : public IPresentationBackend {
 
     void set_native_window(ANativeWindow* window) {
         std::lock_guard<std::mutex> lock(window_mutex_);
-        applied_frame_rate_ = 0.0f;
+        if (window != nullptr && window == window_) {
+            vk_.mark_swapchain_dirty();
+            return;
+        }
         vk_.destroy_window_surface();
         egl_.destroy_window_surface();
         if (window_) {
@@ -1760,21 +1969,43 @@ class AndroidPresentationBackend final : public IPresentationBackend {
         }
     }
 
+    void on_dmabuf_destroyed(const DmabufDescriptor& desc) override {
+        std::lock_guard<std::mutex> lock(window_mutex_);
+        vk_.evict_dmabuf(desc);
+    }
+
     bool validate_dmabuf(const DmabufDescriptor& desc) override {
-        if (desc.width == 0 || desc.height == 0 || desc.num_planes == 0 || desc.num_planes > 4) {
+        if (desc.width == 0 || desc.height == 0 || desc.num_planes != 1) {
             return false;
         }
         if (!is_supported_drm_format(desc.format)) {
             return false;
         }
-        for (uint32_t i = 0; i < desc.num_planes; ++i) {
-            if (desc.planes[i].fd < 0) {
-                return false;
-            }
-            struct stat st {};
-            if (fstat(desc.planes[i].fd, &st) != 0) {
-                return false;
-            }
+        const auto& plane = desc.planes[0];
+        if (plane.fd < 0) {
+            return false;
+        }
+        if (plane.modifier != DRM_FORMAT_MOD_LINEAR && plane.modifier != DRM_FORMAT_MOD_INVALID) {
+            return false;
+        }
+        const uint64_t min_stride = static_cast<uint64_t>(desc.width) * 4ULL;
+        if (static_cast<uint64_t>(plane.stride) < min_stride) {
+            return false;
+        }
+        struct stat st {};
+        if (fstat(plane.fd, &st) != 0) {
+            return false;
+        }
+        const uint64_t plane_bytes = static_cast<uint64_t>(plane.stride) * static_cast<uint64_t>(desc.height);
+        if (desc.height > 0 && plane_bytes / desc.height != plane.stride) {
+            return false;
+        }
+        const uint64_t required = static_cast<uint64_t>(plane.offset) + plane_bytes;
+        if (required < plane_bytes) {
+            return false;
+        }
+        if (st.st_size <= 0 || static_cast<uint64_t>(st.st_size) < required) {
+            return false;
         }
         return true;
     }
@@ -1789,16 +2020,6 @@ class AndroidPresentationBackend final : public IPresentationBackend {
             return false;
         }
 
-        const float target_hz = static_cast<float>(refresh_mhz_) / 1000.0f;
-#if __ANDROID_API__ >= 30
-        if (target_hz > 0.0f && target_hz != applied_frame_rate_) {
-            ANativeWindow_setFrameRate(
-                window_,
-                target_hz,
-                ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
-            applied_frame_rate_ = target_hz;
-        }
-#endif
         if (req.acquire_fence_fd >= 0) {
             fences_validated_.fetch_add(1, std::memory_order_relaxed);
         }
@@ -1874,7 +2095,6 @@ class AndroidPresentationBackend final : public IPresentationBackend {
     ANativeWindow*          window_             = nullptr;
     ZeroCopyVulkanPresenter vk_;
     UnifiedEglPresenter     egl_;
-    float                   applied_frame_rate_ = 0.0f;
 
     std::atomic<uint64_t> frames_presented_{0};
     std::atomic<uint64_t> dmabuf_frames_{0};

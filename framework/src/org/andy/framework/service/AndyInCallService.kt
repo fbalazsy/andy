@@ -12,9 +12,11 @@ import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.telecom.VideoProfile
 import android.util.Log
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import org.andy.framework.varlink.TelephonyIdl
 
 /**
@@ -38,17 +40,18 @@ class AndyInCallService : InCallService() {
         @Volatile
         var stateChangeListener: (() -> Unit)? = null
 
-        @Volatile
-        private var pendingDialNumber: String = ""
+        private data class PendingDial(
+            val id: Long,
+            val number: String,
+            val untilElapsedMs: Long,
+        )
 
-        @Volatile
-        private var pendingDialId: Long = 0L
+        private const val MAX_DTMF_DIGITS = 32
+
+        private val pendingDial = AtomicReference<PendingDial?>(null)
 
         private val nextCallId = AtomicLong(1)
         private val callIds = ConcurrentHashMap<Call, Long>()
-
-        @Volatile
-        private var pendingDialUntilElapsedMs: Long = 0L
 
         @Volatile
         private var disconnectCooldownUntilElapsedMs: Long = 0L
@@ -60,16 +63,14 @@ class AndyInCallService : InCallService() {
          */
         fun markPendingOutgoingDial(number: String): TelephonyIdl.Call {
             disconnectCooldownUntilElapsedMs = 0L
-            pendingDialNumber = number
-            pendingDialId = nextCallId.getAndIncrement()
-            pendingDialUntilElapsedMs = SystemClock.elapsedRealtime() + 10_000L
-            return TelephonyIdl.Call(pendingDialId, number, TelephonyIdl.CallDirection.OUTGOING, TelephonyIdl.CallState.DIALING, null)
+            val id = nextCallId.getAndIncrement()
+            val pending = PendingDial(id, number, SystemClock.elapsedRealtime() + 10_000L)
+            pendingDial.set(pending)
+            return TelephonyIdl.Call(id, number, TelephonyIdl.CallDirection.OUTGOING, TelephonyIdl.CallState.DIALING, null)
         }
 
         fun clearPendingOutgoingDial() {
-            pendingDialUntilElapsedMs = 0L
-            pendingDialNumber = ""
-            pendingDialId = 0L
+            pendingDial.set(null)
         }
 
         fun markDisconnectCooldownIfNoLiveCalls() {
@@ -116,8 +117,11 @@ class AndyInCallService : InCallService() {
                     ),
                 )
             }
-            if (out.isEmpty() && SystemClock.elapsedRealtime() < pendingDialUntilElapsedMs) {
-                out.add(TelephonyIdl.Call(pendingDialId, pendingDialNumber, TelephonyIdl.CallDirection.OUTGOING, TelephonyIdl.CallState.DIALING, null))
+            if (out.isEmpty()) {
+                val pending = pendingDial.get()
+                if (pending != null && SystemClock.elapsedRealtime() < pending.untilElapsedMs) {
+                    out.add(TelephonyIdl.Call(pending.id, pending.number, TelephonyIdl.CallDirection.OUTGOING, TelephonyIdl.CallState.DIALING, null))
+                }
             }
             return out
         }
@@ -173,14 +177,20 @@ class AndyInCallService : InCallService() {
 
         /** Plays [digits] on the active call, 140 ms per tone; blocks the calling thread. */
         fun sendDtmf(digits: String): Boolean {
+            val normalized = digits.uppercase(Locale.ROOT)
+            if (normalized.isEmpty() || normalized.length > MAX_DTMF_DIGITS) return false
+            if (!normalized.all { it in '0'..'9' || it == '*' || it == '#' || it in 'A'..'D' }) return false
             val primary = trackedCalls.firstOrNull {
                 @Suppress("DEPRECATION")
                 it.state == Call.STATE_ACTIVE
             } ?: return false
-            for (d in digits) {
-                primary.playDtmfTone(d)
-                Thread.sleep(140L)
-                primary.stopDtmfTone()
+            for (d in normalized) {
+                try {
+                    primary.playDtmfTone(d)
+                    Thread.sleep(140L)
+                } finally {
+                    runCatching { primary.stopDtmfTone() }
+                }
                 Thread.sleep(60L)
             }
             return true
@@ -261,8 +271,8 @@ class AndyInCallService : InCallService() {
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
         val outgoing = call.details?.callDirection == Call.Details.DIRECTION_OUTGOING
-        callIds[call] = if (outgoing && pendingDialId != 0L) pendingDialId else nextCallId.getAndIncrement()
-        clearPendingOutgoingDial()
+        val pending = if (outgoing) pendingDial.getAndSet(null) else null
+        callIds[call] = pending?.id ?: nextCallId.getAndIncrement()
         @Suppress("DEPRECATION")
         if (call.state != Call.STATE_DISCONNECTED && call.state != Call.STATE_DISCONNECTING) {
             disconnectCooldownUntilElapsedMs = 0L

@@ -92,6 +92,7 @@ object MediaCodecBridge {
         val handler = Handler(ht.looper)
         val closed = AtomicBoolean(false)
         var reader: ImageReader? = null
+        var drainThread: Thread? = null
         val outHdr = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
 
         try {
@@ -131,8 +132,12 @@ object MediaCodecBridge {
                                     outHdr.putInt(dmabuf.ahbFormat)
                                     outHdr.putLong(ptsUs)
                                     sock.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor))
-                                    rawOut.write(outHdr.array(), 0, 24)
-                                    rawOut.flush()
+                                    try {
+                                        rawOut.write(outHdr.array(), 0, 24)
+                                        rawOut.flush()
+                                    } finally {
+                                        runCatching { sock.setFileDescriptorsForSend(null) }
+                                    }
                                 }
                             }
                             return@setOnImageAvailableListener
@@ -177,7 +182,7 @@ object MediaCodecBridge {
             Log.i(TAG, "Started HW decode session codec=$resolvedName mime=$mime ${width}x${height} dmabuf=$wantDmabuf")
 
             // Output drain thread releases decoded buffers to ImageReader.surface (render=true)
-            val drainThread = Thread({
+            val drainer = Thread({
                 val info = MediaCodec.BufferInfo()
                 while (!closed.get()) {
                     val outIdx = runCatching { codec.dequeueOutputBuffer(info, 20_000L) }.getOrDefault(-1)
@@ -203,12 +208,14 @@ object MediaCodecBridge {
                     }
                 }
             }, "andy-mediacodec-drain").apply { start() }
+            drainThread = drainer
 
             // Input feeder loop: read 20-byte AMDI packets from Linux client
             val dis = DataInputStream(rawIn)
             val inHdr = ByteArray(20)
             val inHdrBuf = ByteBuffer.wrap(inHdr).order(ByteOrder.LITTLE_ENDIAN)
             var pktScratch = ByteArray(0)
+            var sawEos = false
             while (!closed.get()) {
                 try {
                     dis.readFully(inHdr)
@@ -233,24 +240,49 @@ object MediaCodecBridge {
                     val inIdx = runCatching { codec.dequeueInputBuffer(20_000L) }.getOrDefault(-1)
                     if (inIdx >= 0) {
                         val ib = codec.getInputBuffer(inIdx)
-                        if (ib != null && len > 0) {
+                        if (len > 0) {
+                            if (ib == null) {
+                                Log.w(TAG, "Null MediaCodec input buffer for packet len=$len; aborting")
+                                closed.set(true)
+                                break
+                            }
                             ib.clear()
-                            ib.put(pktScratch, 0, len.coerceAtMost(ib.remaining()))
+                            if (len > ib.remaining()) {
+                                Log.w(TAG, "Packet len=$len exceeds MediaCodec input buffer capacity=${ib.remaining()}; rejecting")
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, 0)
+                                closed.set(true)
+                                break
+                            }
+                            ib.put(pktScratch, 0, len)
                         }
                         codec.queueInputBuffer(inIdx, 0, len, ptsUs, flags)
                         queued = true
                     }
                 }
                 if ((flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    sawEos = true
                     break
                 }
             }
 
-            runCatching { drainThread.join(2000L) }
+            if (!sawEos) {
+                closed.set(true)
+            }
+            runCatching { drainer.join(2000L) }
+            if (drainer.isAlive) {
+                closed.set(true)
+                runCatching { drainer.interrupt() }
+                runCatching { drainer.join(500L) }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "MediaCodec decode session ended: ${e.message}")
         } finally {
             closed.set(true)
+            val drainer = drainThread
+            if (drainer != null && drainer.isAlive) {
+                runCatching { drainer.interrupt() }
+                runCatching { drainer.join(500L) }
+            }
             runCatching { codec.stop() }
             runCatching { codec.release() }
             runCatching { reader?.close() }

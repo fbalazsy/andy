@@ -116,35 +116,36 @@ pub const DEV_TMPFS_DATA: &str = "mode=0755,size=16m";
 ///
 /// Configures `fakeroot-tcp` for `makepkg` compatibility without `CONFIG_SYSVIPC`,
 /// plus Mesa shader cache and Wayland/Aquamarine runtime defaults.
-pub fn arch_default_env() -> Vec<(&'static str, &'static str)> {
+pub fn arch_default_env() -> Vec<(&'static str, String)> {
     arch_default_env_for_uid(10500)
 }
 
 /// Build default Arch Linux ARM environment variables with a strict `0700` user-owned
 /// `XDG_RUNTIME_DIR=/run/user/<uid>` (required by Qt6/KDE/Quickshell, GLib, wlroots, and PipeWire).
-pub fn arch_default_env_for_uid(uid: u32) -> Vec<(&'static str, &'static str)> {
-    let xdg_runtime: &'static str = if uid == 10500 {
-        "/run/user/10500"
-    } else {
-        "/run/user/0"
-    };
+pub fn arch_default_env_for_uid(uid: u32) -> Vec<(&'static str, String)> {
     vec![
-        ("PATH", "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin"),
-        ("TERM", "xterm-256color"),
-        ("HOME", "/home/andy"),
-        ("USER", "andy"),
-        ("XDG_RUNTIME_DIR", xdg_runtime),
-        ("ANDY_RUNTIME_DIR", "/run/andy"),
-        ("XDG_SESSION_TYPE", "wayland"),
-        ("WAYLAND_DISPLAY", "wayland-0"),
-        ("WLR_BACKENDS", "wayland"),
-        ("AQ_BACKENDS", "wayland"),
-        ("QT_QPA_PLATFORM", "wayland"),
-        ("MESA_SHADER_CACHE_DIR", "/var/cache/mesa_shader_cache"),
-        ("MAKEPKG_CONF", "/etc/makepkg-andy.conf"),
-        ("FAKEROOT", "/usr/bin/fakeroot-tcp"),
-        ("FAKEROOT_USE_TCP", "1"),
-        ("FAKEROOTDONTTRYCHOWN", "1"),
+        (
+            "PATH",
+            "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin".to_string(),
+        ),
+        ("TERM", "xterm-256color".to_string()),
+        ("HOME", "/home/andy".to_string()),
+        ("USER", "andy".to_string()),
+        ("XDG_RUNTIME_DIR", format!("/run/user/{uid}")),
+        ("ANDY_RUNTIME_DIR", "/run/andy".to_string()),
+        ("XDG_SESSION_TYPE", "wayland".to_string()),
+        ("WAYLAND_DISPLAY", "wayland-0".to_string()),
+        ("WLR_BACKENDS", "wayland".to_string()),
+        ("AQ_BACKENDS", "wayland".to_string()),
+        ("QT_QPA_PLATFORM", "wayland".to_string()),
+        (
+            "MESA_SHADER_CACHE_DIR",
+            "/var/cache/mesa_shader_cache".to_string(),
+        ),
+        ("MAKEPKG_CONF", "/etc/makepkg-andy.conf".to_string()),
+        ("FAKEROOT", "/usr/bin/fakeroot-tcp".to_string()),
+        ("FAKEROOT_USE_TCP", "1".to_string()),
+        ("FAKEROOTDONTTRYCHOWN", "1".to_string()),
     ]
 }
 
@@ -671,9 +672,16 @@ mod tests {
     #[test]
     fn arch_env_enables_fakeroot_tcp_and_mesa_cache() {
         let env = arch_default_env();
-        assert!(env.contains(&("FAKEROOT", "/usr/bin/fakeroot-tcp")));
-        assert!(env.contains(&("FAKEROOT_USE_TCP", "1")));
-        assert!(env.contains(&("MAKEPKG_CONF", "/etc/makepkg-andy.conf")));
-        assert!(env.contains(&("MESA_SHADER_CACHE_DIR", "/var/cache/mesa_shader_cache")));
+        assert!(env.contains(&("FAKEROOT", "/usr/bin/fakeroot-tcp".to_string())));
+        assert!(env.contains(&("FAKEROOT_USE_TCP", "1".to_string())));
+        assert!(env.contains(&("MAKEPKG_CONF", "/etc/makepkg-andy.conf".to_string())));
+        assert!(env.contains(&(
+            "MESA_SHADER_CACHE_DIR",
+            "/var/cache/mesa_shader_cache".to_string()
+        )));
+        assert!(env.contains(&("XDG_RUNTIME_DIR", "/run/user/10500".to_string())));
+
+        let custom_env = arch_default_env_for_uid(10612);
+        assert!(custom_env.contains(&("XDG_RUNTIME_DIR", "/run/user/10612".to_string())));
     }
 }

@@ -657,25 +657,52 @@ fn peer_policy_restricts_methods_by_caller() {
     assert_eq!(run(stranger, "org.varlink.service.GetInfo", json!({})).error_name(), denied);
     assert_eq!(run(stranger, "org.andy.Supervisor.GetStatus", json!({})).error_name(), denied);
 
-    // The session uid reads status but cannot change focus or screen, shut down or bootstrap.
+    // The session uid reads status but cannot change focus, screen, DNS, shut down or bootstrap.
     assert!(run(session, "org.andy.Supervisor.GetStatus", json!({})).is_ok());
     assert_eq!(run(session, "org.andy.Supervisor.SetFocus", json!({ "focused": true })).error_name(), denied);
     assert_eq!(run(session, "org.andy.Supervisor.SetScreen", json!({ "screenOn": false })).error_name(), denied);
+    assert_eq!(
+        run(session, "org.andy.Supervisor.SetDns", json!({ "servers": ["1.1.1.1"], "search": [] })).error_name(),
+        denied
+    );
     assert_eq!(run(session, "org.andy.Supervisor.Shutdown", json!({})).error_name(), denied);
     assert_eq!(run(session, "org.andy.Supervisor.Bootstrap", json!({})).error_name(), denied);
 
-    // A configured Android package changes focus but cannot shut down or bootstrap.
+    // A configured Android package changes focus and DNS but cannot shut down or bootstrap.
     assert!(run(surface, "org.andy.Supervisor.SetFocus", json!({ "focused": true })).is_ok());
+    assert!(run(surface, "org.andy.Supervisor.SetDns", json!({ "servers": ["1.1.1.1"], "search": [] })).is_ok());
     assert_eq!(run(surface, "org.andy.Supervisor.Shutdown", json!({})).error_name(), denied);
     assert_eq!(run(surface, "org.andy.Supervisor.Bootstrap", json!({})).error_name(), denied);
 
-    // Relative programs and `..` components are rejected even for root.
+    // Relative programs, `..` components, and unsafe `spec.name` are rejected even for root.
     let traversal = run(
         root,
         "org.andy.Supervisor.Launch",
         json!({ "spec": { "program": "/usr/bin/../../etc/shadow", "class": "background" } }),
     );
     assert_eq!(traversal.error_name(), Some("org.varlink.service.InvalidParameter"));
+
+    let bad_name = run(
+        root,
+        "org.andy.Supervisor.Launch",
+        json!({ "spec": { "program": "/bin/sleep", "args": ["1"], "class": "background", "name": "../../etc/passwd" } }),
+    );
+    assert_eq!(bad_name.error_name(), Some("org.varlink.service.InvalidParameter"));
+
+    // Symlinked session log is NOT followed (O_NOFOLLOW falls back to /dev/null).
+    let victim = base.join("victim.txt");
+    fs::write(&victim, "untouched\n").unwrap();
+    let log_symlink = base.join("andy-symlink-test.log");
+    std::os::unix::fs::symlink(&victim, &log_symlink).unwrap();
+    let sym_launch = run(
+        root,
+        "org.andy.Supervisor.Launch",
+        json!({ "spec": { "program": "/bin/echo", "args": ["pwned"], "class": "background", "name": "symlink-test" } }),
+    );
+    assert!(sym_launch.is_ok(), "launch with symlink log should fall back to /dev/null");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(run(root, "org.andy.Supervisor.GetStatus", json!({})).is_ok());
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "untouched\n");
 
     // Bootstrap without a tarball reports the searched locations.
     let missing = run(root, "org.andy.Supervisor.Bootstrap", json!({}));

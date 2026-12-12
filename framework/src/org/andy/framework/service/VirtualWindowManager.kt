@@ -42,6 +42,8 @@ import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -424,7 +426,11 @@ object VirtualWindowManager {
         val handler = Handler(handlerThread.looper)
 
         var reader: ImageReader? = null
+        val deferredReaders = ArrayList<ImageReader>()
         var vd: VirtualDisplay? = null
+        var sessionDisplayId: Int? = null
+        var sessionImeNotifier: ((Boolean, Int) -> Unit)? = null
+        var sessionTaskCallback: ((Boolean) -> Unit)? = null
         var vdevRef: Any? = null
         var vTouchRef: VirtualTouchscreen? = null
         var vTouchW = curW
@@ -533,9 +539,12 @@ object VirtualWindowManager {
                                             hdrBuf.putInt(info.stridePixels * 4)
                                             hdrBuf.putInt(drmFmt)
                                             sock.setFileDescriptorsForSend(arrayOf(info.pfd.fileDescriptor))
-                                            rawOut.write(hdrBuf.array(), 0, 20)
-                                            rawOut.flush()
-                                            sock.setFileDescriptorsForSend(null)
+                                            try {
+                                                rawOut.write(hdrBuf.array(), 0, 20)
+                                                rawOut.flush()
+                                            } finally {
+                                                runCatching { sock.setFileDescriptorsForSend(null) }
+                                            }
                                             sent = true
                                         }
                                     }
@@ -751,6 +760,7 @@ object VirtualWindowManager {
             }
             vd = created
             val displayId = created.display.displayId
+            sessionDisplayId = displayId
             if (vdevRef != null) {
                 synchronized(vTouchLock) {
                     vTouchW = curW
@@ -763,7 +773,7 @@ object VirtualWindowManager {
             OrientationTracker.activeInstance?.notifySessionStarted(pkg, initRawOrient)
 
             val imeHdrBuf = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
-            activeImeNotifiers[pkg] = { visible, inputType ->
+            val imeNotifier: (Boolean, Int) -> Unit = { visible, inputType ->
                 if (alive.get()) {
                     val (purpose, hint) = mapInputTypeToWayland(inputType)
                     val serial = imeSerialCounter.incrementAndGet()
@@ -787,6 +797,8 @@ object VirtualWindowManager {
                     }
                 }
             }
+            sessionImeNotifier = imeNotifier
+            activeImeNotifiers[pkg] = imeNotifier
 
             // Send handshake ACK (advertising `/run/andy/vd-<pkg>.shm` zero-copy `wl_shm_pool` backing file)
             val _unusedSock = sock
@@ -849,12 +861,14 @@ object VirtualWindowManager {
                     }
                 }
             }
-            activeTaskCallbacks[pkg] = { removed ->
+            val taskCallback: (Boolean) -> Unit = { removed ->
                 if (alive.get()) {
                     handler.removeCallbacks(livenessChecker)
                     handler.postDelayed(livenessChecker, if (removed) 150L else 50L)
                 }
             }
+            sessionTaskCallback = taskCallback
+            activeTaskCallbacks[pkg] = taskCallback
 
             val din = DataInputStream(rawIn)
             val pkt = ByteArray(24)
@@ -881,8 +895,27 @@ object VirtualWindowManager {
                 when (kind) {
                     KIND_ACK_FRAME -> {
                         if (b == -1 && useDmabuf.compareAndSet(true, false)) {
-                            Log.i(TAG, "Client reported DMA-BUF fd unavailable for $pkg; falling back cleanly to wl_shm")
-                            releaseRetainedDmabuf(0)
+                            Log.i(TAG, "Client reported DMA-BUF fd unavailable for $pkg; falling back cleanly to CPU-readable ImageReader")
+                            val targetW = curW
+                            val targetH = curH
+                            handler.post {
+                                if (!alive.get()) return@post
+                                releaseRetainedDmabuf(0)
+                                val oldReader = reader
+                                val cpuReader = ImageReader.newInstance(targetW, targetH, PixelFormat.RGBA_8888, 3).apply {
+                                    setOnImageAvailableListener({ r -> drainLatestImage(r) }, handler)
+                                }
+                                reader = cpuReader
+                                runCatching { vd?.surface = cpuReader.surface }
+                                if (oldReader != null) {
+                                    deferredReaders.add(oldReader)
+                                    handler.postDelayed({
+                                        if (deferredReaders.remove(oldReader)) {
+                                            runCatching { oldReader.close() }
+                                        }
+                                    }, 200L)
+                                }
+                            }
                         } else {
                             releaseRetainedDmabuf(1)
                         }
@@ -1003,9 +1036,12 @@ object VirtualWindowManager {
                                 // resized display, and sendVirtualTouch() scales (x,y) accordingly.
                                 // Defer old ImageReader close so SurfaceFlinger finishes switching buffers cleanly.
                                 if (oldReader != null || oldImages.isNotEmpty()) {
+                                    if (oldReader != null) deferredReaders.add(oldReader)
                                     handler.postDelayed({
                                         oldImages.forEach { runCatching { it.close() } }
-                                        runCatching { oldReader?.close() }
+                                        if (oldReader != null && deferredReaders.remove(oldReader)) {
+                                            runCatching { oldReader.close() }
+                                        }
                                     }, 200L)
                                 }
                                 Log.i(TAG, "Resized VirtualDisplay id=$displayId ($pkg) -> ${targetW}x${targetH}@${dpi}dpi")
@@ -1045,26 +1081,45 @@ object VirtualWindowManager {
             }
         } finally {
             alive.set(false)
-            activePackages.remove(pkg)
-            activeImeNotifiers.remove(pkg)
-            activeTaskCallbacks.remove(pkg)
-            OrientationTracker.activeInstance?.notifySessionClosed(pkg)
-            // Stop package and remove its RecentTasks BEFORE releasing VirtualDisplay so
-            // WindowManager never reparents tasks to Display 0 or leaks multi-instance windows.
-            removePackageRecentTasks(context, pkg)
-            runCatching {
-                val am = context.getSystemService(ActivityManager::class.java)
-                ActivityManager::class.java
-                    .getMethod("forceStopPackage", String::class.java)
-                    .invoke(am, pkg)
+            val removedOwnSession = sessionDisplayId?.let { activePackages.remove(pkg, it) } ?: false
+            sessionImeNotifier?.let { activeImeNotifiers.remove(pkg, it) }
+            sessionTaskCallback?.let { activeTaskCallbacks.remove(pkg, it) }
+            if (removedOwnSession) {
+                OrientationTracker.activeInstance?.notifySessionClosed(pkg)
+                // Stop package and remove its RecentTasks BEFORE releasing VirtualDisplay so
+                // WindowManager never reparents tasks to Display 0 or leaks multi-instance windows.
+                removePackageRecentTasks(context, pkg)
+                runCatching {
+                    val am = context.getSystemService(ActivityManager::class.java)
+                    ActivityManager::class.java
+                        .getMethod("forceStopPackage", String::class.java)
+                        .invoke(am, pkg)
+                }
             }
             synchronized(vTouchLock) {
                 closeVirtualTouchscreen(vTouchRef)
                 vTouchRef = null
             }
-            releaseRetainedDmabuf(0)
-            runCatching { vd?.release() }
-            runCatching { reader?.close() }
+            val teardownLatch = CountDownLatch(1)
+            val posted = handler.post {
+                runCatching { vd?.release() }
+                vd = null
+                releaseRetainedDmabuf(0)
+                runCatching { reader?.close() }
+                reader = null
+                for (old in deferredReaders) {
+                    runCatching { old.close() }
+                }
+                deferredReaders.clear()
+                teardownLatch.countDown()
+            }
+            if (posted) {
+                runCatching { teardownLatch.await(2, TimeUnit.SECONDS) }
+            } else {
+                runCatching { vd?.release() }
+                releaseRetainedDmabuf(0)
+                runCatching { reader?.close() }
+            }
             runCatching { handlerThread.quitSafely() }
             runCatching { shmRaf?.close() }
             runCatching { shmFile?.delete() }

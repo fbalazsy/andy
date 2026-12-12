@@ -7,9 +7,11 @@
 //   - AHardwareBuffer_getNativeHandle    (libnativewindow.so)
 //   - fcntl(F_DUPFD_CLOEXEC)             (libc.so)
 
+#include <fcntl.h>
 #include <jni.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <unistd.h>
 
 typedef struct AHardwareBuffer AHardwareBuffer;
 
@@ -34,9 +36,6 @@ typedef struct native_handle {
 extern AHardwareBuffer* AHardwareBuffer_fromHardwareBuffer(JNIEnv* env, jobject hardwareBuffer);
 extern void AHardwareBuffer_describe(const AHardwareBuffer* buffer, AHardwareBuffer_Desc* outDesc);
 extern const native_handle_t* AHardwareBuffer_getNativeHandle(const AHardwareBuffer* buffer);
-extern int fcntl(int fd, int cmd, ...);
-
-#define ANDY_F_DUPFD_CLOEXEC 1030
 
 JNIEXPORT jintArray JNICALL
 Java_org_andy_framework_service_AndyDmabufBridge_nativeExtractDmabuf(
@@ -52,6 +51,7 @@ Java_org_andy_framework_service_AndyDmabufBridge_nativeExtractDmabuf(
 
     AHardwareBuffer_Desc desc = {0};
     AHardwareBuffer_describe(ahb, &desc);
+    if (desc.width == 0 || desc.height == 0 || desc.stride == 0) return NULL;
 
     const native_handle_t* nh = AHardwareBuffer_getNativeHandle(ahb);
     if (!nh || nh->numFds < 1) return NULL;
@@ -59,11 +59,14 @@ Java_org_andy_framework_service_AndyDmabufBridge_nativeExtractDmabuf(
     int raw_fd = nh->data[0];
     if (raw_fd < 0) return NULL;
 
-    int dup_fd = fcntl(raw_fd, ANDY_F_DUPFD_CLOEXEC, 0);
+    int dup_fd = fcntl(raw_fd, F_DUPFD_CLOEXEC, 0);
     if (dup_fd < 0) return NULL;
 
     jintArray arr = (*env)->NewIntArray(env, 5);
-    if (!arr) return NULL;
+    if (!arr) {
+        close(dup_fd);
+        return NULL;
+    }
 
     jint out[5] = {
         (jint)dup_fd,

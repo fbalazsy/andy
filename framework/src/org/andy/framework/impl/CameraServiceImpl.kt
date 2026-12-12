@@ -18,6 +18,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.andy.framework.service.Camera2StreamBridge
 import org.andy.framework.service.AndyFrameworkService
@@ -71,6 +72,33 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
 
     fun torchChanged() {
         hub.publish { CameraIdl.MonitorReply(CameraIdl.Event(svc.torch())) }
+    }
+
+    fun close() {
+        val ids = activeRecordings.keys.toList()
+        for (id in ids) {
+            val rec = activeRecordings.remove(id) ?: continue
+            val stopLatch = CountDownLatch(1)
+            val posted = rec.handler.post {
+                runCatching { rec.session.stopRepeating() }
+                runCatching { rec.session.close() }
+                runCatching { rec.cameraDevice.close() }
+                stopLatch.countDown()
+            }
+            if (posted) {
+                runCatching { stopLatch.await(1500, TimeUnit.MILLISECONDS) }
+            } else {
+                runCatching { rec.session.close() }
+                runCatching { rec.cameraDevice.close() }
+            }
+            runCatching { rec.recorder.stop() }
+            runCatching { rec.recorder.reset() }
+            runCatching { rec.recorder.release() }
+            runCatching { rec.handlerThread.quitSafely() }
+        }
+        activeStreams.clear()
+        controlsByCamera.clear()
+        afRequests.clear()
     }
 
     override fun list(params: CameraIdl.ListParams, call: CallContext): CameraIdl.ListReply {
@@ -284,6 +312,7 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
         val recId = nextRecordingId.incrementAndGet()
         val ht = HandlerThread("andy-cam2-rec-$recId").apply { start() }
         val handler = Handler(ht.looper)
+        val timedOut = AtomicBoolean(false)
         var recorder: MediaRecorder? = null
         var openedCam: CameraDevice? = null
         var session: CameraCaptureSession? = null
@@ -315,7 +344,11 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
                 camId,
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(camera: CameraDevice) {
-                        openedCam = camera
+                        if (timedOut.get()) {
+                            runCatching { camera.close() }
+                        } else {
+                            openedCam = camera
+                        }
                         openLatch.countDown()
                     }
 
@@ -334,6 +367,7 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
                 handler,
             )
             if (!openLatch.await(5, TimeUnit.SECONDS) || openedCam == null) {
+                timedOut.set(true)
                 throw IllegalStateException(openErr ?: "Timed out opening camera $camId")
             }
             val cam = openedCam!!
@@ -344,7 +378,11 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
                 listOf(surface),
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(s: CameraCaptureSession) {
-                        session = s
+                        if (timedOut.get()) {
+                            runCatching { s.close() }
+                        } else {
+                            session = s
+                        }
                         sessLatch.countDown()
                     }
 
@@ -355,6 +393,7 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
                 handler,
             )
             if (!sessLatch.await(5, TimeUnit.SECONDS) || session == null) {
+                timedOut.set(true)
                 throw IllegalStateException("Camera $camId recording session configure failed")
             }
             val activeSession = session!!
@@ -387,9 +426,11 @@ class CameraServiceImpl(private val svc: AndyFrameworkService) : CameraService {
             )
             return CameraIdl.StartRecordingReply(recordingId = idLong)
         } catch (e: VarlinkError) {
+            timedOut.set(true)
             cleanupFailedRecording(session, openedCam, recorder, ht, outFile)
             throw e
         } catch (e: Exception) {
+            timedOut.set(true)
             cleanupFailedRecording(session, openedCam, recorder, ht, outFile)
             throw VarlinkError.unavailable(e.message ?: "recording")
         }

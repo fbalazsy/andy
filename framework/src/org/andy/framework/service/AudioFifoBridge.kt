@@ -51,11 +51,14 @@ class AudioFifoBridge(private val context: Context) {
     }
 
     private val running = AtomicBoolean(false)
+    private val trackLock = Any()
     @Volatile private var preempted = false
     @Volatile private var ducked = false
     @Volatile private var activeTrack: AudioTrack? = null
     @Volatile private var activeRecordSessionId: Int = -1
     @Volatile private var otherAndroidAppRecording = false
+    @Volatile private var wakePipeRead: FileDescriptor? = null
+    @Volatile private var wakePipeWrite: FileDescriptor? = null
     private var sinkThread: Thread? = null
     private var sourceThread: Thread? = null
     private var recordingCallback: AudioManager.AudioRecordingCallback? = null
@@ -64,6 +67,15 @@ class AudioFifoBridge(private val context: Context) {
         if (!running.compareAndSet(false, true)) return
         ensureFifo(SINK_FIFO_PATH)
         ensureFifo(SOURCE_FIFO_PATH)
+        runCatching {
+            val pipe = Os.pipe()
+            Os.fcntlInt(pipe[0], OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+            Os.fcntlInt(pipe[1], OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+            wakePipeRead = pipe[0]
+            wakePipeWrite = pipe[1]
+        }.onFailure {
+            Log.w(TAG, "Failed to create self-pipe for audio bridge wake: ${it.message}")
+        }
 
         val am = context.getSystemService(AudioManager::class.java)
         if (am != null) {
@@ -101,11 +113,21 @@ class AudioFifoBridge(private val context: Context) {
             runCatching { am?.unregisterAudioRecordingCallback(cb) }
         }
         recordingCallback = null
-        runCatching { activeTrack?.stop() }
-        runCatching { activeTrack?.release() }
-        activeTrack = null
-        sinkThread?.interrupt()
-        sourceThread?.interrupt()
+        wakePipeWrite?.let { w ->
+            runCatching { Os.write(w, byteArrayOf(1), 0, 1) }
+        }
+        val st = sinkThread
+        val src = sourceThread
+        st?.interrupt()
+        src?.interrupt()
+        runCatching { st?.join(1500L) }
+        runCatching { src?.join(1500L) }
+        sinkThread = null
+        sourceThread = null
+        wakePipeRead?.let { runCatching { Os.close(it) } }
+        wakePipeWrite?.let { runCatching { Os.close(it) } }
+        wakePipeRead = null
+        wakePipeWrite = null
     }
 
     private fun ensureFifo(path: String) {
@@ -137,37 +159,55 @@ class AudioFifoBridge(private val context: Context) {
     }
 
     private fun pollSingle(fd: FileDescriptor, events: Int, timeoutMs: Int): Int {
+        val wakeFd = wakePipeRead
         val pfd = StructPollfd().apply {
             this.fd = fd
             this.events = events.toShort()
         }
-        val rc = Os.poll(arrayOf(pfd), timeoutMs)
-        return if (rc > 0) pfd.revents.toInt() and 0xFFFF else 0
+        val pfds = if (wakeFd != null) {
+            arrayOf(
+                pfd,
+                StructPollfd().apply {
+                    this.fd = wakeFd
+                    this.events = OsConstants.POLLIN.toShort()
+                },
+            )
+        } else {
+            arrayOf(pfd)
+        }
+        val rc = Os.poll(pfds, timeoutMs)
+        if (rc <= 0) return 0
+        if (pfds.size > 1 && (pfds[1].revents.toInt() and (OsConstants.POLLIN or OsConstants.POLLHUP or OsConstants.POLLERR)) != 0) {
+            return -1
+        }
+        return pfd.revents.toInt() and 0xFFFF
     }
 
     private fun runSinkLoop() {
         val audioManager = context.getSystemService(AudioManager::class.java)
         val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-            when (change) {
-                AudioManager.AUDIOFOCUS_LOSS,
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                    preempted = true
-                    ducked = false
-                    runCatching {
-                        activeTrack?.pause()
-                        activeTrack?.flush()
+            synchronized(trackLock) {
+                when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS,
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                        preempted = true
+                        ducked = false
+                        runCatching {
+                            activeTrack?.pause()
+                            activeTrack?.flush()
+                        }
                     }
-                }
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                    ducked = true
-                    runCatching { activeTrack?.setVolume(DUCK_VOLUME) }
-                }
-                AudioManager.AUDIOFOCUS_GAIN -> {
-                    preempted = false
-                    ducked = false
-                    runCatching {
-                        activeTrack?.setVolume(1.0f)
-                        activeTrack?.play()
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        ducked = true
+                        runCatching { activeTrack?.setVolume(DUCK_VOLUME) }
+                    }
+                    AudioManager.AUDIOFOCUS_GAIN -> {
+                        preempted = false
+                        ducked = false
+                        runCatching {
+                            activeTrack?.setVolume(1.0f)
+                            activeTrack?.play()
+                        }
                     }
                 }
             }
@@ -193,10 +233,12 @@ class AudioFifoBridge(private val context: Context) {
             var hasFocus = false
 
             fun releaseTrack() {
-                activeTrack = null
-                runCatching { track?.stop() }
-                runCatching { track?.release() }
-                track = null
+                synchronized(trackLock) {
+                    activeTrack = null
+                    runCatching { track?.stop() }
+                    runCatching { track?.release() }
+                    track = null
+                }
                 if (hasFocus) {
                     runCatching { audioManager?.abandonAudioFocusRequest(focusReq) }
                     hasFocus = false
@@ -207,9 +249,11 @@ class AudioFifoBridge(private val context: Context) {
                 // Blocks in kernel fifo_open (0% CPU) until PipeWire opens write end.
                 val opened = Os.open(SINK_FIFO_PATH, OsConstants.O_RDONLY, 0)
                 fd = opened
+                var carryLen = 0
                 while (running.get()) {
                     val timeout = if (track != null) SINK_IDLE_TIMEOUT_MS else -1
                     val revents = pollSingle(opened, OsConstants.POLLIN or OsConstants.POLLHUP, timeout)
+                    if (revents < 0) break
                     if (revents == 0) {
                         // PipeWire sink suspended (no audio playing for 1.5s) -> release AudioTrack & focus!
                         releaseTrack()
@@ -218,11 +262,16 @@ class AudioFifoBridge(private val context: Context) {
                     if ((revents and OsConstants.POLLHUP) != 0 && (revents and OsConstants.POLLIN) == 0) {
                         break
                     }
-                    val n = Os.read(opened, buf, 0, buf.size)
+                    val n = Os.read(opened, buf, carryLen, buf.size - carryLen)
                     if (n <= 0) break
+                    val total = carryLen + n
+                    val aligned = total - (total % 4)
+                    val rem = total - aligned
 
                     if (isVoiceCallActive(audioManager)) {
                         releaseTrack()
+                        if (rem > 0 && aligned > 0) System.arraycopy(buf, aligned, buf, 0, rem)
+                        carryLen = rem
                         continue
                     }
 
@@ -251,24 +300,31 @@ class AudioFifoBridge(private val context: Context) {
                             .setTransferMode(AudioTrack.MODE_STREAM)
                             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                             .build()
-                        track = created
-                        activeTrack = created
-                        if (!preempted) {
-                            created.setVolume(if (ducked) DUCK_VOLUME else 1.0f)
-                            created.play()
+                        synchronized(trackLock) {
+                            track = created
+                            activeTrack = created
+                            if (!preempted) {
+                                created.setVolume(if (ducked) DUCK_VOLUME else 1.0f)
+                                created.play()
+                            }
                         }
                     }
 
                     val currentTrack = track
-                    if (!preempted && currentTrack != null) {
-                        if (currentTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                            currentTrack.play()
+                    if (!preempted && currentTrack != null && aligned > 0) {
+                        synchronized(trackLock) {
+                            if (!preempted && currentTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                                currentTrack.play()
+                            }
                         }
-                        val aligned = n - (n % 4)
-                        if (aligned > 0) {
+                        if (!preempted) {
                             currentTrack.write(buf, 0, aligned, AudioTrack.WRITE_BLOCKING)
                         }
                     }
+                    if (rem > 0 && aligned > 0) {
+                        System.arraycopy(buf, aligned, buf, 0, rem)
+                    }
+                    carryLen = rem
                 }
             } catch (_: InterruptedException) {
                 break
@@ -295,10 +351,10 @@ class AudioFifoBridge(private val context: Context) {
             var record: AudioRecord? = null
 
             fun releaseRecord() {
-                activeRecordSessionId = -1
                 runCatching { record?.stop() }
                 runCatching { record?.release() }
                 record = null
+                activeRecordSessionId = -1
             }
 
             try {
@@ -330,6 +386,7 @@ class AudioFifoBridge(private val context: Context) {
                     // Wait for Linux PipeWire to actively drain the FIFO before opening or keeping AudioRecord.
                     val waitMs = if (record != null) SOURCE_IDLE_TIMEOUT_MS else -1
                     val revents = pollSingle(opened, OsConstants.POLLOUT or OsConstants.POLLERR, waitMs)
+                    if (revents < 0) break
                     if (revents == 0) {
                         // No Linux client draining PipeWire source -> close AudioRecord (0 idle mic power, free mic for Android apps)
                         if (record != null) {

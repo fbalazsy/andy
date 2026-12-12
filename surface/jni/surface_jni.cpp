@@ -193,6 +193,29 @@ JNIEXPORT jlong JNICALL Java_org_andy_surface_SurfaceActivity_nativeCreate(
     ctx->server  = std::make_unique<andy::surface::WaylandHostServer>(cfg, std::move(backend));
 
     JniHostContext* raw_ctx = ctx.get();
+    ctx->server->set_event_thread_callbacks(
+        [raw_ctx]() {
+            if (!raw_ctx || !raw_ctx->jvm) {
+                return;
+            }
+            JNIEnv* thread_env = nullptr;
+            if (raw_ctx->jvm->GetEnv(reinterpret_cast<void**>(&thread_env), JNI_VERSION_1_6) == JNI_EDETACHED) {
+                JavaVMAttachArgs args{};
+                args.version = JNI_VERSION_1_6;
+                args.name    = const_cast<char*>("andy-wayland-host");
+                args.group   = nullptr;
+                (void)raw_ctx->jvm->AttachCurrentThread(&thread_env, &args);
+            }
+        },
+        [raw_ctx]() {
+            if (!raw_ctx || !raw_ctx->jvm) {
+                return;
+            }
+            JNIEnv* thread_env = nullptr;
+            if (raw_ctx->jvm->GetEnv(reinterpret_cast<void**>(&thread_env), JNI_VERSION_1_6) == JNI_OK) {
+                (void)raw_ctx->jvm->DetachCurrentThread();
+            }
+        });
     ctx->server->set_frame_requested_callback([raw_ctx]() { notify_kotlin_frame_requested(raw_ctx); });
     ctx->server->set_clients_changed_callback([raw_ctx](uint64_t active_clients) {
         if (active_clients == 0) {

@@ -53,6 +53,9 @@ class StorageServiceImpl : StorageService {
         if (!file.exists() || !file.isFile) {
             throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "path"))
         }
+        if (file.length() > MAX_READ_BYTES) {
+            throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", "path"))
+        }
         val content = runCatching { file.readText(Charsets.UTF_8) }.getOrElse { e ->
             throw VarlinkError.unavailable(e.message ?: "read failed")
         }
@@ -74,6 +77,7 @@ class StorageServiceImpl : StorageService {
 
     companion object {
         private const val PRIMARY_ROOT = "/storage/emulated/0"
+        private const val MAX_READ_BYTES = 768 * 1024L
 
         @Suppress("DEPRECATION")
         internal fun resolvePrimaryMountPoint(): File? {

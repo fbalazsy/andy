@@ -47,7 +47,9 @@ fn install_signal_handlers() -> RawFd {
         // Reset Android init's restrictive umask (0077) to standard Linux FHS 0022 so
         // /run/user, /run/dbus, /dev/dma_heap, and Arch child processes have normal permissions.
         libc::umask(0o022);
-        // Coalesce any kernel timer expirations to 50 ms for deep-sleep battery savings.
+        // Coalesce any kernel timer expirations to 50 ms for deep-sleep battery savings
+        // in the supervisor daemon itself (children reset PR_SET_TIMERSLACK to 50 us and
+        // SIGPIPE to SIG_DFL in pre_exec before execve).
         // PR_SET_TIMERSLACK = 29 (<linux/prctl.h>; omitted by Android Bionic libc crate bindings).
         const PR_SET_TIMERSLACK: libc::c_int = 29;
         let _ = libc::prctl(PR_SET_TIMERSLACK, 50_000_000 as libc::c_ulong, 0, 0, 0);

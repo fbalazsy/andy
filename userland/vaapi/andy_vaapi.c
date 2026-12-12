@@ -28,6 +28,12 @@
 #define ANDY_MEDIA_EOS_MAGIC_LE    0x45444D41U /* 'A','M','D','E' */
 
 #define DRM_FORMAT_NV12 0x3231564EU /* 'N','V','1','2' */
+#ifndef DRM_FORMAT_R8
+#define DRM_FORMAT_R8   0x20203852U /* 'R','8',' ',' ' */
+#endif
+#ifndef DRM_FORMAT_GR88
+#define DRM_FORMAT_GR88 0x38385247U /* 'G','R','8','8' */
+#endif
 #define MAX_CONFIGS  32
 #define MAX_SURFACES 64
 #define MAX_CONTEXTS 16
@@ -193,7 +199,11 @@ static void probe_framework_profiles(AndyVaDrv* drv) {
             size_t pos = 0;
             while (pos + 1 < sizeof(resp)) {
                 ssize_t n = read(fd, resp + pos, sizeof(resp) - 1 - pos);
-                if (n <= 0) break;
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    break;
+                }
+                if (n == 0) break;
                 pos += (size_t)n;
                 if (memchr(resp, '\0', pos) != NULL) break;
             }
@@ -241,7 +251,12 @@ static int open_decode_session(const char* sock_path, const char* mime, uint32_t
     while (pos + 1 < sizeof(ack)) {
         char c = 0;
         ssize_t r = read(fd, &c, 1);
-        if (r <= 0) { close(fd); return -1; }
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return -1;
+        }
+        if (r == 0) { close(fd); return -1; }
         if (c == '\n') break;
         ack[pos++] = c;
     }
@@ -362,8 +377,19 @@ static VAStatus andy_CreateSurfaces2(VADriverContextP ctx, unsigned int format, 
             surfaces[created++] = (VASurfaceID)(i + 1);
         }
     }
+    if (created < num_surfaces) {
+        for (unsigned int k = 0; k < created; k++) {
+            int sidx = (int)surfaces[k] - 1;
+            if (sidx >= 0 && sidx < MAX_SURFACES) {
+                drv->surfaces[sidx].used = false;
+            }
+            surfaces[k] = VA_INVALID_SURFACE;
+        }
+        pthread_mutex_unlock(&drv->mu);
+        return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    }
     pthread_mutex_unlock(&drv->mu);
-    return (created == num_surfaces) ? VA_STATUS_SUCCESS : VA_STATUS_ERROR_ALLOCATION_FAILED;
+    return VA_STATUS_SUCCESS;
 }
 
 static VAStatus andy_CreateSurfaces(VADriverContextP ctx, int width, int height, int format,
@@ -471,8 +497,14 @@ static VAStatus andy_CreateBuffer(VADriverContextP ctx, VAContextID context, VAB
 static VAStatus andy_MapBuffer(VADriverContextP ctx, VABufferID buf_id, void** pbuf) {
     AndyVaDrv* drv = (AndyVaDrv*)ctx->pDriverData;
     int idx = (int)buf_id - 1;
-    if (idx < 0 || idx >= MAX_BUFFERS || !drv->buffers[idx].used) return VA_STATUS_ERROR_INVALID_BUFFER;
+    if (idx < 0 || idx >= MAX_BUFFERS) return VA_STATUS_ERROR_INVALID_BUFFER;
+    pthread_mutex_lock(&drv->mu);
+    if (!drv->buffers[idx].used) {
+        pthread_mutex_unlock(&drv->mu);
+        return VA_STATUS_ERROR_INVALID_BUFFER;
+    }
     *pbuf = drv->buffers[idx].data;
+    pthread_mutex_unlock(&drv->mu);
     return VA_STATUS_SUCCESS;
 }
 
@@ -497,43 +529,100 @@ static VAStatus andy_DestroyBuffer(VADriverContextP ctx, VABufferID buffer_id) {
 static VAStatus andy_BeginPicture(VADriverContextP ctx, VAContextID context, VASurfaceID render_target) {
     AndyVaDrv* drv = (AndyVaDrv*)ctx->pDriverData;
     int idx = (int)context - 1;
-    if (idx < 0 || idx >= MAX_CONTEXTS || !drv->contexts[idx].used) return VA_STATUS_ERROR_INVALID_CONTEXT;
+    if (idx < 0 || idx >= MAX_CONTEXTS) return VA_STATUS_ERROR_INVALID_CONTEXT;
+    pthread_mutex_lock(&drv->mu);
+    if (!drv->contexts[idx].used) {
+        pthread_mutex_unlock(&drv->mu);
+        return VA_STATUS_ERROR_INVALID_CONTEXT;
+    }
     drv->contexts[idx].current_target = render_target;
+    pthread_mutex_unlock(&drv->mu);
     return VA_STATUS_SUCCESS;
 }
 
 static VAStatus andy_RenderPicture(VADriverContextP ctx, VAContextID context, VABufferID* buffers, int num_buffers) {
     AndyVaDrv* drv = (AndyVaDrv*)ctx->pDriverData;
     int idx = (int)context - 1;
-    if (idx < 0 || idx >= MAX_CONTEXTS || !drv->contexts[idx].used) return VA_STATUS_ERROR_INVALID_CONTEXT;
-    AndyVaContext* c = &drv->contexts[idx];
+    if (idx < 0 || idx >= MAX_CONTEXTS) return VA_STATUS_ERROR_INVALID_CONTEXT;
+
+    pthread_mutex_lock(&drv->mu);
+    if (!drv->contexts[idx].used || drv->contexts[idx].stream_fd < 0) {
+        pthread_mutex_unlock(&drv->mu);
+        return VA_STATUS_ERROR_INVALID_CONTEXT;
+    }
+    int io_fd = fcntl(drv->contexts[idx].stream_fd, F_DUPFD_CLOEXEC, 0);
+    pthread_mutex_unlock(&drv->mu);
+    if (io_fd < 0) return VA_STATUS_ERROR_OPERATION_FAILED;
+
+    VAStatus st = VA_STATUS_SUCCESS;
     for (int i = 0; i < num_buffers; i++) {
         int bidx = (int)buffers[i] - 1;
-        if (bidx < 0 || bidx >= MAX_BUFFERS || !drv->buffers[bidx].used) continue;
+        if (bidx < 0 || bidx >= MAX_BUFFERS) continue;
+
+        uint32_t len = 0;
+        uint64_t pts_us = 0;
+        uint8_t* payload = NULL;
+
+        pthread_mutex_lock(&drv->mu);
+        if (!drv->contexts[idx].used) {
+            pthread_mutex_unlock(&drv->mu);
+            st = VA_STATUS_ERROR_INVALID_CONTEXT;
+            break;
+        }
+        if (!drv->buffers[bidx].used || drv->buffers[bidx].type != VASliceDataBufferType) {
+            pthread_mutex_unlock(&drv->mu);
+            continue;
+        }
         AndyVaBuffer* b = &drv->buffers[bidx];
-        if (b->type != VASliceDataBufferType) continue;
-        uint32_t len = b->size * b->num_elements;
+        len = b->size * b->num_elements;
+        pts_us = drv->contexts[idx].frame_pts_us;
+        drv->contexts[idx].frame_pts_us += 16667ULL;
+        if (len > 0) {
+            payload = (uint8_t*)malloc(len);
+            if (!payload) {
+                pthread_mutex_unlock(&drv->mu);
+                st = VA_STATUS_ERROR_ALLOCATION_FAILED;
+                break;
+            }
+            memcpy(payload, b->data, len);
+        }
+        pthread_mutex_unlock(&drv->mu);
+
         struct __attribute__((packed)) {
             uint32_t magic;
             uint32_t len;
             uint32_t flags;
             int64_t  pts_us;
-        } hdr = { ANDY_MEDIA_IN_MAGIC_LE, len, 0, (int64_t)c->frame_pts_us };
-        c->frame_pts_us += 16667ULL;
-        if (!write_all(c->stream_fd, &hdr, sizeof(hdr)) || (len > 0 && !write_all(c->stream_fd, b->data, len))) {
-            return VA_STATUS_ERROR_OPERATION_FAILED;
+        } hdr = { ANDY_MEDIA_IN_MAGIC_LE, len, 0, (int64_t)pts_us };
+        bool ok = write_all(io_fd, &hdr, sizeof(hdr)) && (len == 0 || write_all(io_fd, payload, len));
+        free(payload);
+        if (!ok) {
+            st = VA_STATUS_ERROR_OPERATION_FAILED;
+            break;
         }
     }
-    return VA_STATUS_SUCCESS;
+    close(io_fd);
+    return st;
 }
 
 static VAStatus andy_EndPicture(VADriverContextP ctx, VAContextID context) {
     AndyVaDrv* drv = (AndyVaDrv*)ctx->pDriverData;
     int idx = (int)context - 1;
-    if (idx < 0 || idx >= MAX_CONTEXTS || !drv->contexts[idx].used) return VA_STATUS_ERROR_INVALID_CONTEXT;
-    AndyVaContext* c = &drv->contexts[idx];
-    int sidx = (int)c->current_target - 1;
-    if (sidx < 0 || sidx >= MAX_SURFACES || !drv->surfaces[sidx].used) return VA_STATUS_ERROR_INVALID_SURFACE;
+    if (idx < 0 || idx >= MAX_CONTEXTS) return VA_STATUS_ERROR_INVALID_CONTEXT;
+
+    pthread_mutex_lock(&drv->mu);
+    if (!drv->contexts[idx].used || drv->contexts[idx].stream_fd < 0) {
+        pthread_mutex_unlock(&drv->mu);
+        return VA_STATUS_ERROR_INVALID_CONTEXT;
+    }
+    int sidx = (int)drv->contexts[idx].current_target - 1;
+    if (sidx < 0 || sidx >= MAX_SURFACES || !drv->surfaces[sidx].used) {
+        pthread_mutex_unlock(&drv->mu);
+        return VA_STATUS_ERROR_INVALID_SURFACE;
+    }
+    int io_fd = fcntl(drv->contexts[idx].stream_fd, F_DUPFD_CLOEXEC, 0);
+    pthread_mutex_unlock(&drv->mu);
+    if (io_fd < 0) return VA_STATUS_ERROR_OPERATION_FAILED;
 
     struct __attribute__((packed)) {
         uint32_t magic;
@@ -544,33 +633,63 @@ static VAStatus andy_EndPicture(VADriverContextP ctx, VAContextID context) {
         int64_t  pts_us;
     } out_hdr;
     int dmabuf_fd = -1;
-    if (!read_all_with_fd(c->stream_fd, &out_hdr, sizeof(out_hdr), &dmabuf_fd)) {
+    if (!read_all_with_fd(io_fd, &out_hdr, sizeof(out_hdr), &dmabuf_fd)) {
+        close(io_fd);
         return VA_STATUS_ERROR_OPERATION_FAILED;
     }
 
-    AndyVaSurface* s = &drv->surfaces[sidx];
     if (out_hdr.magic == ANDY_MEDIA_DMABUF_MAGIC_LE && dmabuf_fd >= 0) {
+        close(io_fd);
+        pthread_mutex_lock(&drv->mu);
+        if (!drv->surfaces[sidx].used) {
+            pthread_mutex_unlock(&drv->mu);
+            close(dmabuf_fd);
+            return VA_STATUS_ERROR_INVALID_SURFACE;
+        }
+        AndyVaSurface* s = &drv->surfaces[sidx];
         if (s->dmabuf_fd >= 0) close(s->dmabuf_fd);
         s->dmabuf_fd = dmabuf_fd;
         s->width = out_hdr.w;
         s->height = out_hdr.h;
         s->stride = out_hdr.stride;
+        pthread_mutex_unlock(&drv->mu);
         return VA_STATUS_SUCCESS;
     }
     if (dmabuf_fd >= 0) close(dmabuf_fd);
+
     if (out_hdr.magic == ANDY_MEDIA_NV12_MAGIC_LE && out_hdr.extra > 0 && out_hdr.extra <= 64U * 1024U * 1024U) {
-        uint8_t* buf = (uint8_t*)realloc(s->nv12_data, out_hdr.extra);
-        if (!buf) return VA_STATUS_ERROR_ALLOCATION_FAILED;
-        s->nv12_data = buf;
-        s->nv12_size = out_hdr.extra;
-        if (!read_all_with_fd(c->stream_fd, s->nv12_data, s->nv12_size, NULL)) {
+        uint8_t* buf = (uint8_t*)malloc(out_hdr.extra);
+        if (!buf) {
+            close(io_fd);
+            return VA_STATUS_ERROR_ALLOCATION_FAILED;
+        }
+        if (!read_all_with_fd(io_fd, buf, out_hdr.extra, NULL)) {
+            free(buf);
+            close(io_fd);
             return VA_STATUS_ERROR_OPERATION_FAILED;
         }
+        close(io_fd);
+        pthread_mutex_lock(&drv->mu);
+        if (!drv->surfaces[sidx].used) {
+            pthread_mutex_unlock(&drv->mu);
+            free(buf);
+            return VA_STATUS_ERROR_INVALID_SURFACE;
+        }
+        AndyVaSurface* s = &drv->surfaces[sidx];
+        if (s->dmabuf_fd >= 0) {
+            close(s->dmabuf_fd);
+            s->dmabuf_fd = -1;
+        }
+        free(s->nv12_data);
+        s->nv12_data = buf;
+        s->nv12_size = out_hdr.extra;
         s->width = out_hdr.w;
         s->height = out_hdr.h;
         s->stride = out_hdr.stride;
+        pthread_mutex_unlock(&drv->mu);
         return VA_STATUS_SUCCESS;
     }
+    close(io_fd);
     return (out_hdr.magic == ANDY_MEDIA_EOS_MAGIC_LE) ? VA_STATUS_SUCCESS : VA_STATUS_ERROR_OPERATION_FAILED;
 }
 
@@ -587,39 +706,62 @@ static VAStatus andy_QuerySurfaceStatus(VADriverContextP ctx, VASurfaceID render
 
 static VAStatus andy_ExportSurfaceHandle(VADriverContextP ctx, VASurfaceID surface_id, uint32_t mem_type,
                                          uint32_t flags, void* descriptor) {
-    (void)flags;
     if (mem_type != VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2) {
         return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
     }
     AndyVaDrv* drv = (AndyVaDrv*)ctx->pDriverData;
     int idx = (int)surface_id - 1;
-    if (idx < 0 || idx >= MAX_SURFACES || !drv->surfaces[idx].used) return VA_STATUS_ERROR_INVALID_SURFACE;
-    AndyVaSurface* s = &drv->surfaces[idx];
-    if (s->dmabuf_fd < 0) return VA_STATUS_ERROR_OPERATION_FAILED;
+    if (idx < 0 || idx >= MAX_SURFACES) return VA_STATUS_ERROR_INVALID_SURFACE;
 
+    pthread_mutex_lock(&drv->mu);
+    if (!drv->surfaces[idx].used) {
+        pthread_mutex_unlock(&drv->mu);
+        return VA_STATUS_ERROR_INVALID_SURFACE;
+    }
+    AndyVaSurface* s = &drv->surfaces[idx];
+    if (s->dmabuf_fd < 0) {
+        pthread_mutex_unlock(&drv->mu);
+        return VA_STATUS_ERROR_OPERATION_FAILED;
+    }
     int dup_fd = fcntl(s->dmabuf_fd, F_DUPFD_CLOEXEC, 0);
+    uint32_t width = s->width;
+    uint32_t height = s->height;
+    uint32_t stride = s->stride;
+    pthread_mutex_unlock(&drv->mu);
     if (dup_fd < 0) return VA_STATUS_ERROR_OPERATION_FAILED;
 
     VADRMPRIMESurfaceDescriptor* desc = (VADRMPRIMESurfaceDescriptor*)descriptor;
     memset(desc, 0, sizeof(*desc));
     desc->fourcc = VA_FOURCC_NV12;
-    desc->width = s->width;
-    desc->height = s->height;
+    desc->width = width;
+    desc->height = height;
     desc->num_objects = 1;
     desc->objects[0].fd = dup_fd;
-    desc->objects[0].size = s->stride * s->height * 3 / 2;
+    desc->objects[0].size = stride * height * 3 / 2;
     desc->objects[0].drm_format_modifier = 0;
-    desc->num_layers = 2;
-    desc->layers[0].drm_format = DRM_FORMAT_NV12;
-    desc->layers[0].num_planes = 1;
-    desc->layers[0].object_index[0] = 0;
-    desc->layers[0].offset[0] = 0;
-    desc->layers[0].pitch[0] = s->stride;
-    desc->layers[1].drm_format = DRM_FORMAT_NV12;
-    desc->layers[1].num_planes = 1;
-    desc->layers[1].object_index[0] = 0;
-    desc->layers[1].offset[0] = s->stride * s->height;
-    desc->layers[1].pitch[0] = s->stride;
+    if (flags & VA_EXPORT_SURFACE_COMPOSED_LAYERS) {
+        desc->num_layers = 1;
+        desc->layers[0].drm_format = DRM_FORMAT_NV12;
+        desc->layers[0].num_planes = 2;
+        desc->layers[0].object_index[0] = 0;
+        desc->layers[0].offset[0] = 0;
+        desc->layers[0].pitch[0] = stride;
+        desc->layers[0].object_index[1] = 0;
+        desc->layers[0].offset[1] = stride * height;
+        desc->layers[0].pitch[1] = stride;
+    } else {
+        desc->num_layers = 2;
+        desc->layers[0].drm_format = DRM_FORMAT_R8;
+        desc->layers[0].num_planes = 1;
+        desc->layers[0].object_index[0] = 0;
+        desc->layers[0].offset[0] = 0;
+        desc->layers[0].pitch[0] = stride;
+        desc->layers[1].drm_format = DRM_FORMAT_GR88;
+        desc->layers[1].num_planes = 1;
+        desc->layers[1].object_index[0] = 0;
+        desc->layers[1].offset[0] = stride * height;
+        desc->layers[1].pitch[0] = stride;
+    }
     return VA_STATUS_SUCCESS;
 }
 

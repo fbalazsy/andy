@@ -2,11 +2,17 @@
 package org.andy.framework.varlink
 
 import android.net.LocalSocket
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructTimeval
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -122,16 +128,43 @@ interface ServerPolicy {
  */
 class VarlinkServer(private val policy: ServerPolicy, services: Services) {
     private val dispatchers: Map<String, InterfaceDispatcher> = services.dispatchers().associateBy { it.name }
-    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "varlink").apply { isDaemon = true } }
+    private val pool = ThreadPoolExecutor(
+        4,
+        64,
+        60L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(64),
+        { r -> Thread(r, "varlink").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy(),
+    ).apply { allowCoreThreadTimeOut(true) }
 
-    fun serve(socket: LocalSocket) = pool.execute { connection(socket) }
+    fun serve(socket: LocalSocket) {
+        try {
+            pool.execute { connection(socket) }
+        } catch (_: RejectedExecutionException) {
+            runCatching { socket.close() }
+        }
+    }
+
+    fun shutdown() {
+        pool.shutdownNow()
+    }
 
     private fun connection(socket: LocalSocket) = socket.use { s ->
+        runCatching {
+            Os.setsockoptTimeval(
+                s.fileDescriptor,
+                OsConstants.SOL_SOCKET,
+                OsConstants.SO_SNDTIMEO,
+                StructTimeval.fromMillis(5_000L),
+            )
+        }
         val cred = s.peerCredentials
         val reader = VarlinkReader(s.inputStream)
         val out = s.outputStream
+        val sendLock = Any()
         if (!policy.peerAllowed(cred.uid)) {
-            send(out, JSONObject().put("error", "org.andy.Framework.PermissionDenied")
+            send(out, sendLock, JSONObject().put("error", "org.andy.Framework.PermissionDenied")
                 .put("parameters", JSONObject().put("reason", "uid ${cred.uid}")), false)
             return@use
         }
@@ -152,12 +185,12 @@ class VarlinkServer(private val policy: ServerPolicy, services: Services) {
             val ctx = CallContext(cred.uid, cred.pid, method, token)
             try {
                 handle(ctx, method, params, more) { r, continues ->
-                    if (oneway) true else send(out, JSONObject().put("parameters", r).also { if (continues) it.put("continues", true) }, true)
+                    if (oneway) true else send(out, sendLock, JSONObject().put("parameters", r).also { if (continues) it.put("continues", true) }, true)
                 }
             } catch (e: VarlinkError) {
-                if (!oneway) send(out, JSONObject().put("error", e.error).put("parameters", e.parameters), false)
+                if (!oneway) send(out, sendLock, JSONObject().put("error", e.error).put("parameters", e.parameters), false)
             } catch (e: org.json.JSONException) {
-                if (!oneway) send(out, JSONObject().put("error", "org.varlink.service.InvalidParameter")
+                if (!oneway) send(out, sendLock, JSONObject().put("error", "org.varlink.service.InvalidParameter")
                     .put("parameters", JSONObject().put("parameter", e.message ?: "")), false)
             }
         }
@@ -198,11 +231,12 @@ class VarlinkServer(private val policy: ServerPolicy, services: Services) {
         FrameworkIdl.InterfaceInfo(d.name, d.version.toLong(), d.methods.filterValues { it == "implemented" }.keys.sorted())
     }
 
-    @Synchronized
-    private fun send(out: OutputStream, msg: JSONObject, ok: Boolean): Boolean = try {
-        VarlinkReader.write(out, msg)
-        ok
-    } catch (e: IOException) {
-        false
+    private fun send(out: OutputStream, sendLock: Any, msg: JSONObject, ok: Boolean): Boolean = synchronized(sendLock) {
+        try {
+            VarlinkReader.write(out, msg)
+            ok
+        } catch (e: IOException) {
+            false
+        }
     }
 }
