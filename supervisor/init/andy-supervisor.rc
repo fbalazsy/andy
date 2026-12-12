@@ -38,7 +38,18 @@ on property:sys.boot_completed=1 && property:ro.andy.adb_default=0
     exec - system system -- /system/bin/cmd settings put global adb_enabled 0
 
 # Generic device-agnostic backend provisioning for org.andy.framework (runs on any Android 12+ host).
-on property:sys.boot_completed=1 && property:persist.andy.init_ver!=3
+# Android init does not support `!=` in `on property:` triggers; fire `andy-provision` for
+# unset or older `persist.andy.init_ver` values so upgrades apply automatically once.
+on property:sys.boot_completed=1 && property:persist.andy.init_ver=
+    trigger andy-provision
+
+on property:sys.boot_completed=1 && property:persist.andy.init_ver=1
+    trigger andy-provision
+
+on property:sys.boot_completed=1 && property:persist.andy.init_ver=2
+    trigger andy-provision
+
+on andy-provision
     # Disable Android 12+ Phantom Process Killer so Linux session processes are never SIGKILLed.
     exec - system system -- /system/bin/cmd device_config set_sync_disabled_for_tests persistent
     exec - system system -- /system/bin/cmd device_config put activity_manager max_phantom_processes 2147483647
