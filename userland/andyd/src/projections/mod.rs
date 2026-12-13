@@ -29,7 +29,7 @@ use andy_varlink::{
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{watch, Mutex};
@@ -47,6 +47,7 @@ pub struct ProjectionHandle {
     registered_ap_count: Mutex<usize>,
     registered_settings_count: Mutex<usize>,
     forwarded_android_notifs: Mutex<HashMap<String, u32>>,
+    seeded_initial_notifs: AtomicBool,
 }
 
 impl ProjectionHandle {
@@ -150,6 +151,7 @@ impl ProjectionHandle {
             registered_ap_count: Mutex::new(init_ap_len),
             registered_settings_count: Mutex::new(0),
             forwarded_android_notifs: Mutex::new(HashMap::new()),
+            seeded_initial_notifs: AtomicBool::new(false),
         };
         handle.sync_bluetooth_devices().await;
         handle.sync_wifi_access_points().await;
@@ -388,17 +390,34 @@ impl ProjectionHandle {
             Err(_) => return,
         };
         let mut fwd = self.forwarded_android_notifs.lock().await;
+        // Seed already-existing notifications on initial daemon startup so old Android
+        // notifications remain visible in the notification shade without flooding the
+        // active screen with stacked popup toasts on boot/reconnect.
+        if !self.seeded_initial_notifs.swap(true, Ordering::AcqRel) {
+            for item in &items {
+                fwd.insert(item.key.clone(), 0);
+            }
+            return;
+        }
         let stale: Vec<(String, u32)> = fwd
             .iter()
             .filter(|(k, _)| !active_keys.contains(*k))
             .map(|(k, &v)| (k.clone(), v))
             .collect();
         for (k, id) in stale {
-            let _ = proxy.call::<_, _, ()>("CloseNotification", &(id,)).await;
+            if id != 0 {
+                let _ = proxy.call::<_, _, ()>("CloseNotification", &(id,)).await;
+            }
             fwd.remove(&k);
         }
         for item in items {
             if fwd.contains_key(&item.key) || item.app.starts_with(SESSION_APP) {
+                continue;
+            }
+            // Ongoing Android notifications (foreground services, downloads, media transport)
+            // stay available in org.andy.Notifications without popping overlay toasts over apps.
+            if item.ongoing {
+                fwd.insert(item.key, 0);
                 continue;
             }
             let app_name = if item.app_name.is_empty() {
@@ -408,6 +427,10 @@ impl ProjectionHandle {
             };
             let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
             let actions: Vec<&str> = Vec::new();
+            let expire_ms: i32 = match item.urgency {
+                vnotif::NotificationUrgency::Critical => 0,
+                _ => 5000,
+            };
             if let Ok(nid) = proxy
                 .call::<_, _, u32>(
                     "Notify",
@@ -419,7 +442,7 @@ impl ProjectionHandle {
                         item.body.as_str(),
                         actions,
                         hints,
-                        -1i32,
+                        expire_ms,
                     ),
                 )
                 .await

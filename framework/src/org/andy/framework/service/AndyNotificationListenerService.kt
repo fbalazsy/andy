@@ -49,6 +49,14 @@ class AndyNotificationListenerService : NotificationListenerService() {
             val pkg = sbn.packageName ?: ""
             if (pkg == ownPackage) return true
             val n = sbn.notification ?: return false
+            // Media playback transport notifications (e.g. Chrome HTML5 video, YouTube, music
+            // players) are surfaced via media session controls rather than notification toasts
+            // so they never cover browser toolbars or video controls during playback.
+            if (n.category == Notification.CATEGORY_TRANSPORT ||
+                n.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true
+            ) {
+                return true
+            }
             val channel = n.channelId ?: ""
             if (pkg == "com.android.server.telecom" || pkg == "com.android.phone") {
                 return n.category == Notification.CATEGORY_CALL ||
