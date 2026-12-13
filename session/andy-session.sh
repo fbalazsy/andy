@@ -68,6 +68,9 @@ elif [[ -c /dev/kgsl-3d0 ]]; then
         export NODEVICE_SELECT=1
         export VK_LOADER_LAYERS_DISABLE="~implicit~"
         export MESA_LOADER_DRIVER_OVERRIDE="${MESA_LOADER_DRIVER_OVERRIDE:-zink}"
+        # Avoid Mesa Vulkan WSI wp_commit_timer_v1 0.5 ms lead-time drift on nested
+        # compositors: pace FIFO-requesting Vulkan clients cleanly via wl_surface.frame().
+        export MESA_VK_WSI_PRESENT_MODE="${MESA_VK_WSI_PRESENT_MODE:-mailbox}"
         unset LIBGL_ALWAYS_SOFTWARE
         unset GALLIUM_DRIVER
         if [[ -f /usr/local/lib/libandy_kgsl_egl.so ]]; then
