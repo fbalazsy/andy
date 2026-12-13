@@ -169,17 +169,19 @@ impl Supervisor {
                 return Ok(());
             }
             if !self.cfg.dry_run && !gui_pids.is_empty() && self.container_mnt_ns_fd.is_some() {
-                self.run_screen_hook("lock", Duration::from_millis(800));
+                self.run_screen_hook("lock", Duration::from_millis(1800));
             }
             self.cgroup.set_screen_off(true, &gui_pids)
         } else {
+            let was_frozen = self.cgroup.is_frozen(&self.cgroup.gui_dir());
             let res = self.cgroup.set_screen_off(false, &gui_pids);
             if res.is_ok()
+                && was_frozen
                 && !self.cfg.dry_run
                 && !gui_pids.is_empty()
                 && self.container_mnt_ns_fd.is_some()
             {
-                self.run_screen_hook("wake", Duration::from_millis(400));
+                self.run_screen_hook("wake", Duration::from_millis(1200));
             }
             res
         }

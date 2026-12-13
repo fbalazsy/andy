@@ -2089,6 +2089,8 @@ typedef struct {
 
 static __thread AndyTlsSpawnCapture gTlsCap;
 
+typedef void (*AndySigHandlerFn)(int);
+
 static pid_t (*gRealForkFn)(void) = NULL;
 static int   (*gRealCloseFn)(int) = NULL;
 static int   (*gRealExecveFn)(const char*, char* const[], char* const[]) = NULL;
@@ -2098,6 +2100,9 @@ static int   (*gRealDup3Fn)(int, int, int) = NULL;
 static int   (*gRealFchdirFn)(int) = NULL;
 static int   (*gRealChdirFn)(const char*) = NULL;
 static int   (*gRealPthreadSigmaskFn)(int, const sigset_t*, sigset_t*) = NULL;
+static int   (*gRealSigprocmaskFn)(int, const sigset_t*, sigset_t*) = NULL;
+static int   (*gRealSigactionFn)(int, const struct sigaction*, struct sigaction*) = NULL;
+static AndySigHandlerFn (*gRealSignalFn)(int, AndySigHandlerFn) = NULL;
 static void  (*gRealUnderscoreExitFn)(int) = NULL;
 static long  (*gRealSyscallFn)(long, long, long, long, long, long, long) = NULL;
 
@@ -2115,6 +2120,9 @@ static void init_zygote_libc_syms_once(void) {
     gRealFchdirFn         = (int (*)(int))gRealLibcDlsym(RTLD_NEXT, "fchdir");
     gRealChdirFn          = (int (*)(const char*))gRealLibcDlsym(RTLD_NEXT, "chdir");
     gRealPthreadSigmaskFn = (int (*)(int, const sigset_t*, sigset_t*))gRealLibcDlsym(RTLD_NEXT, "pthread_sigmask");
+    gRealSigprocmaskFn    = (int (*)(int, const sigset_t*, sigset_t*))gRealLibcDlsym(RTLD_NEXT, "sigprocmask");
+    gRealSigactionFn      = (int (*)(int, const struct sigaction*, struct sigaction*))gRealLibcDlsym(RTLD_NEXT, "sigaction");
+    gRealSignalFn         = (AndySigHandlerFn (*)(int, AndySigHandlerFn))gRealLibcDlsym(RTLD_NEXT, "signal");
     gRealUnderscoreExitFn = (void (*)(int))gRealLibcDlsym(RTLD_NEXT, "_exit");
     gRealSyscallFn        = (long (*)(long, long, long, long, long, long, long))gRealLibcDlsym(RTLD_NEXT, "syscall");
 }
@@ -2858,6 +2866,48 @@ int pthread_sigmask(int how, const sigset_t* set, sigset_t* oldset) {
     return gRealPthreadSigmaskFn ? gRealPthreadSigmaskFn(how, set, oldset) : ENOSYS;
 }
 
+// Shield the parent process's signal dispositions while capturing a `vfork()`/`clone(CLONE_VM)`
+// child setup (e.g. `QProcessPrivate::execChild()` calling `sigaction(SIGPIPE, SIG_DFL)`).
+// The real forked child inside `andy_kgsl_zygote_loop()` resets standard signals to `SIG_DFL`
+// right before `execve()`.
+int sigprocmask(int how, const sigset_t* set, sigset_t* oldset) {
+    init_zygote_libc_syms();
+    if (!gZygoteServerMode && gTlsCap.active) {
+        if (set && how == SIG_SETMASK) {
+            gTlsCap.sigmask     = *set;
+            gTlsCap.has_sigmask = 1;
+        }
+        if (oldset && gRealSigprocmaskFn) {
+            return gRealSigprocmaskFn(SIG_SETMASK, NULL, oldset);
+        }
+        return 0;
+    }
+    return gRealSigprocmaskFn ? gRealSigprocmaskFn(how, set, oldset) : -1;
+}
+
+int sigaction(int signum, const struct sigaction* act, struct sigaction* oldact) {
+    init_zygote_libc_syms();
+    if (!gZygoteServerMode && gTlsCap.active) {
+        if (oldact && gRealSigactionFn) {
+            return gRealSigactionFn(signum, NULL, oldact);
+        }
+        return 0;
+    }
+    return gRealSigactionFn ? gRealSigactionFn(signum, act, oldact) : -1;
+}
+
+AndySigHandlerFn signal(int signum, AndySigHandlerFn handler) {
+    init_zygote_libc_syms();
+    if (!gZygoteServerMode && gTlsCap.active) {
+        struct sigaction oa;
+        if (gRealSigactionFn && gRealSigactionFn(signum, NULL, &oa) == 0) {
+            return oa.sa_handler;
+        }
+        return SIG_DFL;
+    }
+    return gRealSignalFn ? gRealSignalFn(signum, handler) : SIG_ERR;
+}
+
 static int handle_captured_exec(const char* path, char* const argv[], char* const envp[], int use_path) {
     int err = andy_zygote_request_spawn(path, argv, envp, use_path);
     if (gTlsCap.owned_dirfd >= 0 && gRealCloseFn) {
@@ -3007,6 +3057,13 @@ long syscall(long number, ...) {
     long a4 = va_arg(ap, long);
     long a5 = va_arg(ap, long);
     va_end(ap);
+
+    if (!gZygoteServerMode && gTlsCap.active && number == SYS_rt_sigaction) {
+        if (a2 != 0 && gRealSyscallFn) {
+            return gRealSyscallFn(number, a0, 0, a2, a3, a4, a5);
+        }
+        return 0;
+    }
 
     if (!gZygoteServerMode && gZygoteSock >= 0 && number == SYS_clone3) {
         const char* dbg = getenv("ANDY_KGSL_DEBUG");
