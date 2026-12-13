@@ -28,6 +28,17 @@ on post-fs-data
     restorecon_recursive /data/andy/run
     # Disable Android SystemUI ScreenDecorations / privacy dots on Display 0 so Linux owns the screen.
     setprop debug.disable_screen_decorations true
+    # Dedicated cgroup v1 cpuctl lane for focused Linux GUI tasks on hybrid GKI kernels
+    # where /sys/fs/cgroup (v2) has no cpu controller. Isolates uclamp tuning from Android's
+    # global /dev/cpuctl/top-app so we never fight PowerHAL boosts and drop to 0 when unfocused.
+    mkdir /dev/cpuctl/andy-gui 0755 root system
+    chown root system /dev/cpuctl/andy-gui/cgroup.procs
+    chmod 0664 /dev/cpuctl/andy-gui/cgroup.procs
+    chown root system /dev/cpuctl/andy-gui/tasks
+    chmod 0664 /dev/cpuctl/andy-gui/tasks
+    write /dev/cpuctl/andy-gui/cpu.shares 1024
+    write /dev/cpuctl/andy-gui/cpu.uclamp.min 0.00
+    write /dev/cpuctl/andy-gui/cpu.uclamp.latency_sensitive 0
 
 on property:sys.boot_completed=1
     exec - system system -- /system/bin/cmd statusbar send-disable-flag statusbar-expansion notification-peek system-icons clock notification-icons

@@ -237,7 +237,7 @@ impl CgroupManager {
             .into_iter()
             .flatten()
         {
-            for lane in ["top-app", "foreground", "background"] {
+            for lane in ["top-app", "andy-gui", "foreground", "background"] {
                 dirs.push(root.join(lane));
             }
         }
@@ -276,6 +276,7 @@ impl CgroupManager {
                     moved += 1;
                 }
             }
+            self.apply_v1_gui_uclamp(true);
             self.focused = true;
             Ok(moved)
         } else {
@@ -285,11 +286,12 @@ impl CgroupManager {
                 if self.has_v2_top_app {
                     top_dirs.push(self.cfg.cgroup_root.join(&self.cfg.top_app_rel));
                 }
-                for root in [&self.cfg.v1_cpuset_root, &self.cfg.v1_cpuctl_root]
-                    .into_iter()
-                    .flatten()
-                {
-                    top_dirs.push(root.join("top-app"));
+                if let Some(ref cpuset) = self.cfg.v1_cpuset_root {
+                    top_dirs.push(cpuset.join("top-app"));
+                }
+                if let Some(ref cpuctl) = self.cfg.v1_cpuctl_root {
+                    top_dirs.push(cpuctl.join("top-app"));
+                    top_dirs.push(cpuctl.join("andy-gui"));
                 }
                 for dir in top_dirs {
                     if let Ok(top_pids) = read_pids(&dir.join("cgroup.procs")) {
@@ -314,6 +316,7 @@ impl CgroupManager {
                     moved += 1;
                 }
             }
+            self.apply_v1_gui_uclamp(false);
             self.promoted_top_app_pids.clear();
             self.focused = false;
             Ok(moved)
@@ -331,6 +334,7 @@ impl CgroupManager {
             if self.focused || !self.promoted_top_app_pids.is_empty() {
                 self.set_focus(false, tracked_gui_pids)?;
             }
+            self.apply_v1_gui_uclamp(false);
             self.write_gui_freeze(true)?;
             self.screen_off = true;
         } else {
@@ -392,13 +396,55 @@ impl CgroupManager {
         }
     }
 
+    fn v1_cpuctl_gui_dir(&self) -> Option<PathBuf> {
+        self.cfg
+            .v1_cpuctl_root
+            .as_ref()
+            .map(|r| r.join("andy-gui"))
+            .filter(|p| p.is_dir())
+    }
+
+    /// Boost or release EAS `uclamp` on the dedicated `/dev/cpuctl/andy-gui` lane.
+    /// Zero idle cost: `uclamp.min` only affects scheduling of runnable tasks (active frames)
+    /// and resets to `0.00` whenever unfocused or screen-off.
+    fn apply_v1_gui_uclamp(&self, boosted: bool) {
+        let Some(dir) = self.v1_cpuctl_gui_dir() else {
+            return;
+        };
+        let (min_val, lat_val) = if boosted {
+            ("35.00\n", "1\n")
+        } else {
+            ("0.00\n", "0\n")
+        };
+        let is_real = self.is_real_cgroupfs || detect_cgroupfs(&dir);
+        for (file, val) in [
+            (dir.join("cpu.uclamp.min"), min_val),
+            (dir.join("cpu.uclamp.latency_sensitive"), lat_val),
+        ] {
+            if is_real || file.exists() {
+                let _ = fs::write(&file, val);
+            }
+        }
+    }
+
     fn move_v1_controllers(&self, pid: u32, lane: &str) -> bool {
         let mut moved_any = false;
-        for root in [&self.cfg.v1_cpuset_root, &self.cfg.v1_cpuctl_root]
-            .into_iter()
-            .flatten()
-        {
-            let target_dir = root.join(lane);
+        let controllers = [
+            (&self.cfg.v1_cpuset_root, lane),
+            (
+                &self.cfg.v1_cpuctl_root,
+                if lane == "top-app" && self.v1_cpuctl_gui_dir().is_some() {
+                    "andy-gui"
+                } else {
+                    lane
+                },
+            ),
+        ];
+        for (root_opt, target_lane) in controllers {
+            let Some(root) = root_opt else {
+                continue;
+            };
+            let target_dir = root.join(target_lane);
             let procs_path = target_dir.join("cgroup.procs");
             let tasks_path = target_dir.join("tasks");
             if self.is_real_cgroupfs || detect_cgroupfs(root) {
@@ -411,8 +457,14 @@ impl CgroupManager {
                     moved_any = true;
                 }
             } else if target_dir.is_dir() {
-                for other_lane in ["top-app", "foreground", "background", "system-background"] {
-                    if other_lane != lane {
+                for other_lane in [
+                    "top-app",
+                    "andy-gui",
+                    "foreground",
+                    "background",
+                    "system-background",
+                ] {
+                    if other_lane != target_lane {
                         let _ = remove_pid_from_mock_file(
                             &root.join(other_lane).join("cgroup.procs"),
                             pid,
@@ -682,5 +734,61 @@ mod tests {
         assert!(mgr.is_gui_frozen());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn v1_cpuctl_andy_gui_lane_boosts_on_focus_and_drops_on_unfocus() {
+        let base = temp_dir("v1-andy-gui");
+        let v2 = base.join("cgroup");
+        let v1_cpuset = base.join("cpuset");
+        let v1_cpuctl = base.join("cpuctl");
+        fs::create_dir_all(&v2).unwrap();
+        for lane in ["top-app", "foreground", "background"] {
+            fs::create_dir_all(v1_cpuset.join(lane)).unwrap();
+            fs::create_dir_all(v1_cpuctl.join(lane)).unwrap();
+        }
+        let andy_gui = v1_cpuctl.join("andy-gui");
+        fs::create_dir_all(&andy_gui).unwrap();
+        fs::write(andy_gui.join("cpu.uclamp.min"), "0.00\n").unwrap();
+        fs::write(andy_gui.join("cpu.uclamp.latency_sensitive"), "0\n").unwrap();
+        fs::write(v1_cpuctl.join("top-app/cpu.uclamp.min"), "0.00\n").unwrap();
+
+        let cfg = CgroupConfig {
+            cgroup_root: v2.clone(),
+            v1_cpuset_root: Some(v1_cpuset.clone()),
+            v1_cpuctl_root: Some(v1_cpuctl.clone()),
+            ..Default::default()
+        };
+        let mut mgr = CgroupManager::init(cfg).unwrap();
+
+        let gui_pid = 44001;
+        mgr.attach_pid(ProcessClass::Gui, gui_pid).unwrap();
+        mgr.set_focus(true, &[gui_pid]).unwrap();
+
+        assert_eq!(mgr.list_pids(&v1_cpuset.join("top-app")).unwrap(), vec![gui_pid]);
+        assert_eq!(mgr.list_pids(&andy_gui).unwrap(), vec![gui_pid]);
+        assert!(mgr.list_pids(&v1_cpuctl.join("top-app")).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(andy_gui.join("cpu.uclamp.min")).unwrap(), "35.00\n");
+        assert_eq!(
+            fs::read_to_string(andy_gui.join("cpu.uclamp.latency_sensitive")).unwrap(),
+            "1\n"
+        );
+        // Never mutates Android's global /dev/cpuctl/top-app.
+        assert_eq!(
+            fs::read_to_string(v1_cpuctl.join("top-app/cpu.uclamp.min")).unwrap(),
+            "0.00\n"
+        );
+
+        mgr.set_focus(false, &[gui_pid]).unwrap();
+        assert_eq!(mgr.list_pids(&v1_cpuset.join("foreground")).unwrap(), vec![gui_pid]);
+        assert_eq!(mgr.list_pids(&v1_cpuctl.join("foreground")).unwrap(), vec![gui_pid]);
+        assert!(mgr.list_pids(&andy_gui).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(andy_gui.join("cpu.uclamp.min")).unwrap(), "0.00\n");
+        assert_eq!(
+            fs::read_to_string(andy_gui.join("cpu.uclamp.latency_sensitive")).unwrap(),
+            "0\n"
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
