@@ -1,0 +1,791 @@
+Subject: [PATCH] flickable: natural touch scrolling physics
+
+Against Qt Declarative 6.12.1 (src/quick/items/qquickflickable.cpp).
+
+Stock Qt Quick Flickable defaults are tuned for pointer-driven desktop views
+and feel stiff on high-refresh-rate touchscreens:
+- Touch flick velocity is clamped to the platform theme default (2500 px/s)
+  even when QML does not explicitly set maximumFlickVelocity.
+- Constant deceleration produces an abrupt linear stop on fast flicks.
+- Chained multi-flick momentum only engages when contentHeight > 10x viewport.
+- Lifting a finger after careful positioning can trigger accidental flicks
+  from final-frame capacitance roll-off.
+- Overscroll uses linear drag (/2) with no asymptotic cap, and the default
+  rebound chains InQuad into OutExpo with a midpoint velocity kink.
+
+Improve touch scrolling without modifying any private class layout (ABI-safe;
+auxiliary per-instance state is stored in a file-static mutex-guarded QHash
+and removed deterministically in QQuickFlickable::~QQuickFlickable()):
+- Remove the default maximumFlickVelocity cap for touch drags/flicks unless
+  QML explicitly calls setMaximumFlickVelocity().
+- Use a smooth two-phase touch flick deceleration curve (high-inertia cruise
+  up to 0.4 s followed by velocity-proportional braking) via QEasingCurve
+  cubic Bezier segments unless QML explicitly sets flickDeceleration.
+- Accumulate momentum for chained same-direction touch flicks within 700 ms.
+- Apply a finger-lift stillness deadzone over the recent 80 ms touch window
+  (displacement < 6 px or direction reversal before lift zeroes release
+  velocity).
+- Replace linear /2 touch overscroll with hyperbolic rubber-band resistance
+  asymptotically capped at 30% of viewport extent, and replace the default
+  rebound with a critically-damped spring curve (omega = 18 rad/s).
+- Preserve programmatic flick()/flickTo(), mouse drag, wheel scrolling, and
+  explicit QML maximumFlickVelocity/flickDeceleration/rebound settings.
+
+--- a/src/quick/items/qquickflickable.cpp
++++ b/src/quick/items/qquickflickable.cpp
+@@ -24,8 +24,15 @@
+ #include <QtGui/qstylehints.h>
+ #include <QtGui/qaccessible.h>
+ #include <QtCore/qmath.h>
++#include <QtCore/qeasingcurve.h>
++#include <QtCore/qelapsedtimer.h>
++#include <QtCore/qhash.h>
++#include <QtCore/qmutex.h>
++#include <QtCore/qscopeguard.h>
++#include <QtCore/qvarlengtharray.h>
+ #include <qpa/qplatformtheme.h>
+ 
++#include <algorithm>
+ #include <math.h>
+ #include <cmath>
+ 
+@@ -45,6 +52,448 @@
+     return qAtan(t);
+ }
+ 
++namespace TouchPhysics {
++
++static constexpr qreal kUncappedTouchMaxVelocity = 25000.0;
++
++// Two-phase touch flick deceleration: brief high-inertia cruise followed by
++// velocity-proportional braking with a small static friction floor so motion
++// settles cleanly to zero velocity in finite time.
++static constexpr qreal kCruiseDurationMaxSec = 0.40;
++static constexpr qreal kCruiseFullSpeedRef = 400.0;
++static constexpr qreal kCruiseDecayRate = 0.85;
++static constexpr qreal kBrakeDecayRate = 3.2;
++static constexpr qreal kBrakeStaticDecel = 80.0;
++
++// Chained multi-flick momentum window.
++static constexpr qint64 kChainWindowMs = 700;
++static constexpr qreal kChainCarryFactor = 0.65;
++static constexpr qreal kChainStepBonus = 0.10;
++static constexpr int kMaxChainCount = 5;
++
++// Finger-lift stillness deadzone to prevent accidental flicks on release.
++static constexpr qint64 kStillnessWindowMs = 80;
++static constexpr qreal kStillnessMinDistancePx = 6.0;
++static constexpr qreal kReversalThresholdPx = 2.0;
++
++// Hyperbolic rubber-band overscroll capped smoothly at 30% of viewport extent.
++static constexpr qreal kRubberBandMaxRatio = 0.30;
++static constexpr qreal kRubberBandInitialSlope = 0.55;
++static constexpr qreal kRubberBandMinExtent = 100.0;
++
++// Critically-damped spring return (omega = 18 rad/s).
++static constexpr qreal kSpringOmega = 18.0;
++static constexpr qreal kSpringReferenceDurationSec = 0.40;
++
++struct TouchSample {
++    qint64 timeMs = 0;
++    qreal x = 0.0;
++    qreal y = 0.0;
++};
++
++struct AxisChainState {
++    qint64 lastReleaseMonoMs = -1;
++    qreal lastVelocity = 0.0;
++    qreal prePressVelocity = 0.0;
++    int chainCount = 0;
++};
++
++struct FlickableTouchState {
++    bool explicitMaxVelocity = false;
++    bool explicitDeceleration = false;
++    bool inTouchFlick = false;
++    QVarLengthArray<TouchSample, 24> recentSamples;
++    AxisChainState hChain;
++    AxisChainState vChain;
++};
++
++struct StateRegistry {
++    QMutex mutex;
++    QHash<const void *, FlickableTouchState> states;
++};
++
++Q_GLOBAL_STATIC(StateRegistry, g_touchStates)
++
++static qint64 monotonicNowMs()
++{
++    QElapsedTimer now;
++    now.start();
++    return now.msecsSinceReference();
++}
++
++static void removeState(const void *key)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return;
++    QMutexLocker locker(&g_touchStates->mutex);
++    g_touchStates->states.remove(key);
++}
++
++static void markExplicitMaxVelocity(const void *key)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return;
++    QMutexLocker locker(&g_touchStates->mutex);
++    g_touchStates->states[key].explicitMaxVelocity = true;
++}
++
++static void markExplicitDeceleration(const void *key)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return;
++    QMutexLocker locker(&g_touchStates->mutex);
++    g_touchStates->states[key].explicitDeceleration = true;
++}
++
++static bool hasExplicitMaxVelocity(const void *key)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return false;
++    QMutexLocker locker(&g_touchStates->mutex);
++    const auto it = g_touchStates->states.constFind(key);
++    return it != g_touchStates->states.constEnd() && it->explicitMaxVelocity;
++}
++
++static bool hasExplicitDeceleration(const void *key)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return false;
++    QMutexLocker locker(&g_touchStates->mutex);
++    const auto it = g_touchStates->states.constFind(key);
++    return it != g_touchStates->states.constEnd() && it->explicitDeceleration;
++}
++
++static void setInTouchFlick(const void *key, bool active)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return;
++    QMutexLocker locker(&g_touchStates->mutex);
++    if (active) {
++        g_touchStates->states[key].inTouchFlick = true;
++    } else {
++        auto it = g_touchStates->states.find(key);
++        if (it != g_touchStates->states.end())
++            it->inTouchFlick = false;
++    }
++}
++
++static bool isInTouchFlick(const void *key)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return false;
++    QMutexLocker locker(&g_touchStates->mutex);
++    const auto it = g_touchStates->states.constFind(key);
++    return it != g_touchStates->states.constEnd() && it->inTouchFlick;
++}
++
++static void recordSampleLocked(QVarLengthArray<TouchSample, 24> &samples, qint64 timeMs, const QPointF &pos)
++{
++    if (!samples.isEmpty() && timeMs < samples.last().timeMs)
++        samples.clear();
++    samples.append(TouchSample{timeMs, pos.x(), pos.y()});
++
++    const qint64 pruneBefore = timeMs - (kStillnessWindowMs * 2);
++    qsizetype dropCount = 0;
++    while (samples.size() - dropCount > 2 && samples[dropCount].timeMs < pruneBefore)
++        ++dropCount;
++    while (samples.size() - dropCount > 24)
++        ++dropCount;
++    if (dropCount > 0)
++        samples.remove(0, dropCount);
++}
++
++static void onTouchPress(const void *key, qint64 eventTimeMs, const QPointF &pos,
++                         qreal liveHVelocity, qreal liveVVelocity)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return;
++    const qint64 nowMs = monotonicNowMs();
++    QMutexLocker locker(&g_touchStates->mutex);
++    auto &st = g_touchStates->states[key];
++    st.recentSamples.clear();
++    recordSampleLocked(st.recentSamples, eventTimeMs, pos);
++
++    st.hChain.prePressVelocity = liveHVelocity;
++    st.vChain.prePressVelocity = liveVVelocity;
++    if (st.hChain.lastReleaseMonoMs >= 0 && (nowMs - st.hChain.lastReleaseMonoMs) > kChainWindowMs) {
++        st.hChain.chainCount = 0;
++        st.hChain.lastVelocity = 0.0;
++    }
++    if (st.vChain.lastReleaseMonoMs >= 0 && (nowMs - st.vChain.lastReleaseMonoMs) > kChainWindowMs) {
++        st.vChain.chainCount = 0;
++        st.vChain.lastVelocity = 0.0;
++    }
++}
++
++static void onTouchMove(const void *key, qint64 eventTimeMs, const QPointF &pos)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return;
++    QMutexLocker locker(&g_touchStates->mutex);
++    auto &st = g_touchStates->states[key];
++    recordSampleLocked(st.recentSamples, eventTimeMs, pos);
++}
++
++static void onTouchCancel(const void *key)
++{
++    if (!key || g_touchStates.isDestroyed())
++        return;
++    QMutexLocker locker(&g_touchStates->mutex);
++    auto it = g_touchStates->states.find(key);
++    if (it != g_touchStates->states.end()) {
++        it->recentSamples.clear();
++        it->hChain.prePressVelocity = 0.0;
++        it->vChain.prePressVelocity = 0.0;
++        it->inTouchFlick = false;
++    }
++}
++
++static qreal sampleCoord(const TouchSample &s, bool isX)
++{
++    return isX ? s.x : s.y;
++}
++
++static bool shouldZeroAxisVelocityOnLift(const QVarLengthArray<TouchSample, 24> &samples,
++                                         qint64 releaseTimeMs, qreal releaseCoord,
++                                         qreal candidateVelocity, bool isX)
++{
++    if (samples.isEmpty() || qFuzzyIsNull(candidateVelocity))
++        return false;
++
++    if (releaseTimeMs - samples.last().timeMs >= kStillnessWindowMs)
++        return true;
++
++    const qint64 cutoff = releaseTimeMs - kStillnessWindowMs;
++    qsizetype startIdx = samples.size() - 1;
++    while (startIdx > 0 && samples[startIdx].timeMs >= cutoff)
++        --startIdx;
++
++    qreal windowStartCoord = sampleCoord(samples[startIdx], isX);
++    qsizetype scanIdx = startIdx;
++    if (samples[startIdx].timeMs < cutoff && startIdx + 1 < samples.size()) {
++        const auto &a = samples[startIdx];
++        const auto &b = samples[startIdx + 1];
++        const qint64 span = b.timeMs - a.timeMs;
++        if (span > 0) {
++            const qreal frac = qBound(qreal(0.0), qreal(cutoff - a.timeMs) / qreal(span), qreal(1.0));
++            windowStartCoord = sampleCoord(a, isX) + frac * (sampleCoord(b, isX) - sampleCoord(a, isX));
++        }
++        scanIdx = startIdx + 1;
++    }
++
++    const qreal netDelta = releaseCoord - windowStartCoord;
++    if (qAbs(netDelta) < kStillnessMinDistancePx)
++        return true;
++
++    const qreal dir = (netDelta >= 0.0) ? 1.0 : -1.0;
++    if (candidateVelocity * dir < 0.0)
++        return true;
++
++    qreal maxForward = 0.0;
++    for (qsizetype i = scanIdx; i < samples.size(); ++i) {
++        const qreal proj = (sampleCoord(samples[i], isX) - windowStartCoord) * dir;
++        if (proj > maxForward)
++            maxForward = proj;
++    }
++    const qreal finalForward = netDelta * dir;
++    if (maxForward - finalForward >= kReversalThresholdPx)
++        return true;
++
++    return false;
++}
++
++static qreal applyChainedFlickAxis(AxisChainState &chain, qreal rawVelocity, qint64 nowMs,
++                                   bool atOpposingBound, qreal maxCap)
++{
++    if (qFuzzyIsNull(rawVelocity) || atOpposingBound) {
++        chain.chainCount = 0;
++        chain.lastVelocity = 0.0;
++        chain.lastReleaseMonoMs = -1;
++        chain.prePressVelocity = 0.0;
++        return rawVelocity;
++    }
++
++    const bool withinWindow = (chain.lastReleaseMonoMs >= 0)
++            && ((nowMs - chain.lastReleaseMonoMs) <= kChainWindowMs);
++    const qreal referenceVel = (qAbs(chain.prePressVelocity) > 10.0)
++            ? chain.prePressVelocity
++            : (withinWindow ? chain.lastVelocity : 0.0);
++    const bool sameDirection = !qFuzzyIsNull(referenceVel)
++            && ((rawVelocity > 0.0) == (referenceVel > 0.0));
++
++    qreal result = rawVelocity;
++    if (withinWindow && sameDirection) {
++        const qreal dtMs = qMax(qreal(0.0), qreal(nowMs - chain.lastReleaseMonoMs));
++        const qreal decayedLast = qAbs(chain.lastVelocity) * std::exp(-dtMs / qreal(kChainWindowMs));
++        const qreal carry = qMax(qAbs(chain.prePressVelocity), decayedLast);
++        chain.chainCount = qMin(chain.chainCount + 1, kMaxChainCount);
++        const qreal sign = rawVelocity > 0.0 ? 1.0 : -1.0;
++        const qreal bonus = 1.0 + kChainStepBonus * chain.chainCount;
++        result = (rawVelocity + sign * carry * kChainCarryFactor) * bonus;
++    } else {
++        chain.chainCount = 0;
++    }
++
++    if (maxCap > 0.0)
++        result = qBound(-maxCap, result, maxCap);
++
++    chain.lastReleaseMonoMs = nowMs;
++    chain.lastVelocity = result;
++    chain.prePressVelocity = 0.0;
++    return result;
++}
++
++static qreal rubberBandMaxOvershoot(qreal viewportExtent)
++{
++    return kRubberBandMaxRatio * qMax(viewportExtent, kRubberBandMinExtent);
++}
++
++static qreal rubberBandOverscroll(qreal rawOvershoot, qreal viewportExtent)
++{
++    const qreal absRaw = qAbs(rawOvershoot);
++    if (absRaw <= 0.0)
++        return 0.0;
++    const qreal maxOverscroll = rubberBandMaxOvershoot(viewportExtent);
++    const qreal scaled = kRubberBandInitialSlope * absRaw;
++    const qreal result = (scaled * maxOverscroll) / (scaled + maxOverscroll);
++    return rawOvershoot >= 0.0 ? result : -result;
++}
++
++static qreal criticallyDampedSpringEasing(qreal progress)
++{
++    if (progress <= 0.0)
++        return 0.0;
++    if (progress >= 1.0)
++        return 1.0;
++    const qreal wtEnd = kSpringOmega * kSpringReferenceDurationSec;
++    const qreal norm = 1.0 - (1.0 + wtEnd) * std::exp(-wtEnd);
++    const qreal wt = wtEnd * progress;
++    return (1.0 - (1.0 + wt) * std::exp(-wt)) / norm;
++}
++
++struct TwoPhasePlan {
++    qreal v0 = 0.0;
++    qreal cruiseSec = 0.0;
++    qreal v1 = 0.0;
++    qreal cruiseDist = 0.0;
++    qreal totalSec = 0.0;
++    qreal totalDist = 0.0;
++};
++
++static TwoPhasePlan computeTwoPhasePlan(qreal speed)
++{
++    TwoPhasePlan plan;
++    plan.v0 = qAbs(speed);
++    if (plan.v0 <= 0.0)
++        return plan;
++
++    plan.cruiseSec = kCruiseDurationMaxSec * qBound(qreal(0.0), plan.v0 / kCruiseFullSpeedRef, qreal(1.0));
++    const qreal cruiseDecay = std::exp(-kCruiseDecayRate * plan.cruiseSec);
++    plan.v1 = plan.v0 * cruiseDecay;
++    plan.cruiseDist = (plan.v0 / kCruiseDecayRate) * (1.0 - cruiseDecay);
++
++    const qreal brakeRatio = (kBrakeDecayRate * plan.v1) / kBrakeStaticDecel;
++    const qreal brakeSec = std::log(1.0 + brakeRatio) / kBrakeDecayRate;
++    const qreal brakeDist = (plan.v1 / kBrakeDecayRate)
++            - (kBrakeStaticDecel / kBrakeDecayRate) * brakeSec;
++
++    plan.totalSec = plan.cruiseSec + brakeSec;
++    plan.totalDist = plan.cruiseDist + qMax(qreal(0.0), brakeDist);
++    return plan;
++}
++
++static qreal evalTwoPhaseDistance(const TwoPhasePlan &plan, qreal t)
++{
++    if (t <= 0.0 || plan.v0 <= 0.0)
++        return 0.0;
++    if (t <= plan.cruiseSec)
++        return (plan.v0 / kCruiseDecayRate) * (1.0 - std::exp(-kCruiseDecayRate * t));
++
++    const qreal tau = qMin(t - plan.cruiseSec, plan.totalSec - plan.cruiseSec);
++    const qreal offset = kBrakeStaticDecel / kBrakeDecayRate;
++    const qreal brakeDist = ((plan.v1 + offset) / kBrakeDecayRate) * (1.0 - std::exp(-kBrakeDecayRate * tau))
++            - offset * tau;
++    return plan.cruiseDist + qMax(qreal(0.0), brakeDist);
++}
++
++static qreal evalTwoPhaseSpeed(const TwoPhasePlan &plan, qreal t)
++{
++    if (t <= 0.0 || plan.v0 <= 0.0)
++        return plan.v0;
++    if (t <= plan.cruiseSec)
++        return plan.v0 * std::exp(-kCruiseDecayRate * t);
++
++    const qreal tau = qMin(t - plan.cruiseSec, plan.totalSec - plan.cruiseSec);
++    const qreal offset = kBrakeStaticDecel / kBrakeDecayRate;
++    return qMax(qreal(0.0), (plan.v1 + offset) * std::exp(-kBrakeDecayRate * tau) - offset);
++}
++
++static qreal solveTimeForDistance(const TwoPhasePlan &plan, qreal targetDist)
++{
++    if (targetDist <= 0.0 || plan.totalDist <= 0.0)
++        return 0.0;
++    if (targetDist >= plan.totalDist)
++        return plan.totalSec;
++
++    qreal lo = 0.0;
++    qreal hi = plan.totalSec;
++    for (int i = 0; i < 28; ++i) {
++        const qreal mid = 0.5 * (lo + hi);
++        if (evalTwoPhaseDistance(plan, mid) < targetDist)
++            lo = mid;
++        else
++            hi = mid;
++    }
++    return 0.5 * (lo + hi);
++}
++
++static QEasingCurve buildTwoPhaseCurve(const TwoPhasePlan &plan, qreal durationSec, qreal distance)
++{
++    QEasingCurve curve(QEasingCurve::BezierSpline);
++    if (durationSec <= 0.0 || distance <= 0.0)
++        return QEasingCurve(QEasingCurve::OutQuad);
++
++    QVarLengthArray<qreal, 8> knots;
++    knots.append(0.0);
++    if (durationSec <= plan.cruiseSec + 1e-4) {
++        knots.append(durationSec * 0.5);
++        knots.append(durationSec);
++    } else {
++        if (plan.cruiseSec > 1e-4) {
++            knots.append(plan.cruiseSec * 0.5);
++            knots.append(plan.cruiseSec);
++        }
++        const qreal brakeSpan = durationSec - plan.cruiseSec;
++        static constexpr qreal kBrakeFracs[] = { 0.15, 0.35, 0.65, 1.0 };
++        for (qreal frac : kBrakeFracs)
++            knots.append(plan.cruiseSec + brakeSpan * frac);
++    }
++
++    for (qsizetype i = 0; i + 1 < knots.size(); ++i) {
++        const qreal t0 = knots[i];
++        const qreal t1 = knots[i + 1];
++        const qreal u0 = t0 / durationSec;
++        const qreal u1 = (i + 2 == knots.size()) ? 1.0 : (t1 / durationSec);
++        const qreal du = u1 - u0;
++        if (du <= 1e-6)
++            continue;
++
++        const qreal y0 = evalTwoPhaseDistance(plan, t0) / distance;
++        const qreal y1 = (i + 2 == knots.size()) ? 1.0 : (evalTwoPhaseDistance(plan, t1) / distance);
++        const qreal m0 = evalTwoPhaseSpeed(plan, t0) * durationSec / distance;
++        const qreal m1 = evalTwoPhaseSpeed(plan, t1) * durationSec / distance;
++
++        const qreal c1y = qBound(y0, y0 + (m0 * du) / 3.0, y1);
++        const qreal c2y = qBound(y0, y1 - (m1 * du) / 3.0, y1);
++        curve.addCubicBezierSegment(QPointF(u0 + du / 3.0, c1y),
++                                    QPointF(u1 - du / 3.0, c2y),
++                                    QPointF(u1, y1));
++    }
++    return curve;
++}
++
++} // namespace TouchPhysics
++
+ QQuickFlickableVisibleArea::QQuickFlickableVisibleArea(QQuickFlickable *parent)
+     : QObject(parent), flickable(parent), m_xPosition(0.), m_widthRatio(0.)
+     , m_yPosition(0.), m_heightRatio(0.)
+@@ -393,11 +842,44 @@
+     }
+     if (maxDistance > 0 || boundsBehavior & QQuickFlickable::OvershootBounds) {
+         qreal v = velocity;
+-        if (maxVelocity != -1 && maxVelocity < qAbs(v)) {
++        const bool touchFlick = TouchPhysics::isInTouchFlick(this);
++        const bool explicitMaxVel = TouchPhysics::hasExplicitMaxVelocity(this);
++        const bool explicitDecel = TouchPhysics::hasExplicitDeceleration(this);
++        const qreal effectiveMaxVel = (touchFlick && !explicitMaxVel)
++                ? TouchPhysics::kUncappedTouchMaxVelocity
++                : maxVelocity;
++        if (effectiveMaxVel != -1 && effectiveMaxVel < qAbs(v)) {
+             if (v < 0)
+-                v = -maxVelocity;
++                v = -effectiveMaxVel;
+             else
+-                v = maxVelocity;
++                v = effectiveMaxVel;
++        }
++
++        if (touchFlick && !explicitDecel) {
++            const auto plan = TouchPhysics::computeTwoPhasePlan(v);
++            const bool allowOvershoot = (boundsBehavior & QQuickFlickable::OvershootBounds) != 0;
++            const qreal targetDist = allowOvershoot ? plan.totalDist : qMin(plan.totalDist, maxDistance);
++            const qreal durationSec = allowOvershoot
++                    ? plan.totalSec
++                    : TouchPhysics::solveTimeForDistance(plan, targetDist);
++            const int durationMs = qRound(durationSec * 1000.0);
++
++            resetTimeline(data);
++            if (!data.inOvershoot && durationMs > 0 && targetDist >= 0.5) {
++                const qreal signedDist = (v > 0) ? targetDist : -targetDist;
++                const qreal target = (!allowOvershoot && plan.totalDist > maxDistance)
++                        ? ((v > 0) ? minExtent : maxExtent)
++                        : std::round(data.move.value() + signedDist);
++                const QEasingCurve curve = TouchPhysics::buildTwoPhaseCurve(plan, durationSec, targetDist);
++                timeline.move(data.move, target, curve, durationMs);
++            }
++            timeline.callback(QQuickTimeLineCallback(&data.move, fixupCallback, this));
++
++            if (&data == &hData)
++                return !hData.flicking && q->xflick();
++            else if (&data == &vData)
++                return !vData.flicking && q->yflick();
++            return false;
+         }
+ 
+         qreal accel = eventType == QEvent::Wheel ? wheelDeceleration : deceleration;
+@@ -484,9 +966,9 @@
+                 q->movementStarting();
+                 data.fixingUp = true;
+             } else {
+-                qreal dist = toPos - data.move;
+-                timeline.move(data.move, toPos - dist/2, QEasingCurve(QEasingCurve::InQuad), fixupDuration/4);
+-                timeline.move(data.move, toPos, QEasingCurve(QEasingCurve::OutExpo), 3*fixupDuration/4);
++                QEasingCurve springCurve;
++                springCurve.setCustomType(&TouchPhysics::criticallyDampedSpringEasing);
++                timeline.move(data.move, toPos, springCurve, fixupDuration);
+                 data.fixingUp = true;
+             }
+         }
+@@ -819,6 +1301,7 @@
+ 
+ QQuickFlickable::~QQuickFlickable()
+ {
++    TouchPhysics::removeState(d_func());
+ }
+ 
+ /*!
+@@ -1179,7 +1662,15 @@
+     else
+         q->setKeepTouchGrab(stealGrab);
+ 
+-    maybeBeginDrag(computeCurrentTime(event), event->points().first().position(),
++    const qint64 pressTimeMs = computeCurrentTime(event);
++    const QPointF pressPosition = event->points().first().position();
++    if (QQuickDeliveryAgentPrivate::isTouchEvent(event)) {
++        TouchPhysics::onTouchPress(this, pressTimeMs, pressPosition,
++                                   -hData.smoothVelocity.value(),
++                                   -vData.smoothVelocity.value());
++    }
++
++    maybeBeginDrag(pressTimeMs, pressPosition,
+                    event->isSinglePointEvent() ? static_cast<QSinglePointEvent *>(event)->buttons()
+                                                : Qt::NoButton);
+ }
+@@ -1261,6 +1752,12 @@
+     bool prevHMoved = hMoved;
+     bool prevVMoved = vMoved;
+ 
++    const qreal effectiveMaxVel = (isTouchEvent && !TouchPhysics::hasExplicitMaxVelocity(this))
++            ? TouchPhysics::kUncappedTouchMaxVelocity
++            : maxVelocity;
++    if (isTouchEvent)
++        TouchPhysics::onTouchMove(this, currentTimestamp, localPos);
++
+     qint64 elapsedSincePress = currentTimestamp - lastPressTime;
+     qCDebug(lcFlickable).nospace() << currentTimestamp << ' ' << eventType << " drag @ " << localPos.x() << ',' << localPos.y()
+                                    << " \u0394 " << deltas.x() << ',' << deltas.y() << " vel " << velocity.x() << ',' << velocity.y()
+@@ -1290,9 +1787,9 @@
+             } else {
+                 qreal vel = velocity.y() / QML_FLICK_OVERSHOOTFRICTION;
+                 if (vel > 0. && vel > vData.velocity)
+-                    vData.velocity = qMin(velocity.y() / QML_FLICK_OVERSHOOTFRICTION, maxVelocity);
++                    vData.velocity = qMin(velocity.y() / QML_FLICK_OVERSHOOTFRICTION, effectiveMaxVel);
+                 else if (vel < 0. && vel < vData.velocity)
+-                    vData.velocity = qMax(velocity.y() / QML_FLICK_OVERSHOOTFRICTION, -maxVelocity);
++                    vData.velocity = qMax(velocity.y() / QML_FLICK_OVERSHOOTFRICTION, -effectiveMaxVel);
+                 if (newY > minY) {
+                     // Overshoot beyond the top.  But don't wait for momentum phase to end before returning to bounds.
+                     if (momentum && vData.atBeginning) {
+@@ -1306,6 +1803,8 @@
+                         qreal overshoot = (newY - minY) * vData.velocity / maxVelocity / QML_FLICK_OVERSHOOTFRICTION;
+                         overshoot = QML_FLICK_OVERSHOOT * effectiveDevicePixelRatio() * EaseOvershoot(overshoot / QML_FLICK_OVERSHOOT / effectiveDevicePixelRatio());
+                         newY = minY + overshoot;
++                    } else if (isTouchEvent) {
++                        newY = minY + TouchPhysics::rubberBandOverscroll(newY - minY, q->height());
+                     } else {
+                         newY = minY + (newY - minY) / 2;
+                     }
+@@ -1322,6 +1821,8 @@
+                         qreal overshoot = (newY - maxY) * vData.velocity / maxVelocity / QML_FLICK_OVERSHOOTFRICTION;
+                         overshoot = QML_FLICK_OVERSHOOT * effectiveDevicePixelRatio() * EaseOvershoot(overshoot / QML_FLICK_OVERSHOOT / effectiveDevicePixelRatio());
+                         newY = maxY - overshoot;
++                    } else if (isTouchEvent) {
++                        newY = maxY + TouchPhysics::rubberBandOverscroll(newY - maxY, q->height());
+                     } else {
+                         newY = maxY + (newY - maxY) / 2;
+                     }
+@@ -1363,9 +1864,9 @@
+             } else {
+                 qreal vel = velocity.x() / QML_FLICK_OVERSHOOTFRICTION;
+                 if (vel > 0. && vel > hData.velocity)
+-                    hData.velocity = qMin(velocity.x() / QML_FLICK_OVERSHOOTFRICTION, maxVelocity);
++                    hData.velocity = qMin(velocity.x() / QML_FLICK_OVERSHOOTFRICTION, effectiveMaxVel);
+                 else if (vel < 0. && vel < hData.velocity)
+-                    hData.velocity = qMax(velocity.x() / QML_FLICK_OVERSHOOTFRICTION, -maxVelocity);
++                    hData.velocity = qMax(velocity.x() / QML_FLICK_OVERSHOOTFRICTION, -effectiveMaxVel);
+                 if (newX > minX) {
+                     // Overshoot beyond the left.  But don't wait for momentum phase to end before returning to bounds.
+                     if (momentum && hData.atBeginning) {
+@@ -1379,6 +1880,8 @@
+                         qreal overshoot = (newX - minX) * hData.velocity / maxVelocity / QML_FLICK_OVERSHOOTFRICTION;
+                         overshoot = QML_FLICK_OVERSHOOT * effectiveDevicePixelRatio() * EaseOvershoot(overshoot / QML_FLICK_OVERSHOOT / effectiveDevicePixelRatio());
+                         newX = minX + overshoot;
++                    } else if (isTouchEvent) {
++                        newX = minX + TouchPhysics::rubberBandOverscroll(newX - minX, q->width());
+                     } else {
+                         newX = minX + (newX - minX) / 2;
+                     }
+@@ -1395,6 +1898,8 @@
+                         qreal overshoot = (newX - maxX) * hData.velocity / maxVelocity / QML_FLICK_OVERSHOOTFRICTION;
+                         overshoot = QML_FLICK_OVERSHOOT * effectiveDevicePixelRatio() * EaseOvershoot(overshoot / QML_FLICK_OVERSHOOT / effectiveDevicePixelRatio());
+                         newX = maxX - overshoot;
++                    } else if (isTouchEvent) {
++                        newX = maxX + TouchPhysics::rubberBandOverscroll(newX - maxX, q->width());
+                     } else {
+                         newX = maxX + (newX - maxX) / 2;
+                     }
+@@ -1446,9 +1951,9 @@
+ 
+     lastPosTime = currentTimestamp;
+     if (q->yflick() && !rejectY)
+-        vData.addVelocitySample(velocity.y(), maxVelocity);
++        vData.addVelocitySample(velocity.y(), effectiveMaxVel);
+     if (q->xflick() && !rejectX)
+-        hData.addVelocitySample(velocity.x(), maxVelocity);
++        hData.addVelocitySample(velocity.x(), effectiveMaxVel);
+     lastPos = localPos;
+ }
+ 
+@@ -1496,8 +2001,10 @@
+     q->setKeepTouchGrab(false);
+     pressed = false;
+ 
++    const bool isTouchEvent = QQuickDeliveryAgentPrivate::isTouchEvent(event);
++    const qint64 releaseTimeMs = computeCurrentTime(event);
+     // if we drag then pause before release we should not cause a flick.
+-    qint64 elapsed = computeCurrentTime(event) - lastPosTime;
++    qint64 elapsed = releaseTimeMs - lastPosTime;
+ 
+     vData.updateVelocity();
+     hData.updateVelocity();
+@@ -1520,9 +2027,11 @@
+         vVelocity = (event->device()->capabilities().testFlag(QInputDevice::Capability::Velocity)
+                 ? eventVelocity.y() : vData.velocity);
+     }
+-    if ((vData.atBeginning && vVelocity > 0.) || (vData.atEnd && vVelocity < 0.)) {
++    const bool vAtOpposingBound = (vData.atBeginning && vVelocity > 0.) || (vData.atEnd && vVelocity < 0.);
++    if (vAtOpposingBound) {
+         vVelocity /= 2;
+-    } else if (vData.continuousFlickVelocity != 0.0
++    } else if (!isTouchEvent
++               && vData.continuousFlickVelocity != 0.0
+                && vData.viewSize/q->height() > QML_FLICK_MULTIFLICK_RATIO
+                && ((vVelocity > 0) == (vData.continuousFlickVelocity > 0))
+                && qAbs(vVelocity) > QML_FLICK_MULTIFLICK_THRESHOLD) {
+@@ -1535,9 +2044,11 @@
+         hVelocity = (event->device()->capabilities().testFlag(QInputDevice::Capability::Velocity)
+                      ? eventVelocity.x() : hData.velocity);
+     }
+-    if ((hData.atBeginning && hVelocity > 0.) || (hData.atEnd && hVelocity < 0.)) {
++    const bool hAtOpposingBound = (hData.atBeginning && hVelocity > 0.) || (hData.atEnd && hVelocity < 0.);
++    if (hAtOpposingBound) {
+         hVelocity /= 2;
+-    } else if (hData.continuousFlickVelocity != 0.0
++    } else if (!isTouchEvent
++               && hData.continuousFlickVelocity != 0.0
+                && hData.viewSize/q->width() > QML_FLICK_MULTIFLICK_RATIO
+                && ((hVelocity > 0) == (hData.continuousFlickVelocity > 0))
+                && qAbs(hVelocity) > QML_FLICK_MULTIFLICK_THRESHOLD) {
+@@ -1545,13 +2056,37 @@
+         canBoost = true;
+     }
+ 
+-    flickBoost = canBoost ? qBound(1.0, flickBoost+0.25, QML_FLICK_MULTIFLICK_MAXBOOST) : 1.0;
++    if (isTouchEvent) {
++        const qint64 nowMonoMs = TouchPhysics::monotonicNowMs();
++        if (!TouchPhysics::g_touchStates.isDestroyed()) {
++            QMutexLocker locker(&TouchPhysics::g_touchStates->mutex);
++            auto &st = TouchPhysics::g_touchStates->states[this];
++            const qreal touchCap = st.explicitMaxVelocity ? maxVelocity : TouchPhysics::kUncappedTouchMaxVelocity;
++            if (TouchPhysics::shouldZeroAxisVelocityOnLift(st.recentSamples, releaseTimeMs, pos.y(), vVelocity, false))
++                vVelocity = 0.0;
++            if (TouchPhysics::shouldZeroAxisVelocityOnLift(st.recentSamples, releaseTimeMs, pos.x(), hVelocity, true))
++                hVelocity = 0.0;
++            vVelocity = TouchPhysics::applyChainedFlickAxis(st.vChain, vVelocity, nowMonoMs, vAtOpposingBound, touchCap);
++            hVelocity = TouchPhysics::applyChainedFlickAxis(st.hChain, hVelocity, nowMonoMs, hAtOpposingBound, touchCap);
++            st.recentSamples.clear();
++        }
++        flickBoost = 1.0;
++    } else {
++        flickBoost = canBoost ? qBound(1.0, flickBoost+0.25, QML_FLICK_MULTIFLICK_MAXBOOST) : 1.0;
++    }
+     const int flickThreshold = QGuiApplicationPrivate::platformTheme()->themeHint(QPlatformTheme::FlickStartDistance).toInt();
+ 
+     bool anyPointGrabbed = event->points().constEnd() !=
+             std::find_if(event->points().constBegin(),event->points().constEnd(),
+                 [q, event](const QEventPoint &point) { return event->exclusiveGrabber(point) == q; });
+ 
++    if (isTouchEvent)
++        TouchPhysics::setInTouchFlick(this, true);
++    auto resetTouchFlickGuard = qScopeGuard([this, isTouchEvent]() {
++        if (isTouchEvent)
++            TouchPhysics::setInTouchFlick(this, false);
++    });
++
+     bool flickedVertically = false;
+     vVelocity *= flickBoost;
+     const bool isVerticalFlickAllowed = anyPointGrabbed &&
+@@ -2190,11 +2725,15 @@
+             && (data.move.value() > minExtent || data.move.value() < maxExtent)
+             && qAbs(data.smoothVelocity.value()) > 10) {
+         // Increase deceleration if we've passed a bound
++        Q_Q(QQuickFlickable);
+         qreal overBound = data.move.value() > minExtent
+                 ? data.move.value() - minExtent
+                 : maxExtent - data.move.value();
+         data.inOvershoot = true;
+-        qreal maxDistance = overShootDistance(qAbs(data.smoothVelocity.value())) - overBound;
++        const qreal viewportExtent = (&data == &hData) ? q->width() : q->height();
++        const qreal cappedOvershoot = qMin(overShootDistance(qAbs(data.smoothVelocity.value())),
++                                           TouchPhysics::rubberBandMaxOvershoot(viewportExtent));
++        qreal maxDistance = cappedOvershoot - overBound;
+         resetTimeline(data);
+         if (maxDistance > 0)
+             timeline.accel(data.move, -data.smoothVelocity.value(), deceleration*QML_FLICK_OVERSHOOTFRICTION, maxDistance);
+@@ -3006,6 +3545,7 @@
+ void QQuickFlickablePrivate::cancelInteraction()
+ {
+     Q_Q(QQuickFlickable);
++    TouchPhysics::onTouchCancel(this);
+     if (pressed) {
+         clearDelayedPress();
+         pressed = false;
+@@ -3202,6 +3742,7 @@
+ void QQuickFlickable::setMaximumFlickVelocity(qreal v)
+ {
+     Q_D(QQuickFlickable);
++    TouchPhysics::markExplicitMaxVelocity(d);
+     if (v == d->maxVelocity)
+         return;
+     d->maxVelocity = v;
+@@ -3226,6 +3767,7 @@
+ void QQuickFlickable::setFlickDeceleration(qreal deceleration)
+ {
+     Q_D(QQuickFlickable);
++    TouchPhysics::markExplicitDeceleration(d);
+     if (deceleration == d->deceleration)
+         return;
+     d->deceleration = qMax(0.001, deceleration);

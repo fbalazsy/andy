@@ -35,8 +35,13 @@ export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_SESSION_TYPE="wayland"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
 
-# Limit glibc per-thread malloc arenas across the session (prevents 64-arena anon RSS bloat on 8-core ARM64).
+# Limit glibc per-thread malloc arenas and trim freed heap sooner on multi-core ARM64.
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-65536}"
+# Keep Mesa's shader cache in a single file and stop Qt Quick from running synthetic
+# frame-synchronous hover hit-tests on touch drags (preserves real pointer hover).
+export MESA_DISK_CACHE_SINGLE_FILE="${MESA_DISK_CACHE_SINGLE_FILE:-1}"
+export QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL="${QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL:--1}"
 
 # Linux owns text input; the Android IME is suppressed in AndySurface.
 export INPUT_METHOD="${INPUT_METHOD:-none}"
