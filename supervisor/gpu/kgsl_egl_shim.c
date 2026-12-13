@@ -1888,12 +1888,16 @@ static PFN_vkVoidFunction wrap_vk_proc(const char* pName, PFN_vkVoidFunction fn)
 }
 
 static VkResult andy_vkQueuePresentKHR_sync_only(void* queue, const void* pPresentInfo) {
-    // Lightweight present-only KGSL retirement when ANDY_VK_SHARE_DEVICE is off
-    // (e.g. QSG_RENDER_LOOP=threaded with independent per-window VkDevices):
-    // wait ONLY on the calling render thread's last submitted KGSL (fd, context_id, timestamp)
-    // so client GPU writes retire before Mesa WSI sends `wl_surface.commit`, without
-    // stalling on unrelated sibling/destroyed KGSL contexts or global Vulkan mutexes.
-    if (tLastKgslFd >= 0 && tLastKgslCtxId != 0 && tLastKgslTs != 0) {
+    // Lightweight present-only GPU retirement when ANDY_VK_SHARE_DEVICE is off
+    // (multi-device Vulkan clients like quickshell QSG_RENDER_LOOP=threaded AND
+    // multi-threaded OpenGL/Zink+Kopper clients where a worker thread submits to
+    // KGSL while the main/render thread calls vkQueuePresentKHR):
+    // Wait exclusively on the presented VkQueue so all client GPU writes retire
+    // before Mesa WSI sends `wl_surface.commit` (zero cross-window contention,
+    // zero horizontal tearing across both Vulkan and Zink+Kopper apps).
+    if (gRealVkQueueWaitIdle && queue) {
+        (void)gRealVkQueueWaitIdle(queue);
+    } else if (tLastKgslFd >= 0 && tLastKgslCtxId != 0 && tLastKgslTs != 0) {
         init_real_dlsym();
         static int (*real_ioctl_fn)(int, unsigned long, void*) = NULL;
         if (!real_ioctl_fn && gRealLibcDlsym) {
@@ -1912,14 +1916,21 @@ static VkResult andy_vkQueuePresentKHR_sync_only(void* queue, const void* pPrese
     return gRealVkQueuePresentKHR ? gRealVkQueuePresentKHR(queue, pPresentInfo) : -3;
 }
 
-static PFN_vkVoidFunction wrap_vk_proc_sync_only(const char* pName, PFN_vkVoidFunction fn) {
+static PFN_vkVoidFunction wrap_vk_proc_sync_only(void* device, const char* pName, PFN_vkVoidFunction fn) {
     if (!fn || !pName) return fn;
     if (strcmp(pName, "vkGetDeviceProcAddr") == 0) {
         gRealVkGetDeviceProcAddr = (PFN_andy_vkGetDeviceProcAddr)fn;
         return (PFN_vkVoidFunction)andy_vkGetDeviceProcAddr;
     }
+    if (strcmp(pName, "vkQueueWaitIdle") == 0) {
+        gRealVkQueueWaitIdle = (PFN_andy_vkQueueWaitIdle)fn;
+        return fn;
+    }
     if (strcmp(pName, "vkQueuePresentKHR") == 0) {
         gRealVkQueuePresentKHR = (PFN_andy_vkQueuePresentKHR)fn;
+        if (!gRealVkQueueWaitIdle && device && gRealVkGetDeviceProcAddr) {
+            gRealVkQueueWaitIdle = (PFN_andy_vkQueueWaitIdle)gRealVkGetDeviceProcAddr(device, "vkQueueWaitIdle");
+        }
         return (PFN_vkVoidFunction)andy_vkQueuePresentKHR_sync_only;
     }
     return fn;
@@ -1929,7 +1940,7 @@ static PFN_vkVoidFunction andy_vkGetDeviceProcAddr(void* device, const char* pNa
     if (!gRealVkGetDeviceProcAddr || !pName) return NULL;
     PFN_vkVoidFunction fn = gRealVkGetDeviceProcAddr(device, pName);
     if (should_share_vk_device()) return wrap_vk_proc(pName, fn);
-    if (should_sync_vk_present()) return wrap_vk_proc_sync_only(pName, fn);
+    if (should_sync_vk_present()) return wrap_vk_proc_sync_only(device, pName, fn);
     return fn;
 }
 
@@ -1950,7 +1961,12 @@ PFN_vkVoidFunction vkGetInstanceProcAddr(void* instance, const char* pName) {
     }
     PFN_vkVoidFunction fn = gRealVkGetInstanceProcAddr(instance, pName);
     if (should_share_vk_device()) return wrap_vk_proc(pName, fn);
-    if (should_sync_vk_present()) return wrap_vk_proc_sync_only(pName, fn);
+    if (should_sync_vk_present()) {
+        if (!gRealVkQueueWaitIdle && instance && gRealVkGetInstanceProcAddr) {
+            gRealVkQueueWaitIdle = (PFN_andy_vkQueueWaitIdle)gRealVkGetInstanceProcAddr(instance, "vkQueueWaitIdle");
+        }
+        return wrap_vk_proc_sync_only(NULL, pName, fn);
+    }
     return fn;
 }
 

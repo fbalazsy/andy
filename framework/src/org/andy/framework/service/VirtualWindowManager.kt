@@ -611,7 +611,7 @@ object VirtualWindowManager {
                     runCatching {
                         val fence = img.fence
                         try {
-                            if (fence.isValid) fence.await(java.time.Duration.ofMillis(16))
+                            if (fence.isValid) fence.await(java.time.Duration.ofMillis(50))
                         } finally {
                             fence.close()
                         }
@@ -650,13 +650,13 @@ object VirtualWindowManager {
                                     }
                                     if (sent) {
                                         noteActiveVideoFrame()
-                                        // Pin the in-flight/displayed Image in the BufferQueue until
-                                        // Hyprland acknowledges the next frame (KIND_ACK_FRAME) so
-                                        // Android RenderThread cannot overwrite it mid-scanout.
+                                        // Pin the 3 most recent in-flight/displayed Images in the 5-slot
+                                        // BufferQueue so Android RenderThread cannot overwrite a buffer
+                                        // that Hyprland / Adreno is still compositing at 120 Hz.
                                         keepImage = true
                                         synchronized(retainedLock) {
                                             retainedDmabufImages.addLast(img)
-                                            while (retainedDmabufImages.size > 2) {
+                                            while (retainedDmabufImages.size > 3) {
                                                 runCatching { retainedDmabufImages.removeFirst().close() }
                                             }
                                         }
@@ -772,12 +772,13 @@ object VirtualWindowManager {
         fun createReader(w: Int, h: Int): ImageReader {
             val ir = if (useDmabuf.get()) {
                 // Pure GPU-only DMA-BUF usage (no CPU_READ_RARELY) allows GPU bandwidth compression
-                // and avoids CPU cache coherency overhead; 4 slots = triple-buffer + 1 displayed (~10.6 MiB saved/app).
+                // and avoids CPU cache coherency overhead; 5 slots allow pinning 3 in-flight/displayed
+                // frames while Android RenderThread renders into slots 4-5 without tearing.
                 ImageReader.newInstance(
                     w,
                     h,
                     PixelFormat.RGBA_8888,
-                    4,
+                    5,
                     HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
                         HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
                 )
