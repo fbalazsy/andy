@@ -3188,3 +3188,160 @@ void _ZN13QSGRhiSupport10destroyRhiEP4QRhiRK27QQuickGraphicsConfiguration(
         real_fn(self, rhi, config);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Wayland Nested-Backend Presentation Refresh-Interval Fix (WM-Agnostic)
+// ---------------------------------------------------------------------------
+// Nested Wayland compositor backends (e.g. Aquamarine CWaylandOutput) emit
+// `wp_presentation_feedback.presented(..., refresh = 0, ...)` even when the
+// compositor's own `wl_output.mode` advertises a fixed high refresh rate
+// (e.g. 90/120/144 Hz). Toolkits such as GTK4 (`GdkFrameClockIdle`) keep their
+// 60 Hz (16.67 ms) fallback whenever `refresh == 0`, while VSYNC callbacks
+// arrive every 8.33 ms — causing `compute_smooth_frame_time` to alternate
+// ~15.4 ms / ~1.3 ms frame intervals (visible vertical-scroll judder).
+//
+// Intercept `wl_resource_post_event` / `wl_resource_post_event_array` using
+// only Wayland's ABI-frozen public interface descriptors (no link dependency
+// on libwayland-server): learn the active `wl_output.mode` refresh period in
+// nanoseconds and fill `wp_presentation_feedback.presented` when `refresh == 0`.
+
+#define ANDY_WL_CLOSURE_MAX_ARGS 20
+
+typedef struct {
+    const char* name;
+    const char* signature;
+    const void* types;
+} AndyWlMessage;
+
+typedef struct {
+    const char*          name;
+    int                  version;
+    int                  method_count;
+    const AndyWlMessage* methods;
+    int                  event_count;
+    const AndyWlMessage* events;
+} AndyWlInterface;
+
+typedef union {
+    int32_t     i;
+    uint32_t    u;
+    int32_t     f;
+    const char* s;
+    void*       o;
+    uint32_t    n;
+    void*       a;
+    int32_t     h;
+} AndyWlArgument;
+
+typedef const AndyWlInterface* (*PFN_wl_resource_get_interface)(void* resource);
+typedef void (*PFN_wl_resource_post_event_array)(void* resource, uint32_t opcode, AndyWlArgument* args);
+
+static pthread_once_t                   gWlServerSymsOnce       = PTHREAD_ONCE_INIT;
+static PFN_wl_resource_get_interface    gRealWlResGetInterface  = NULL;
+static PFN_wl_resource_post_event_array gRealWlResPostEventArr  = NULL;
+static uint32_t                         gWlOutputRefreshNs      = 0;
+
+static void init_wl_server_syms_once(void) {
+    init_real_dlsym();
+    if (!gRealLibcDlsym) {
+        return;
+    }
+    gRealWlResGetInterface = (PFN_wl_resource_get_interface)
+        gRealLibcDlsym(RTLD_NEXT, "wl_resource_get_interface");
+    gRealWlResPostEventArr = (PFN_wl_resource_post_event_array)
+        gRealLibcDlsym(RTLD_NEXT, "wl_resource_post_event_array");
+    const char* env_mhz = getenv("AQ_WL_REFRESH_MHZ");
+    if (env_mhz && env_mhz[0] != '\0') {
+        long mhz = strtol(env_mhz, NULL, 10);
+        if (mhz >= 20000 && mhz <= 1000000) {
+            __atomic_store_n(&gWlOutputRefreshNs, (uint32_t)(1000000000000ULL / (uint64_t)mhz), __ATOMIC_RELAXED);
+        }
+    }
+}
+
+static void init_wl_server_syms(void) {
+    pthread_once(&gWlServerSymsOnce, init_wl_server_syms_once);
+}
+
+static void andy_patch_wl_event_args(const AndyWlInterface* iface, uint32_t opcode, AndyWlArgument* args) {
+    if (!iface || !iface->name || !args) {
+        return;
+    }
+    // wl_output::mode(uint flags, int width, int height, int refresh_mHz) -> opcode 1
+    if (opcode == 1 && strcmp(iface->name, "wl_output") == 0) {
+        uint32_t flags = args[0].u;
+        int32_t  mhz   = args[3].i;
+        if ((flags & 1u) != 0 && mhz >= 20000 && mhz <= 1000000) {
+            uint32_t ns = (uint32_t)(1000000000000ULL / (uint64_t)mhz);
+            __atomic_store_n(&gWlOutputRefreshNs, ns, __ATOMIC_RELAXED);
+        }
+        return;
+    }
+    // wp_presentation_feedback::presented(u tv_sec_hi, u tv_sec_lo, u tv_nsec, u refresh, u seq_hi, u seq_lo, u flags) -> opcode 1
+    if (opcode == 1 && strcmp(iface->name, "wp_presentation_feedback") == 0) {
+        if (args[3].u == 0) {
+            uint32_t rns = __atomic_load_n(&gWlOutputRefreshNs, __ATOMIC_RELAXED);
+            if (rns != 0) {
+                args[3].u = rns;
+            }
+        }
+    }
+}
+
+void wl_resource_post_event_array(void* resource, uint32_t opcode, AndyWlArgument* args) {
+    init_wl_server_syms();
+    if (!gRealWlResPostEventArr) {
+        return;
+    }
+    if (resource && args && gRealWlResGetInterface) {
+        const AndyWlInterface* iface = gRealWlResGetInterface(resource);
+        if (iface && iface->name && opcode == 1 &&
+            (strcmp(iface->name, "wl_output") == 0 ||
+             strcmp(iface->name, "wp_presentation_feedback") == 0)) {
+            AndyWlArgument copy[ANDY_WL_CLOSURE_MAX_ARGS];
+            int count = (strcmp(iface->name, "wl_output") == 0) ? 4 : 7;
+            memcpy(copy, args, (size_t)count * sizeof(AndyWlArgument));
+            andy_patch_wl_event_args(iface, opcode, copy);
+            gRealWlResPostEventArr(resource, opcode, copy);
+            return;
+        }
+    }
+    gRealWlResPostEventArr(resource, opcode, args);
+}
+
+void wl_resource_post_event(void* resource, uint32_t opcode, ...) {
+    init_wl_server_syms();
+    if (!gRealWlResPostEventArr || !gRealWlResGetInterface || !resource) {
+        return;
+    }
+    const AndyWlInterface* iface = gRealWlResGetInterface(resource);
+    if (!iface || !iface->events || opcode >= (uint32_t)iface->event_count) {
+        return;
+    }
+    const char* sig = iface->events[opcode].signature;
+    AndyWlArgument args[ANDY_WL_CLOSURE_MAX_ARGS];
+    memset(args, 0, sizeof(args));
+
+    va_list ap;
+    va_start(ap, opcode);
+    int n = 0;
+    if (sig) {
+        for (const char* p = sig; *p != '\0' && n < ANDY_WL_CLOSURE_MAX_ARGS; ++p) {
+            switch (*p) {
+                case 'i': args[n++].i = va_arg(ap, int32_t); break;
+                case 'u': args[n++].u = va_arg(ap, uint32_t); break;
+                case 'f': args[n++].f = va_arg(ap, int32_t); break;
+                case 's': args[n++].s = va_arg(ap, const char*); break;
+                case 'o': args[n++].o = va_arg(ap, void*); break;
+                case 'n': args[n++].o = va_arg(ap, void*); break; // server-side new_id is struct wl_object*
+                case 'a': args[n++].a = va_arg(ap, void*); break;
+                case 'h': args[n++].h = va_arg(ap, int32_t); break;
+                default: break; // leading version digits and '?' nullable prefix
+            }
+        }
+    }
+    va_end(ap);
+
+    andy_patch_wl_event_args(iface, opcode, args);
+    gRealWlResPostEventArr(resource, opcode, args);
+}
