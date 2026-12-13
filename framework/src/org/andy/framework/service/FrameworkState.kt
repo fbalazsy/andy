@@ -117,7 +117,9 @@ internal fun AndyFrameworkService.configuredWifiNetworks(wm: WifiManager?): List
 @Suppress("DEPRECATION")
 internal fun AndyFrameworkService.connectWifi(ssid: String, psk: String?, security: NetworkIdl.Security?): Boolean {
     val wm = getSystemService(WifiManager::class.java) ?: return false
-    if (!wm.isWifiEnabled) runCatching { wm.setWifiEnabled(true) }
+    if (!wm.isWifiEnabled) {
+        network.ensureWifiEnabled()
+    }
     val existing = configuredWifiNetworks(wm).firstOrNull { it.SSID?.trim('"') == ssid }
     val cfg = if (existing != null && psk.isNullOrEmpty()) existing else WifiConfiguration().apply {
         SSID = "\"$ssid\""
@@ -432,7 +434,7 @@ private fun accessTechnology(networkType: Int, override: Int): String = when {
 internal fun AndyFrameworkService.modemState(): TelephonyIdl.ModemState {
     val tm = activeTelephony()
     val simReady = runCatching { tm?.simState == TelephonyManager.SIM_STATE_READY }.getOrDefault(false)
-    val ss = lastServiceState ?: runCatching { tm?.serviceState }.getOrNull()
+    val ss = runCatching { tm?.serviceState }.getOrNull() ?: lastServiceState
     val opName = runCatching {
         ss?.operatorAlphaLong?.takeIf { it.isNotBlank() } ?: tm?.networkOperatorName?.takeIf { it.isNotBlank() } ?: tm?.simOperatorName
     }.getOrNull() ?: ""
@@ -441,27 +443,50 @@ internal fun AndyFrameworkService.modemState(): TelephonyIdl.ModemState {
     val netType = display?.networkType?.takeIf { it != TelephonyManager.NETWORK_TYPE_UNKNOWN }
         ?: runCatching { tm?.dataNetworkType?.takeIf { it != TelephonyManager.NETWORK_TYPE_UNKNOWN } ?: tm?.voiceNetworkType }.getOrNull()
         ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
-    val level = runCatching { tm?.signalStrength?.level }.getOrNull()?.takeIf { it in 0..4 }
-        ?: lastSignalLevel.takeIf { it in 0..4 } ?: 0
-    val cm = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
-    val cellularUp = runCatching {
-        cm?.allNetworks?.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true } == true
-    }.getOrDefault(false)
-    val mobileData = runCatching { tm?.isDataEnabled == true }.getOrDefault(false) || cellularUp ||
-        lastDataState == TelephonyManager.DATA_CONNECTED
+    val liveLevel = runCatching { tm?.signalStrength?.level }.getOrNull()?.takeIf { it in 0..4 }
+    val level = liveLevel ?: lastSignalLevel.takeIf { it in 0..4 } ?: 0
+    // User mobile-data preference ONLY (never OR with IMS/VoLTE TRANSPORT_CELLULAR bearer or
+    // stale lastDataState, which caused the Mobile Data toggle to bounce back ON after disabling).
+    val rawUserMobileData = runCatching {
+        tm?.javaClass?.getMethod("isDataEnabledForReason", Int::class.javaPrimitiveType)
+            ?.invoke(tm, 0 /* DATA_ENABLED_REASON_USER */) as? Boolean
+    }.getOrNull()
+        ?: runCatching { tm?.isDataEnabled }.getOrNull()
+        ?: runCatching { Settings.Global.getInt(contentResolver, "mobile_data", 0) != 0 }.getOrDefault(false)
+    val mobileData = telephony.resolveMobileData(rawUserMobileData)
     val roamingAllowed = runCatching { Settings.Global.getInt(contentResolver, Settings.Global.DATA_ROAMING, 1) != 0 }.getOrDefault(true)
     val airplane = runCatching { Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0 }.getOrDefault(false)
+    val voiceReg = ss?.state ?: ServiceState.STATE_OUT_OF_SERVICE
+    val dataReg = runCatching {
+        ss?.javaClass?.getMethod("getDataRegState")?.invoke(ss) as? Int
+    }.getOrNull() ?: ServiceState.STATE_OUT_OF_SERVICE
+    val inService = voiceReg == ServiceState.STATE_IN_SERVICE || dataReg == ServiceState.STATE_IN_SERVICE
+    val isRoaming = ss?.roaming == true || runCatching {
+        ss?.javaClass?.getMethod("getDataRoaming")?.invoke(ss) as? Boolean == true
+    }.getOrDefault(false)
     val registration = when {
         airplane || !simReady -> TelephonyIdl.RegistrationState.IDLE
-        ss == null -> TelephonyIdl.RegistrationState.UNKNOWN
-        ss.state == ServiceState.STATE_IN_SERVICE ->
-            if (ss.roaming) TelephonyIdl.RegistrationState.ROAMING else TelephonyIdl.RegistrationState.HOME
-        ss.state == ServiceState.STATE_OUT_OF_SERVICE -> TelephonyIdl.RegistrationState.SEARCHING
-        ss.state == ServiceState.STATE_EMERGENCY_ONLY -> TelephonyIdl.RegistrationState.DENIED
+        inService -> if (isRoaming) TelephonyIdl.RegistrationState.ROAMING else TelephonyIdl.RegistrationState.HOME
+        ss == null -> if (opCode.isNotBlank() && netType != TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            TelephonyIdl.RegistrationState.HOME
+        } else {
+            TelephonyIdl.RegistrationState.UNKNOWN
+        }
+        voiceReg == ServiceState.STATE_EMERGENCY_ONLY -> TelephonyIdl.RegistrationState.DENIED
+        voiceReg == ServiceState.STATE_OUT_OF_SERVICE -> TelephonyIdl.RegistrationState.SEARCHING
         else -> TelephonyIdl.RegistrationState.IDLE
     }
-    // Android reports 0..4 bars; the values sit above the 25 % steps clients use to draw bars.
-    val quality = if (!simReady) 0 else when (level) { 0 -> 0; 1 -> 35; 2 -> 60; 3 -> 85; else -> 100 }
+    val registered = registration == TelephonyIdl.RegistrationState.HOME ||
+        registration == TelephonyIdl.RegistrationState.ROAMING
+    // Android reports 0..4 bars; while registered and callable, keep >= 20% (1 bar) so transient
+    // 5G/LTE level=0 readings never display "no service" while calls still work.
+    val quality = if (!simReady || airplane || !registered) 0 else when (level) {
+        0 -> 20
+        1 -> 40
+        2 -> 60
+        3 -> 85
+        else -> 100
+    }
     val sub = activeSubscriptionId()
     val ownNumber = runCatching {
         getSystemService(SubscriptionManager::class.java)?.getPhoneNumber(sub)?.takeIf { it.isNotBlank() }

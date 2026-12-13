@@ -199,6 +199,7 @@ class AndyFrameworkService : Service() {
     private var stateReceiver: BroadcastReceiver? = null
     private var packageReceiver: BroadcastReceiver? = null
     private var brightnessObserver: ContentObserver? = null
+    private var mobileDataObserver: ContentObserver? = null
     private var smsInboxObserver: ContentObserver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var wifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
@@ -777,6 +778,15 @@ class AndyFrameworkService : Service() {
             contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, brightnessObs)
         }.onSuccess { brightnessObserver = brightnessObs }
 
+        val mobileDataObs = object : ContentObserver(eventHandler) {
+            override fun onChange(selfChange: Boolean) {
+                postEvent { telephony.modemChanged() }
+            }
+        }
+        runCatching {
+            contentResolver.registerContentObserver(Settings.Global.getUriFor("mobile_data"), true, mobileDataObs)
+        }.onSuccess { mobileDataObserver = mobileDataObs }
+
         val inboxObs = object : ContentObserver(eventHandler) {
             override fun onChange(selfChange: Boolean) {
                 postEvent { replayUnreadInbox() }
@@ -900,11 +910,14 @@ class AndyFrameworkService : Service() {
             val base = getSystemService(TelephonyManager::class.java) ?: return
             val subId = activeSubscriptionId()
             val tm = if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) base.createForSubscriptionId(subId) else base
+            runCatching { lastServiceState = tm.serviceState }
+            runCatching { tm.signalStrength?.level?.takeIf { it in 0..4 }?.let { lastSignalLevel = it } }
             val cb = object : TelephonyCallback(),
                 TelephonyCallback.SignalStrengthsListener,
                 TelephonyCallback.ServiceStateListener,
                 TelephonyCallback.DisplayInfoListener,
-                TelephonyCallback.DataConnectionStateListener {
+                TelephonyCallback.DataConnectionStateListener,
+                TelephonyCallback.UserMobileDataStateListener {
                 override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
                     val level = signalStrength.level.coerceIn(0, 4)
                     if (level != lastSignalLevel) {
@@ -927,6 +940,10 @@ class AndyFrameworkService : Service() {
                     lastDataState = state
                     telephony.modemChanged()
                 }
+
+                override fun onUserMobileDataStateChanged(enabled: Boolean) {
+                    telephony.modemChanged()
+                }
             }
             tm.registerTelephonyCallback(executor, cb)
             telephonyCallback = cb
@@ -938,6 +955,7 @@ class AndyFrameworkService : Service() {
         stateReceiver?.let { runCatching { unregisterReceiver(it) } }
         packageReceiver?.let { runCatching { unregisterReceiver(it) } }
         brightnessObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
+        mobileDataObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
         smsInboxObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
         val cm = getSystemService(ConnectivityManager::class.java)
         networkCallback?.let { runCatching { cm?.unregisterNetworkCallback(it) } }
@@ -947,6 +965,7 @@ class AndyFrameworkService : Service() {
         stateReceiver = null
         packageReceiver = null
         brightnessObserver = null
+        mobileDataObserver = null
         smsInboxObserver = null
         networkCallback = null
         wifiNetworkCallback = null

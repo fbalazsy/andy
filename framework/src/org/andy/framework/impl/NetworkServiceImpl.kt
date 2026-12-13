@@ -56,6 +56,22 @@ class NetworkServiceImpl(private val svc: AndyFrameworkService) : NetworkService
         hub.publish { NetworkIdl.MonitorReply(NetworkIdl.Event(dnsServers = servers)) }
     }
 
+    internal fun ensureWifiEnabled() {
+        val wm = svc.getSystemService(WifiManager::class.java) ?: return
+        if (wm.isWifiEnabled) return
+        val waiter = true to CountDownLatch(1)
+        wifiStateWaiters.add(waiter)
+        try {
+            @Suppress("DEPRECATION")
+            wm.setWifiEnabled(true)
+            if (!wm.isWifiEnabled) {
+                runCatching { waiter.second.await(2_500L, TimeUnit.MILLISECONDS) }
+            }
+        } finally {
+            wifiStateWaiters.remove(waiter)
+        }
+    }
+
     override fun setWifiEnabled(params: NetworkIdl.SetWifiEnabledParams, call: CallContext): NetworkIdl.SetWifiEnabledReply {
         val wm = svc.getSystemService(WifiManager::class.java)
             ?: throw VarlinkError.unavailable("wifi")
@@ -65,7 +81,7 @@ class NetworkServiceImpl(private val svc: AndyFrameworkService) : NetworkService
             @Suppress("DEPRECATION")
             wm.setWifiEnabled(params.enabled)
             if (wm.isWifiEnabled != params.enabled) {
-                runCatching { waiter.second.await(600L, TimeUnit.MILLISECONDS) }
+                runCatching { waiter.second.await(2_500L, TimeUnit.MILLISECONDS) }
             }
         } finally {
             wifiStateWaiters.remove(waiter)

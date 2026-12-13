@@ -507,23 +507,42 @@ impl MmModemSimple {
     pub(crate) async fn connect(
         &self,
         _properties: HashMap<String, OwnedValue>,
+        #[zbus(object_server)] obj: &zbus::ObjectServer,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
-        self.set_mobile_data(true).await?;
+        self.set_mobile_data(true, obj).await?;
         Ok(OwnedObjectPath::try_from("/").unwrap())
     }
 
-    pub(crate) async fn disconnect(&self, _bearer: OwnedObjectPath) -> zbus::fdo::Result<()> {
-        self.set_mobile_data(false).await
+    pub(crate) async fn disconnect(
+        &self,
+        _bearer: OwnedObjectPath,
+        #[zbus(object_server)] obj: &zbus::ObjectServer,
+    ) -> zbus::fdo::Result<()> {
+        self.set_mobile_data(false, obj).await
     }
 }
 
 impl MmModemSimple {
-    async fn set_mobile_data(&self, enabled: bool) -> zbus::fdo::Result<()> {
+    async fn set_mobile_data(&self, enabled: bool, obj: &zbus::ObjectServer) -> zbus::fdo::Result<()> {
         let mut c = self.fw.connect().await.map_err(dbus_error)?;
         Telephony::new(&mut c)
             .set_mobile_data(telephony::SetMobileDataParams { enabled })
             .await
             .map_err(dbus_error)?;
+        let (prev, next) = {
+            let mut g = self.state.write().await;
+            g.modem.mobile_data = enabled;
+            let next = mm_modem_state(&g.modem);
+            let prev = std::mem::replace(&mut g.last_mm_state, next);
+            (prev, next)
+        };
+        if let Ok(iface) = obj.interface::<_, MmModem>(PATH_MM_MODEM).await {
+            let em = iface.signal_emitter();
+            let _ = iface.get().await.state_changed(em).await;
+            if prev != next {
+                let _ = MmModem::state_changed_signal(em, prev, next, 1).await;
+            }
+        }
         Ok(())
     }
 }

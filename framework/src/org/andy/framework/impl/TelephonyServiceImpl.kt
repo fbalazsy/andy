@@ -49,6 +49,19 @@ import org.json.JSONObject
 class TelephonyServiceImpl(private val svc: AndyFrameworkService) : TelephonyService {
     val hub = EventHub<TelephonyIdl.MonitorReply>()
 
+    @Volatile
+    private var mobileDataHold: Pair<Boolean, Long>? = null
+
+    internal fun resolveMobileData(actual: Boolean): Boolean {
+        val hold = mobileDataHold ?: return actual
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (actual == hold.first || now >= hold.second) {
+            mobileDataHold = null
+            return actual
+        }
+        return hold.first
+    }
+
     val hasSubscribers: Boolean
         get() = hub.hasSubscribers
 
@@ -65,6 +78,7 @@ class TelephonyServiceImpl(private val svc: AndyFrameworkService) : TelephonySer
 
     override fun setMobileData(params: TelephonyIdl.SetMobileDataParams, call: CallContext): TelephonyIdl.SetMobileDataReply {
         val tm = telephonyForSub(null) ?: throw VarlinkError.unavailable("telephony")
+        mobileDataHold = params.enabled to (android.os.SystemClock.elapsedRealtime() + 2_000L)
         val ok = runCatching {
             tm.javaClass.getMethod(
                 "setDataEnabledForReason",
@@ -76,13 +90,22 @@ class TelephonyServiceImpl(private val svc: AndyFrameworkService) : TelephonySer
             runCatching {
                 tm.javaClass.getMethod("setDataEnabled", Boolean::class.javaPrimitiveType)
                     .invoke(tm, params.enabled)
-                Settings.Global.putInt(svc.contentResolver, "mobile_data", if (params.enabled) 1 else 0)
                 true
             }.getOrDefault(false)
         }
         runCatching { Settings.Global.putInt(svc.contentResolver, "mobile_data", if (params.enabled) 1 else 0) }
+        val subId = activeSubscriptionId()
+        if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            runCatching { Settings.Global.putInt(svc.contentResolver, "mobile_data$subId", if (params.enabled) 1 else 0) }
+        }
+        if (!ok) {
+            mobileDataHold = null
+            throw VarlinkError.unavailable("mobile_data")
+        }
+        if (!params.enabled) {
+            svc.lastDataState = TelephonyManager.DATA_DISCONNECTED
+        }
         svc.executor.execute { modemChanged() }
-        if (!ok) throw VarlinkError.unavailable("mobile_data")
         return TelephonyIdl.SetMobileDataReply()
     }
 

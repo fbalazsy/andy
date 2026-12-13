@@ -543,17 +543,30 @@ impl NmWirelessDevice {
         &self,
         _options: HashMap<String, ZValue<'_>>,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+        #[zbus(object_server)] obj: &zbus::ObjectServer,
     ) -> zbus::fdo::Result<()> {
         let mut c = self.fw.connect().await.map_err(dbus_error)?;
         let reply = Network::new(&mut c).scan(network::ScanParams {}).await.map_err(dbus_error)?;
-        {
+        let want = {
             let mut g = self.state.write().await;
             g.wifi.access_points = reply.access_points;
             g.last_wifi_scan_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(1);
+            effective_access_points(&g.wifi).len()
+        };
+        for idx in 0..want {
+            let p = nm_ap_object_path(idx);
+            if obj.interface::<_, NmAccessPoint>(p.as_str()).await.is_err()
+                && obj.at(p.as_str(), NmAccessPoint { index: idx, state: self.state.clone() }).await.unwrap_or(false)
+            {
+                if let Ok(op) = OwnedObjectPath::try_from(p.as_str()) {
+                    let _ = NmWirelessDevice::access_point_added(&emitter, op).await;
+                }
+            }
         }
+        let _ = self.access_points_changed(&emitter).await;
         let _ = self.last_scan_changed(&emitter).await;
         Ok(())
     }

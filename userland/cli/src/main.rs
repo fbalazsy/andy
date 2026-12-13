@@ -1709,14 +1709,37 @@ fn run_nmcli_applet(rest: &[String]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        ["connection", "delete", "uuid", uuid] | ["c", "delete", "uuid", uuid] => {
+        ["connection", "delete", "uuid", name]
+        | ["c", "delete", "uuid", name]
+        | ["connection", "delete", name]
+        | ["c", "delete", name] => {
             if varlink_call(
                 &sock_path,
                 "org.andy.Network.Forget",
-                serde_json::json!({ "ssid": uuid }),
+                serde_json::json!({ "ssid": name }),
             )
             .is_ok()
             {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        ["connection", "up", name] | ["c", "up", name] => {
+            let res = if name.eq_ignore_ascii_case("Hotspot") {
+                varlink_call(
+                    &sock_path,
+                    "org.andy.Network.SetTethering",
+                    serde_json::json!({ "mode": "wifi", "enabled": true }),
+                )
+            } else {
+                varlink_call(
+                    &sock_path,
+                    "org.andy.Network.Connect",
+                    serde_json::json!({ "ssid": name }),
+                )
+            };
+            if res.is_ok() {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -1775,12 +1798,94 @@ fn run_nmcli_applet(rest: &[String]) -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-        ["device", "wifi", "rescan", ..] => {
+        ["device", "wifi", "list", ..] | ["d", "wifi", "list", ..] => {
+            let Ok(v) = varlink_call(
+                &sock_path,
+                "org.andy.System.GetSnapshot",
+                serde_json::json!({}),
+            ) else {
+                return ExitCode::FAILURE;
+            };
+            let wifi = v.pointer("/snapshot/wifi").or_else(|| v.get("wifi"));
+            let cur_ssid = wifi
+                .and_then(|w| w.get("ssid"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            let connected = wifi
+                .and_then(|w| w.get("connected"))
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            if let Some(aps) = wifi.and_then(|w| w.get("accessPoints")).and_then(|x| x.as_array()) {
+                for ap in aps {
+                    let ssid = ap.get("ssid").and_then(|x| x.as_str()).unwrap_or("");
+                    if ssid.is_empty() {
+                        continue;
+                    }
+                    let sig = ap.get("strength").and_then(|x| x.as_i64()).unwrap_or(0);
+                    let sec = ap.get("security").and_then(|x| x.as_str()).unwrap_or("open");
+                    let sec_label = match sec {
+                        "open" | "owe" => "",
+                        "sae" => "WPA3",
+                        "wpa_psk" => "WPA2",
+                        "eap" => "WPA2 802.1X",
+                        "wep" => "WEP",
+                        other => other,
+                    };
+                    let in_use = if connected && ssid == cur_ssid { "*" } else { " " };
+                    println!("{in_use}:{ssid}:{sig}:{sec_label}");
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        ["device"] | ["d"] | ["device", "status"] | ["d", "status"] | ["dev"] | ["dev", "status"] => {
+            let Ok(v) = varlink_call(
+                &sock_path,
+                "org.andy.System.GetSnapshot",
+                serde_json::json!({}),
+            ) else {
+                return ExitCode::FAILURE;
+            };
+            let wifi = v.pointer("/snapshot/wifi").or_else(|| v.get("wifi"));
+            let enabled = wifi.and_then(|w| w.get("enabled")).and_then(|x| x.as_bool()).unwrap_or(false);
+            let connected = wifi.and_then(|w| w.get("connected")).and_then(|x| x.as_bool()).unwrap_or(false);
+            let ssid = wifi.and_then(|w| w.get("ssid")).and_then(|x| x.as_str()).unwrap_or("");
+            let state = if !enabled {
+                "unavailable"
+            } else if connected {
+                "connected"
+            } else {
+                "disconnected"
+            };
+            if fields.is_empty() || fields.contains("TYPE") {
+                println!("wlan0:wifi:{state}:{ssid}");
+            } else if fields.contains("STATE") {
+                println!("wlan0:{state}");
+            } else {
+                println!("wlan0:wifi:{state}:{ssid}");
+            }
+            ExitCode::SUCCESS
+        }
+        ["device", "wifi", "rescan", ..] | ["d", "wifi", "rescan", ..] => {
             if varlink_call(&sock_path, "org.andy.Network.Scan", serde_json::json!({})).is_ok() {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
             }
+        }
+        ["radio", "wifi"] => {
+            let Ok(v) = varlink_call(
+                &sock_path,
+                "org.andy.System.GetSnapshot",
+                serde_json::json!({}),
+            ) else {
+                return ExitCode::FAILURE;
+            };
+            let enabled = v
+                .pointer("/snapshot/wifi/enabled")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            println!("{}", if enabled { "enabled" } else { "disabled" });
+            ExitCode::SUCCESS
         }
         ["radio", "wifi", state] => {
             let enabled = *state == "on";
