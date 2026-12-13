@@ -152,16 +152,25 @@ typedef struct {
     struct xkb_keymap*        xkb_keymap;
     struct xkb_state*         xkb_state;
 
-    /* Active touch slots so TOUCH_UP always carries exact lift coordinates */
+    /* Active touch slots so TOUCH_UP always carries exact lift coordinates and tap detection */
     struct {
         bool    active;
         int32_t id;
+        float   down_x;
+        float   down_y;
         float   x;
         float   y;
     } touch_slots[MAX_TOUCH_SLOTS];
 
     int32_t                   logical_w;
     int32_t                   logical_h;
+    uint32_t                  last_buf_w;     /* dimensions of currently attached wl_buffer */
+    uint32_t                  last_buf_h;
+    double                    vp_src_w;       /* active wp_viewport source width in buffer px */
+    double                    vp_src_h;       /* active wp_viewport source height in buffer px */
+    double                    vp_dst_w;       /* active wp_viewport destination width in logical px */
+    double                    vp_dst_h;       /* active wp_viewport destination height in logical px */
+    bool                      viewport_dirty; /* configure updated viewport; commit if no frame staged */
     uint32_t                  scale_120;      /* wp_fractional_scale_v1 in 1/120ths (e.g. 270 = 2.25x) */
     uint32_t                  output_phys_w;  /* wl_output physical pixel width fallback */
     uint32_t                  output_phys_h;
@@ -345,18 +354,89 @@ static void send_utf8_text(AppWin* app, const char* utf8) {
 }
 
 static void map_coords(AppWin* app, double lx, double ly, float* ox, float* oy) {
-    double lw = app->logical_w > 0 ? (double)app->logical_w : 480.0;
-    double lh = app->logical_h > 0 ? (double)app->logical_h : 940.0;
-    double vw = app->vd_w > 0 ? (double)app->vd_w : 720.0;
-    double vh = app->vd_h > 0 ? (double)app->vd_h : 1410.0;
-    double sx = (lx / lw) * vw;
-    double sy = (ly / lh) * vh;
+    double dw = (app->vp_dst_w > 0.0) ? app->vp_dst_w
+              : (app->logical_w > 0 ? (double)app->logical_w : 480.0);
+    double dh = (app->vp_dst_h > 0.0) ? app->vp_dst_h
+              : (app->logical_h > 0 ? (double)app->logical_h : 940.0);
+    double sw = (app->vp_src_w > 0.0) ? app->vp_src_w
+              : (app->last_buf_w > 0 ? (double)app->last_buf_w
+              : (app->vd_w > 0 ? (double)app->vd_w : 720.0));
+    double sh = (app->vp_src_h > 0.0) ? app->vp_src_h
+              : (app->last_buf_h > 0 ? (double)app->last_buf_h
+              : (app->vd_h > 0 ? (double)app->vd_h : 1410.0));
+    double max_w = (app->last_buf_w > 0) ? (double)app->last_buf_w
+                 : (app->vd_w > 0 ? (double)app->vd_w : sw);
+    double max_h = (app->last_buf_h > 0) ? (double)app->last_buf_h
+                 : (app->vd_h > 0 ? (double)app->vd_h : sh);
+    double sx = (lx / dw) * sw;
+    double sy = (ly / dh) * sh;
     if (sx < 0.0) sx = 0.0;
     if (sy < 0.0) sy = 0.0;
-    if (sx > vw - 1.0) sx = vw - 1.0;
-    if (sy > vh - 1.0) sy = vh - 1.0;
+    if (sx > max_w - 1.0) sx = max_w - 1.0;
+    if (sy > max_h - 1.0) sy = max_h - 1.0;
     *ox = (float)sx;
     *oy = (float)sy;
+}
+
+/*
+ * Keep the Wayland surface strictly 1:1 aspect-accurate across OSK open/close and
+ * rotation transitions so an in-flight buffer from the previous VirtualDisplay size
+ * is never squished or zoomed while Android completes VirtualDisplay.resize().
+ */
+static void apply_viewport_aspect_safe(AppWin* app, uint32_t buf_w, uint32_t buf_h) {
+    if (!app->viewport || app->logical_w <= 0 || app->logical_h <= 0) {
+        return;
+    }
+    if (buf_w == 0 || buf_h == 0) {
+        wp_viewport_set_source(
+            app->viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1),
+            wl_fixed_from_int(-1), wl_fixed_from_int(-1));
+        wp_viewport_set_destination(app->viewport, app->logical_w, app->logical_h);
+        app->vp_src_w = app->vd_w > 0 ? (double)app->vd_w : 0.0;
+        app->vp_src_h = app->vd_h > 0 ? (double)app->vd_h : 0.0;
+        app->vp_dst_w = (double)app->logical_w;
+        app->vp_dst_h = (double)app->logical_h;
+        return;
+    }
+    uint32_t expected_h = (uint32_t)(((uint64_t)buf_w * (uint64_t)app->logical_h +
+                                      (uint64_t)(app->logical_w / 2)) / (uint64_t)app->logical_w);
+    if (expected_h >= 64U && buf_h > expected_h + 4U) {
+        /* Buffer is taller than the logical window (e.g. OSK just opened): crop the bottom
+           edge 1:1 so the top toolbar, input field and video stay sharp and un-squished. */
+        wp_viewport_set_source(
+            app->viewport, 0, 0,
+            wl_fixed_from_int((int32_t)buf_w), wl_fixed_from_int((int32_t)expected_h));
+        wp_viewport_set_destination(app->viewport, app->logical_w, app->logical_h);
+        app->vp_src_w = (double)buf_w;
+        app->vp_src_h = (double)expected_h;
+        app->vp_dst_w = (double)app->logical_w;
+        app->vp_dst_h = (double)app->logical_h;
+    } else if (expected_h > buf_h + 4U && buf_w >= 64U) {
+        /* Buffer is shorter than the logical window (e.g. OSK just closed): never crop
+           width (which would zoom and clip right-side buttons) and never stretch height;
+           render the full buffer at 1:1 aspect until the resized frame arrives. */
+        int32_t dst_h = (int32_t)(((uint64_t)buf_h * (uint64_t)app->logical_w +
+                                   (uint64_t)(buf_w / 2U)) / (uint64_t)buf_w);
+        if (dst_h < 1) dst_h = 1;
+        if (dst_h > app->logical_h) dst_h = app->logical_h;
+        wp_viewport_set_source(
+            app->viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1),
+            wl_fixed_from_int(-1), wl_fixed_from_int(-1));
+        wp_viewport_set_destination(app->viewport, app->logical_w, dst_h);
+        app->vp_src_w = (double)buf_w;
+        app->vp_src_h = (double)buf_h;
+        app->vp_dst_w = (double)app->logical_w;
+        app->vp_dst_h = (double)dst_h;
+    } else {
+        wp_viewport_set_source(
+            app->viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1),
+            wl_fixed_from_int(-1), wl_fixed_from_int(-1));
+        wp_viewport_set_destination(app->viewport, app->logical_w, app->logical_h);
+        app->vp_src_w = (double)buf_w;
+        app->vp_src_h = (double)buf_h;
+        app->vp_dst_w = (double)app->logical_w;
+        app->vp_dst_h = (double)app->logical_h;
+    }
 }
 
 static void shmbuf_destroy(ShmBuf* b) {
@@ -448,7 +528,7 @@ static bool remote_shmbuf_ensure(AppWin* app, int slot, uint32_t w, uint32_t h, 
     return true;
 }
 
-static void present_staged_frame(AppWin* app);
+static bool present_staged_frame(AppWin* app);
 
 static void on_frame_cb_done(void* data, struct wl_callback* cb, uint32_t time) {
     (void)time;
@@ -608,16 +688,16 @@ static struct wl_buffer* dmabuf_cache_acquire(AppWin* app, int dmabuf_fd,
     return buf;
 }
 
-static void present_staged_frame(AppWin* app) {
-    if (!app->configured || !app->surface || !app->shm) return;
+static bool present_staged_frame(AppWin* app) {
+    if (!app->configured || !app->surface || !app->shm) return false;
     /* Wait for Wayland compositor VSYNC callback before committing next frame:
        when swiped Home / off-screen, frame_cb pauses and background CPU drops to 0.0%! */
-    if (app->frame_cb != NULL) return;
+    if (app->frame_cb != NULL) return false;
 
     pthread_mutex_lock(&app->stage_mu);
     if (!app->stage_dirty || app->stage_w == 0 || app->stage_h == 0) {
         pthread_mutex_unlock(&app->stage_mu);
-        return;
+        return false;
     }
     uint32_t w          = app->stage_w;
     uint32_t h          = app->stage_h;
@@ -639,19 +719,19 @@ static void present_staged_frame(AppWin* app) {
         if (!app->dmabuf || dmabuf_fd < 0) {
             if (dmabuf_fd >= 0) close(dmabuf_fd);
             send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
-            return;
+            return false;
         }
         attach_buf = dmabuf_cache_acquire(app, dmabuf_fd, w, h, stride, dmabuf_fmt);
         if (!attach_buf) {
             send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
-            return;
+            return false;
         }
     } else if (is_shm) {
         if (!remote_shmbuf_ensure(app, slot, w, h, stride)) {
             app->stage_dirty = false;
             pthread_mutex_unlock(&app->stage_mu);
             send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
-            return;
+            return false;
         }
         app->remote_bufs[slot].busy = true;
         attach_buf = app->remote_bufs[slot].buffer;
@@ -663,7 +743,7 @@ static void present_staged_frame(AppWin* app) {
     } else {
         if (!app->stage_pixels) {
             pthread_mutex_unlock(&app->stage_mu);
-            return;
+            return false;
         }
         size_t bytes = (size_t)stride * (size_t)h;
         int idx = app->cur_buf;
@@ -673,7 +753,7 @@ static void present_staged_frame(AppWin* app) {
             app->stage_dirty = false;
             pthread_mutex_unlock(&app->stage_mu);
             send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
-            return;
+            return false;
         }
         memcpy(b->data, app->stage_pixels, bytes);
         app->stage_dirty = false;
@@ -684,33 +764,10 @@ static void present_staged_frame(AppWin* app) {
         stat_px      = (const uint8_t*)b->data;
     }
 
-    if (app->viewport && app->logical_w > 0 && app->logical_h > 0) {
-        /* Never stretch/squish an Android buffer whose aspect ratio differs from the current
-           Wayland window size (e.g. during OSK open/close transition): crop 1:1 with
-           wp_viewport_set_source while KIND_RESIZE updates the VirtualDisplay. */
-        uint32_t expected_h = (uint32_t)(((uint64_t)w * (uint64_t)app->logical_h +
-                                          (uint64_t)(app->logical_w / 2)) / (uint64_t)app->logical_w);
-        if (expected_h >= 64U && h > expected_h + 4U) {
-            wp_viewport_set_source(
-                app->viewport, 0, 0, wl_fixed_from_int((int32_t)w), wl_fixed_from_int((int32_t)expected_h));
-        } else if (expected_h > h + 4U && w > 64U) {
-            uint32_t expected_w = (uint32_t)(((uint64_t)h * (uint64_t)app->logical_w +
-                                              (uint64_t)(app->logical_h / 2)) / (uint64_t)app->logical_h);
-            if (expected_w >= 64U && expected_w <= w) {
-                wp_viewport_set_source(
-                    app->viewport, 0, 0, wl_fixed_from_int((int32_t)expected_w), wl_fixed_from_int((int32_t)h));
-            } else {
-                wp_viewport_set_source(
-                    app->viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1),
-                    wl_fixed_from_int(-1), wl_fixed_from_int(-1));
-            }
-        } else {
-            wp_viewport_set_source(
-                app->viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1),
-                wl_fixed_from_int(-1), wl_fixed_from_int(-1));
-        }
-        wp_viewport_set_destination(app->viewport, app->logical_w, app->logical_h);
-    }
+    app->last_buf_w = w;
+    app->last_buf_h = h;
+    apply_viewport_aspect_safe(app, w, h);
+    app->viewport_dirty = false;
     /* If the incoming frame dimensions disagree with our requested VirtualDisplay size
        while focused, re-request KIND_RESIZE (throttled: 500 ms cooldown, max 3 retries/target)
        so Android relayouts to match 1:1 without flooding resize requests. */
@@ -745,6 +802,7 @@ static void present_staged_frame(AppWin* app) {
         (app->frames_presented == 2 || app->frames_presented == 5 || (app->frames_presented % 300) == 0)) {
         write_frame_stat(app, is_shm, stat_px, w, h, stride);
     }
+    return true;
 }
 
 static bool read_all_with_fd(int fd, void* buf, size_t len, int* out_fd) {
@@ -934,12 +992,16 @@ static void* frame_reader_thread(void* arg) {
 }
 
 /* Wayland Touch */
-static void touch_slot_set(AppWin* app, int32_t id, float x, float y) {
+static void touch_slot_set(AppWin* app, int32_t id, float x, float y, bool is_down) {
     int free_idx = -1;
     for (int i = 0; i < MAX_TOUCH_SLOTS; ++i) {
         if (app->touch_slots[i].active && app->touch_slots[i].id == id) {
             app->touch_slots[i].x = x;
             app->touch_slots[i].y = y;
+            if (is_down) {
+                app->touch_slots[i].down_x = x;
+                app->touch_slots[i].down_y = y;
+            }
             return;
         }
         if (!app->touch_slots[i].active && free_idx < 0) free_idx = i;
@@ -947,22 +1009,32 @@ static void touch_slot_set(AppWin* app, int32_t id, float x, float y) {
     if (free_idx >= 0) {
         app->touch_slots[free_idx].active = true;
         app->touch_slots[free_idx].id = id;
+        app->touch_slots[free_idx].down_x = x;
+        app->touch_slots[free_idx].down_y = y;
         app->touch_slots[free_idx].x = x;
         app->touch_slots[free_idx].y = y;
     }
 }
 
-static bool touch_slot_take(AppWin* app, int32_t id, float* ox, float* oy) {
+static bool touch_slot_take(AppWin* app, int32_t id, float* ox, float* oy, bool* is_tap) {
     for (int i = 0; i < MAX_TOUCH_SLOTS; ++i) {
         if (app->touch_slots[i].active && app->touch_slots[i].id == id) {
             *ox = app->touch_slots[i].x;
             *oy = app->touch_slots[i].y;
+            if (is_tap) {
+                float dx = app->touch_slots[i].x - app->touch_slots[i].down_x;
+                float dy = app->touch_slots[i].y - app->touch_slots[i].down_y;
+                if (dx < 0.0f) dx = -dx;
+                if (dy < 0.0f) dy = -dy;
+                *is_tap = (dx < 48.0f && dy < 48.0f);
+            }
             app->touch_slots[i].active = false;
             return true;
         }
     }
     *ox = 0.0f;
     *oy = 0.0f;
+    if (is_tap) *is_tap = false;
     return false;
 }
 
@@ -972,7 +1044,7 @@ static void touch_down(void* data, struct wl_touch* t, uint32_t serial, uint32_t
     AppWin* app = (AppWin*)data;
     float x, y;
     map_coords(app, wl_fixed_to_double(fx), wl_fixed_to_double(fy), &x, &y);
-    touch_slot_set(app, id, x, y);
+    touch_slot_set(app, id, x, y, true);
     send_input(app, KIND_TOUCH, TOUCH_DOWN, id, x, y);
 }
 
@@ -982,9 +1054,10 @@ static void touch_up(void* data, struct wl_touch* t, uint32_t serial, uint32_t t
     (void)t; (void)serial; (void)time;
     AppWin* app = (AppWin*)data;
     float x = 0.0f, y = 0.0f;
-    touch_slot_take(app, id, &x, &y);
+    bool is_tap = false;
+    touch_slot_take(app, id, &x, &y, &is_tap);
     send_input(app, KIND_TOUCH, TOUCH_UP, id, x, y);
-    if (app->osk_user_hidden && app->ti_focused && y > 220.0f) {
+    if (app->osk_user_hidden && app->ti_focused && is_tap) {
         pthread_mutex_lock(&app->stage_mu);
         bool wanted = app->ime_wanted;
         if (wanted) {
@@ -1005,7 +1078,7 @@ static void touch_motion(void* data, struct wl_touch* t, uint32_t time, int32_t 
     AppWin* app = (AppWin*)data;
     float x, y;
     map_coords(app, wl_fixed_to_double(fx), wl_fixed_to_double(fy), &x, &y);
-    touch_slot_set(app, id, x, y);
+    touch_slot_set(app, id, x, y, false);
     send_input(app, KIND_TOUCH, TOUCH_MOVE, id, x, y);
 }
 
@@ -1259,7 +1332,12 @@ static void xdg_surface_configure(void* data, struct xdg_surface* xs, uint32_t s
     AppWin* app = (AppWin*)data;
     xdg_surface_ack_configure(xs, serial);
     app->configured = true;
-    present_staged_frame(app);
+    bool presented = present_staged_frame(app);
+    if (!presented && app->viewport_dirty && app->surface && app->last_buf_w > 0 && app->last_buf_h > 0) {
+        app->viewport_dirty = false;
+        wl_surface_commit(app->surface);
+        wl_display_flush(app->display);
+    }
 }
 static const struct xdg_surface_listener xdg_surface_listener = {
     .configure = xdg_surface_configure,
@@ -1303,23 +1381,32 @@ static void recompute_vd_size(AppWin* app, bool send_resize, bool force_scale) {
             return;
         }
         /* Post-handshake runtime resize:
-         * 1. Never resize unfocused/backgrounded Android VirtualDisplays during gesture/layer churn,
-         *    EXCEPT when wp_fractional_scale_v1 delivers the exact monitor scale (force_scale=true)
-         *    so apps launched before preferred_scale never stay stuck at low-res fallback.
-         * 2. Ignore transient <=48 px bar tweaks while allowing OSK resize and split-screen tiling. */
-        if (!force_scale && !app->activated) {
-            return;
-        }
+         * 1. Ignore transient unfocused resizes EXCEPT when wp_fractional_scale_v1 delivers the
+         *    exact monitor scale (force_scale=true) OR when the window height grows back by >= 200 px
+         *    (e.g. OSK closed while focus briefly transitioned away, preventing a stuck shrunk display).
+         * 2. Honor any real size change > 4 px so touch coordinates stay 1:1 aligned. */
         uint32_t dw = (target_w > app->vd_w) ? (target_w - app->vd_w) : (app->vd_w - target_w);
         uint32_t dh = (target_h > app->vd_h) ? (target_h - app->vd_h) : (app->vd_h - target_h);
-        if (!force_scale && dw == 0 && dh <= 48U) {
+        bool osk_reexpand = (dw == 0 && target_h > app->vd_h && (target_h - app->vd_h) >= 200U);
+        if (!force_scale && !app->activated && !osk_reexpand) {
+            return;
+        }
+        if (!force_scale && dw == 0 && dh <= 4U) {
             return;
         }
         /* Detect when the user explicitly tapped Hide on the Linux OSK while an Android
-           EditText remains focused (window height jumps back up by >= 250 px). */
-        if (dw == 0 && target_h > app->vd_h && (target_h - app->vd_h) >= 250U && app->ti_enabled) {
+           EditText remains focused (window height jumps back up by >= 200 px). Immediately
+           disable zwp_text_input_v3 so the compositor/OSK state stays synchronized and the next
+           tap re-summons the OSK with a clean enable+commit. */
+        if (osk_reexpand && app->ti_enabled) {
             app->osk_user_hidden = true;
-        } else if (dw == 0 && target_h < app->vd_h && (app->vd_h - target_h) >= 250U) {
+            if (app->text_input) {
+                zwp_text_input_v3_disable(app->text_input);
+                zwp_text_input_v3_commit(app->text_input);
+                app->ti_enabled = false;
+                wl_display_flush(app->display);
+            }
+        } else if (dw == 0 && target_h < app->vd_h && (app->vd_h - target_h) >= 200U) {
             app->osk_user_hidden = false;
         }
         app->vd_w = target_w;
@@ -1396,7 +1483,8 @@ static void xdg_toplevel_configure(void* data, struct xdg_toplevel* tl, int32_t 
             app->logical_h = h;
         }
         if (app->viewport) {
-            wp_viewport_set_destination(app->viewport, w, h);
+            apply_viewport_aspect_safe(app, app->last_buf_w, app->last_buf_h);
+            app->viewport_dirty = true;
         }
         update_opaque_region(app);
         recompute_vd_size(app, app->mcp_fd >= 0, false);

@@ -342,6 +342,11 @@ object VirtualWindowManager {
 
             when (action) {
                 TOUCH_DOWN -> {
+                    val prev = pointers.remove(pointerId)
+                    if (prev != null) {
+                        // Release any stale slot before a fresh DOWN so uinput never ignores the tap.
+                        emitOne(pointerId, VirtualTouchEvent.ACTION_UP, VirtualTouchEvent.TOOL_TYPE_FINGER, prev.first, prev.second, 0f)
+                    }
                     pointers[pointerId] = Pair(sx, sy)
                     emitOne(pointerId, VirtualTouchEvent.ACTION_DOWN, VirtualTouchEvent.TOOL_TYPE_FINGER, sx, sy, 148f)
                 }
@@ -517,6 +522,8 @@ object VirtualWindowManager {
         var vTouchRef: VirtualTouchscreen? = null
         var vTouchW = curW
         var vTouchH = curH
+        var appliedW = curW
+        var appliedH = curH
         val vTouchLock = Any()
         var shmFile: File? = null
         var shmRaf: RandomAccessFile? = null
@@ -1056,7 +1063,7 @@ object VirtualWindowManager {
                         }
                         val handledByUinput = synchronized(vTouchLock) {
                             val vt = vTouchRef
-                            vt != null && sendVirtualTouch(vt, a, b, x, y, curW, curH, vTouchW, vTouchH, pointers)
+                            vt != null && sendVirtualTouch(vt, a, b, x, y, appliedW, appliedH, vTouchW, vTouchH, pointers)
                         }
                         if (!handledByUinput && im != null) {
                             downTimeMs = injectTouch(im, displayId, touchDeviceId, a, b, x, y, pointers, downTimeMs)
@@ -1149,6 +1156,10 @@ object VirtualWindowManager {
                                 runCatching {
                                     vd?.resize(targetW, targetH, dpi)
                                     vd?.surface = newReader.surface
+                                }
+                                synchronized(vTouchLock) {
+                                    appliedW = targetW
+                                    appliedH = targetH
                                 }
                                 // Keep the existing uinput VirtualTouchscreen intact across resizes:
                                 // closing & recreating it toggles CONFIG_TOUCHSCREEN, which causes
