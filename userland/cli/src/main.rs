@@ -303,8 +303,11 @@ fn run_dbus_watch_prop(rest: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         };
 
+        let stdout_closed = wait_stdout_pipe_closed();
+        tokio::pin!(stdout_closed);
         loop {
             tokio::select! {
+                _ = &mut stdout_closed => break,
                 Some(sig) = prop_stream.next() => {
                     if let Ok(args) = sig.args() {
                         if args.interface_name().as_str() == iface.as_str() {
@@ -324,6 +327,40 @@ fn run_dbus_watch_prop(rest: &[String]) -> ExitCode {
         }
         ExitCode::SUCCESS
     })
+}
+
+/// Resolves immediately once stdout's reader end closes (`POLLERR` / `POLLHUP`) when stdout is a pipe or socket.
+/// Prevents long-lived `andy dbus watch-*` helpers from leaking across shell restarts during quiet periods.
+async fn wait_stdout_pipe_closed() {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(libc::STDOUT_FILENO, &mut st) } != 0 {
+        std::future::pending::<()>().await;
+    }
+    let ftype = st.st_mode & libc::S_IFMT;
+    if ftype != libc::S_IFIFO && ftype != libc::S_IFSOCK {
+        std::future::pending::<()>().await;
+    }
+    let _ = tokio::task::spawn_blocking(|| {
+        let mut pfd = libc::pollfd {
+            fd: libc::STDOUT_FILENO,
+            events: 0,
+            revents: 0,
+        };
+        loop {
+            let rc = unsafe { libc::poll(&mut pfd, 1, -1) };
+            if rc < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                break;
+            }
+            if rc > 0 && (pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                break;
+            }
+        }
+    })
+    .await;
 }
 
 fn mm_tech_label(bits: u32) -> &'static str {
@@ -487,11 +524,19 @@ fn run_dbus_watch_mm(rest: &[String]) -> ExitCode {
         }
 
         let mut stream = zbus::MessageStream::from(&conn);
-        while let Some(Ok(msg)) = stream.next().await {
-            if msg.message_type() == zbus::message::Type::Signal {
-                let line = query_mm(conn.clone()).await;
-                if !emit(&line, &mut last) {
-                    break;
+        let stdout_closed = wait_stdout_pipe_closed();
+        tokio::pin!(stdout_closed);
+        loop {
+            tokio::select! {
+                _ = &mut stdout_closed => break,
+                next_msg = stream.next() => {
+                    let Some(Ok(msg)) = next_msg else { break; };
+                    if msg.message_type() == zbus::message::Type::Signal {
+                        let line = query_mm(conn.clone()).await;
+                        if !emit(&line, &mut last) {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -583,15 +628,23 @@ fn run_dbus_watch_exec(rest: &[String]) -> ExitCode {
         }
 
         let mut stream = zbus::MessageStream::from(&conn);
-        while let Some(Ok(msg)) = stream.next().await {
-            if msg.message_type() == zbus::message::Type::Signal {
-                let member = msg
-                    .header()
-                    .member()
-                    .map(|m| m.as_str().to_string())
-                    .unwrap_or_default();
-                if !invoke(&member, &mut last) {
-                    break;
+        let stdout_closed = wait_stdout_pipe_closed();
+        tokio::pin!(stdout_closed);
+        loop {
+            tokio::select! {
+                _ = &mut stdout_closed => break,
+                next_msg = stream.next() => {
+                    let Some(Ok(msg)) = next_msg else { break; };
+                    if msg.message_type() == zbus::message::Type::Signal {
+                        let member = msg
+                            .header()
+                            .member()
+                            .map(|m| m.as_str().to_string())
+                            .unwrap_or_default();
+                        if !invoke(&member, &mut last) {
+                            break;
+                        }
+                    }
                 }
             }
         }
