@@ -19,7 +19,7 @@ type PowerState (off, doze, on)
 
 type Rect (left: int, top: int, right: int, bottom: int)
 
-type DisplayInfo (id: int, kind: DisplayKind, widthPx: int, heightPx: int, dpi: int, refreshRatesHz: []float, hdrSupported: bool, wideColorGamut: bool, cutoutRects: []Rect, roundedCornerRadiusPx: int, powerState: PowerState)
+type DisplayInfo (id: int, kind: DisplayKind, widthPx: int, heightPx: int, dpi: int, refreshRatesHz: []float, hdrSupported: bool, wideColorGamut: bool, cutoutRects: []Rect, roundedCornerRadiusPx: int, roundedCornerTopLeftPx: ?int, roundedCornerTopRightPx: ?int, roundedCornerBottomLeftPx: ?int, roundedCornerBottomRightPx: ?int, powerState: PowerState)
 
 type Brightness (percent: int, current: int, max: int)
 

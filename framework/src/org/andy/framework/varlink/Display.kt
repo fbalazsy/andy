@@ -105,6 +105,10 @@ object DisplayIdl {
         val wideColorGamut: Boolean,
         val cutoutRects: List<Rect>,
         val roundedCornerRadiusPx: Long,
+        val roundedCornerTopLeftPx: Long? = null,
+        val roundedCornerTopRightPx: Long? = null,
+        val roundedCornerBottomLeftPx: Long? = null,
+        val roundedCornerBottomRightPx: Long? = null,
         val powerState: PowerState,
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
@@ -118,6 +122,10 @@ object DisplayIdl {
             put("wideColorGamut", wideColorGamut)
             put("cutoutRects", JSONArray().apply { cutoutRects.forEach { put(it.toJson()) } })
             put("roundedCornerRadiusPx", roundedCornerRadiusPx)
+            roundedCornerTopLeftPx?.let { put("roundedCornerTopLeftPx", it) }
+            roundedCornerTopRightPx?.let { put("roundedCornerTopRightPx", it) }
+            roundedCornerBottomLeftPx?.let { put("roundedCornerBottomLeftPx", it) }
+            roundedCornerBottomRightPx?.let { put("roundedCornerBottomRightPx", it) }
             put("powerState", powerState.wire)
         }
 
@@ -133,6 +141,10 @@ object DisplayIdl {
                 wideColorGamut = o.getBoolean("wideColorGamut"),
                 cutoutRects = if (o.has("cutoutRects")) o.getJSONArray("cutoutRects").let { a -> List(a.length()) { i -> Rect.fromJson(a.getJSONObject(i)) } } else emptyList(),
                 roundedCornerRadiusPx = o.getLong("roundedCornerRadiusPx"),
+                roundedCornerTopLeftPx = if (o.has("roundedCornerTopLeftPx") && !o.isNull("roundedCornerTopLeftPx")) o.getLong("roundedCornerTopLeftPx") else null,
+                roundedCornerTopRightPx = if (o.has("roundedCornerTopRightPx") && !o.isNull("roundedCornerTopRightPx")) o.getLong("roundedCornerTopRightPx") else null,
+                roundedCornerBottomLeftPx = if (o.has("roundedCornerBottomLeftPx") && !o.isNull("roundedCornerBottomLeftPx")) o.getLong("roundedCornerBottomLeftPx") else null,
+                roundedCornerBottomRightPx = if (o.has("roundedCornerBottomRightPx") && !o.isNull("roundedCornerBottomRightPx")) o.getLong("roundedCornerBottomRightPx") else null,
                 powerState = PowerState.of(o.getString("powerState")),
             )
         }
@@ -503,7 +515,7 @@ type PowerState (off, doze, on)
 
 type Rect (left: int, top: int, right: int, bottom: int)
 
-type DisplayInfo (id: int, kind: DisplayKind, widthPx: int, heightPx: int, dpi: int, refreshRatesHz: []float, hdrSupported: bool, wideColorGamut: bool, cutoutRects: []Rect, roundedCornerRadiusPx: int, powerState: PowerState)
+type DisplayInfo (id: int, kind: DisplayKind, widthPx: int, heightPx: int, dpi: int, refreshRatesHz: []float, hdrSupported: bool, wideColorGamut: bool, cutoutRects: []Rect, roundedCornerRadiusPx: int, roundedCornerTopLeftPx: ?int, roundedCornerTopRightPx: ?int, roundedCornerBottomLeftPx: ?int, roundedCornerBottomRightPx: ?int, powerState: PowerState)
 
 type Brightness (percent: int, current: int, max: int)
 

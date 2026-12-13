@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 package org.andy.framework.impl
 
+import android.content.res.Resources
 import android.hardware.display.DisplayManager
 import android.os.PowerManager
 import android.os.SystemClock
@@ -111,14 +112,6 @@ class DisplayServiceImpl(private val svc: AndyFrameworkService) : DisplayService
                     )
                 }.orEmpty()
             }.getOrDefault(emptyList())
-            val roundedCornerRadiusPx = runCatching {
-                listOf(
-                    RoundedCorner.POSITION_TOP_LEFT,
-                    RoundedCorner.POSITION_TOP_RIGHT,
-                    RoundedCorner.POSITION_BOTTOM_LEFT,
-                    RoundedCorner.POSITION_BOTTOM_RIGHT,
-                ).maxOfOrNull { pos -> d.getRoundedCorner(pos)?.radius ?: 0 } ?: 0
-            }.getOrDefault(0).toLong()
             val type = runCatching { d.javaClass.getMethod("getType").invoke(d) as? Int }.getOrNull()
             val kind = when (type) {
                 1 -> DisplayIdl.DisplayKind.INTERNAL
@@ -127,6 +120,21 @@ class DisplayServiceImpl(private val svc: AndyFrameworkService) : DisplayService
                 5 -> DisplayIdl.DisplayKind.VIRTUAL
                 else -> if (d.displayId == Display.DEFAULT_DISPLAY) DisplayIdl.DisplayKind.INTERNAL else DisplayIdl.DisplayKind.EXTERNAL
             }
+            var cornerTl = runCatching { d.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0 }.getOrDefault(0)
+            var cornerTr = runCatching { d.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius ?: 0 }.getOrDefault(0)
+            var cornerBl = runCatching { d.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0 }.getOrDefault(0)
+            var cornerBr = runCatching { d.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0 }.getOrDefault(0)
+            if (kind == DisplayIdl.DisplayKind.INTERNAL && cornerTl == 0 && cornerTr == 0 && cornerBl == 0 && cornerBr == 0) {
+                val res = Resources.getSystem()
+                val baseR = readSystemDimenPx(res, "rounded_corner_radius")
+                val topR = readSystemDimenPx(res, "rounded_corner_radius_top").takeIf { it > 0 } ?: baseR
+                val botR = readSystemDimenPx(res, "rounded_corner_radius_bottom").takeIf { it > 0 } ?: baseR
+                cornerTl = topR
+                cornerTr = topR
+                cornerBl = botR
+                cornerBr = botR
+            }
+            val roundedCornerRadiusPx = maxOf(cornerTl, cornerTr, cornerBl, cornerBr).toLong()
             val powerState = when (d.state) {
                 Display.STATE_ON, Display.STATE_ON_SUSPEND -> DisplayIdl.PowerState.ON
                 Display.STATE_DOZE, Display.STATE_DOZE_SUSPEND -> DisplayIdl.PowerState.DOZE
@@ -143,6 +151,10 @@ class DisplayServiceImpl(private val svc: AndyFrameworkService) : DisplayService
                 wideColorGamut = wideColorGamut,
                 cutoutRects = cutoutRects,
                 roundedCornerRadiusPx = roundedCornerRadiusPx,
+                roundedCornerTopLeftPx = cornerTl.toLong(),
+                roundedCornerTopRightPx = cornerTr.toLong(),
+                roundedCornerBottomLeftPx = cornerBl.toLong(),
+                roundedCornerBottomRightPx = cornerBr.toLong(),
                 powerState = powerState,
             )
         }
@@ -285,6 +297,11 @@ class DisplayServiceImpl(private val svc: AndyFrameworkService) : DisplayService
         }
         return DisplayIdl.SetPowerStateReply()
     }
+
+    private fun readSystemDimenPx(res: Resources, name: String): Int = runCatching {
+        val id = res.getIdentifier(name, "dimen", "android")
+        if (id != 0) res.getDimensionPixelSize(id).coerceAtLeast(0) else 0
+    }.getOrDefault(0)
 
     private fun colorDisplayManager(): Pair<Class<*>, Any>? = runCatching {
         val cls = Class.forName("android.hardware.display.ColorDisplayManager")

@@ -101,6 +101,7 @@ object VirtualWindowManager {
     private const val KIND_FORWARD = 9
     private const val KIND_ENTER = 10
     private const val KIND_CONTEXT_ACTION = 11
+    private const val KIND_VISIBILITY = 12
 
     // Context action IDs (KIND_CONTEXT_ACTION)
     private const val CTX_COPY = 1
@@ -118,7 +119,10 @@ object VirtualWindowManager {
     private val windowWaiters = ConcurrentHashMap<String, CopyOnWriteArrayList<CompletableFuture<Int>>>()
     private val activeImeNotifiers = ConcurrentHashMap<String, (Boolean, Int) -> Unit>()
     private val activeTaskCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
+    private val activeScreenListeners = ConcurrentHashMap<String, (Boolean) -> Unit>()
     private val pendingLaunchIntents = ConcurrentHashMap<String, Intent>()
+    @Volatile
+    private var screenAwake: Boolean = true
     private val housekeepingExecutor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "andy-vwin-housekeeping").apply { isDaemon = true }
     }
@@ -192,6 +196,18 @@ object VirtualWindowManager {
             for (cb in activeTaskCallbacks.values) {
                 cb.invoke(true)
             }
+        }
+    }
+
+    /**
+     * Suspends every active VirtualDisplay (`vd.surface = null` -> `Display.STATE_OFF`) when the
+     * physical display sleeps, releasing any per-display `SCREEN_BRIGHT_WAKE_LOCK` and pausing
+     * background app rendering until both the physical display and the session window are visible.
+     */
+    fun setScreenAwake(awake: Boolean) {
+        screenAwake = awake
+        for (cb in activeScreenListeners.values) {
+            runCatching { cb.invoke(awake) }
         }
     }
     private val imeSerialCounter = AtomicInteger(1)
@@ -518,6 +534,12 @@ object VirtualWindowManager {
         var sessionDisplayId: Int? = null
         var sessionImeNotifier: ((Boolean, Int) -> Unit)? = null
         var sessionTaskCallback: ((Boolean) -> Unit)? = null
+        var sessionScreenListener: ((Boolean) -> Unit)? = null
+        var clientVisible = true
+        val vdSurfaceAttached = AtomicBoolean(true)
+        if (pm != null) {
+            screenAwake = pm.isInteractive
+        }
         var vdevRef: Any? = null
         var vTouchRef: VirtualTouchscreen? = null
         var vTouchW = curW
@@ -539,6 +561,7 @@ object VirtualWindowManager {
         var lastUserActivityPokeMs = 0L
 
         fun noteActiveVideoFrame() {
+            if (!clientVisible || !screenAwake || !vdSurfaceAttached.get()) return
             val now = SystemClock.uptimeMillis()
             if (now - videoWindowStartMs >= 1000L) {
                 if (videoFrameCount >= 8 && now - lastUserActivityPokeMs >= 20_000L) {
@@ -600,8 +623,26 @@ object VirtualWindowManager {
             }
         }
 
-        fun drainLatestImage(ir: ImageReader) {
+        fun syncDisplaySurfaceState() {
             if (!alive.get()) return
+            val wantOn = clientVisible && screenAwake
+            if (wantOn && !vdSurfaceAttached.get()) {
+                val ir = reader ?: return
+                runCatching { vd?.surface = ir.surface }
+                vdSurfaceAttached.set(true)
+                frameCredits.set(2)
+                pendingDirty.set(false)
+                Log.i(TAG, "Resumed VirtualDisplay id=$sessionDisplayId ($pkg)")
+            } else if (!wantOn && vdSurfaceAttached.getAndSet(false)) {
+                runCatching { vd?.surface = null }
+                releaseRetainedDmabuf(0)
+                pendingDirty.set(false)
+                Log.i(TAG, "Suspended VirtualDisplay id=$sessionDisplayId ($pkg) clientVisible=$clientVisible screenAwake=$screenAwake")
+            }
+        }
+
+        fun drainLatestImage(ir: ImageReader) {
+            if (!alive.get() || !vdSurfaceAttached.get()) return
             if (frameCredits.get() <= 0) {
                 // Client Wayland surface is awaiting compositor VSYNC or minimized/off-screen (Home!):
                 // mark dirty and do ZERO pixel readback / ZERO socket I/O until KIND_ACK_FRAME arrives!
@@ -998,6 +1039,16 @@ object VirtualWindowManager {
             }
             sessionTaskCallback = taskCallback
             activeTaskCallbacks[pkg] = taskCallback
+            val screenListener: (Boolean) -> Unit = { _ ->
+                if (alive.get()) {
+                    handler.post { syncDisplaySurfaceState() }
+                }
+            }
+            sessionScreenListener = screenListener
+            activeScreenListeners[pkg] = screenListener
+            if (!screenAwake) {
+                handler.post { syncDisplaySurfaceState() }
+            }
 
             val din = DataInputStream(rawIn)
             val pkt = ByteArray(24)
@@ -1155,7 +1206,9 @@ object VirtualWindowManager {
                                 reader = newReader
                                 runCatching {
                                     vd?.resize(targetW, targetH, dpi)
-                                    vd?.surface = newReader.surface
+                                    if (vdSurfaceAttached.get()) {
+                                        vd?.surface = newReader.surface
+                                    }
                                 }
                                 synchronized(vTouchLock) {
                                     appliedW = targetW
@@ -1178,6 +1231,16 @@ object VirtualWindowManager {
                                     }, 200L)
                                 }
                                 Log.i(TAG, "Resized VirtualDisplay id=$displayId ($pkg) -> ${targetW}x${targetH}@${dpi}dpi")
+                            }
+                        }
+                    }
+                    KIND_VISIBILITY -> {
+                        val visible = (a != 0)
+                        handler.post {
+                            if (!alive.get()) return@post
+                            if (clientVisible != visible) {
+                                clientVisible = visible
+                                syncDisplaySurfaceState()
                             }
                         }
                     }
@@ -1217,6 +1280,7 @@ object VirtualWindowManager {
             val removedOwnSession = sessionDisplayId?.let { activePackages.remove(pkg, it) } ?: false
             sessionImeNotifier?.let { activeImeNotifiers.remove(pkg, it) }
             sessionTaskCallback?.let { activeTaskCallbacks.remove(pkg, it) }
+            sessionScreenListener?.let { activeScreenListeners.remove(pkg, it) }
             if (removedOwnSession) {
                 OrientationTracker.activeInstance?.notifySessionClosed(pkg)
                 // Stop package and remove its RecentTasks BEFORE releasing VirtualDisplay so

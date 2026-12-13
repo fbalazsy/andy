@@ -55,6 +55,7 @@
 #define KIND_FORWARD        9
 #define KIND_ENTER          10
 #define KIND_CONTEXT_ACTION 11
+#define KIND_VISIBILITY     12
 
 #define CTX_COPY       1
 #define CTX_PASTE      2
@@ -207,6 +208,9 @@ typedef struct {
 
     /* Wayland frame callback for VSYNC pacing & 0%-CPU Home/background pause */
     struct wl_callback*       frame_cb;
+    struct wl_callback*       vis_probe_cb;
+    uint64_t                  suspend_deadline_ms;
+    bool                      vd_suspended;
 
     /* Double-buffered Wayland wl_shm buffers (placeholder + non-SHM fallback) */
     ShmBuf                    bufs[2];
@@ -530,11 +534,67 @@ static bool remote_shmbuf_ensure(AppWin* app, int slot, uint32_t w, uint32_t h, 
 
 static bool present_staged_frame(AppWin* app);
 
+static void resume_vd_if_suspended(AppWin* app) {
+    app->suspend_deadline_ms = 0;
+    if (app->vis_probe_cb) {
+        wl_callback_destroy(app->vis_probe_cb);
+        app->vis_probe_cb = NULL;
+    }
+    if (app->vd_suspended && app->mcp_fd >= 0) {
+        app->vd_suspended = false;
+        send_input(app, KIND_VISIBILITY, 1, 0, 0.0f, 0.0f);
+        if (app->frame_cb) {
+            wl_callback_destroy(app->frame_cb);
+            app->frame_cb = NULL;
+        }
+        send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
+        present_staged_frame(app);
+    }
+}
+
+static void on_vis_probe_done(void* data, struct wl_callback* cb, uint32_t time) {
+    (void)time;
+    AppWin* app = (AppWin*)data;
+    if (cb) wl_callback_destroy(cb);
+    if (app->vis_probe_cb == cb) app->vis_probe_cb = NULL;
+    /* Compositor presented our surface, so the window is visible on screen. */
+    resume_vd_if_suspended(app);
+}
+
+static const struct wl_callback_listener vis_probe_listener = {
+    .done = on_vis_probe_done,
+};
+
+static void start_visibility_probe(AppWin* app) {
+    if (!app->surface || !app->configured || app->mcp_fd < 0 || app->vd_suspended) {
+        return;
+    }
+    if (!app->vis_probe_cb && !app->frame_cb) {
+        app->vis_probe_cb = wl_surface_frame(app->surface);
+        if (app->vis_probe_cb) {
+            wl_callback_add_listener(app->vis_probe_cb, &vis_probe_listener, app);
+            wl_surface_commit(app->surface);
+            wl_display_flush(app->display);
+        }
+    }
+    if (app->suspend_deadline_ms == 0) {
+        app->suspend_deadline_ms = monotonic_ms() + 1500ULL;
+    }
+}
+
 static void on_frame_cb_done(void* data, struct wl_callback* cb, uint32_t time) {
     (void)time;
     AppWin* app = (AppWin*)data;
     if (cb) wl_callback_destroy(cb);
     if (app->frame_cb == cb) app->frame_cb = NULL;
+    if (app->vd_suspended) {
+        resume_vd_if_suspended(app);
+        return;
+    }
+    if (!app->activated) {
+        /* Still visible on screen while unfocused (e.g. behind a shade/menu): defer suspend. */
+        app->suspend_deadline_ms = 0;
+    }
     /* Compositor presented our previous frame: replenish 1 credit and present any queued frame */
     send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
     present_staged_frame(app);
@@ -791,6 +851,9 @@ static bool present_staged_frame(AppWin* app) {
     }
     app->frame_cb = wl_surface_frame(app->surface);
     wl_callback_add_listener(app->frame_cb, &frame_cb_listener, app);
+    if (!app->activated && !app->vd_suspended && app->suspend_deadline_ms == 0) {
+        app->suspend_deadline_ms = monotonic_ms() + 1500ULL;
+    }
     wl_surface_attach(app->surface, attach_buf, 0, 0);
     wl_surface_damage_buffer(app->surface, 0, 0, (int32_t)w, (int32_t)h);
     wl_surface_commit(app->surface);
@@ -1213,8 +1276,9 @@ static void kb_key(void* data, struct wl_keyboard* k, uint32_t serial, uint32_t 
     if (app->xkb_state) {
         xkb_keycode_t xkb_kc = (xkb_keycode_t)(key + 8U);
         xkb_keysym_t sym = xkb_state_key_get_one_sym(app->xkb_state, xkb_kc);
-        bool ctrl = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
-        bool alt  = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_ALT,  XKB_STATE_MODS_EFFECTIVE) > 0;
+        bool ctrl  = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_CTRL,  XKB_STATE_MODS_EFFECTIVE) > 0;
+        bool alt   = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_ALT,   XKB_STATE_MODS_EFFECTIVE) > 0;
+        bool shift = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
 
         /* Navigation: back gesture (`wtype -k Escape`), XF86Back/Forward, Alt+Left/Right */
         if (sym == XKB_KEY_Escape || sym == XKB_KEY_XF86Back || (alt && sym == XKB_KEY_Left)) {
@@ -1225,7 +1289,19 @@ static void kb_key(void* data, struct wl_keyboard* k, uint32_t serial, uint32_t 
             send_input(app, KIND_FORWARD, 0, 0, 0.0f, 0.0f);
             return;
         }
-        /* Clipboard shortcuts (OSK Paste / desktop clipboard menu sends Ctrl+V) */
+        /* Clipboard shortcuts (Ctrl+C/V/X/A, Shift+Insert, Ctrl+Insert, Shift+Delete, XF86Paste/Copy/Cut) */
+        if (sym == XKB_KEY_XF86Paste || (shift && !ctrl && !alt && sym == XKB_KEY_Insert)) {
+            send_input(app, KIND_CONTEXT_ACTION, CTX_PASTE, 0, 0, 0);
+            return;
+        }
+        if (sym == XKB_KEY_XF86Copy || (ctrl && !shift && !alt && sym == XKB_KEY_Insert)) {
+            send_input(app, KIND_CONTEXT_ACTION, CTX_COPY, 0, 0, 0);
+            return;
+        }
+        if (sym == XKB_KEY_XF86Cut || (shift && !ctrl && !alt && sym == XKB_KEY_Delete)) {
+            send_input(app, KIND_CONTEXT_ACTION, CTX_CUT, 0, 0, 0);
+            return;
+        }
         if (ctrl && !alt) {
             if (sym == XKB_KEY_c || sym == XKB_KEY_C) { send_input(app, KIND_CONTEXT_ACTION, CTX_COPY, 0, 0, 0); return; }
             if (sym == XKB_KEY_v || sym == XKB_KEY_V) { send_input(app, KIND_CONTEXT_ACTION, CTX_PASTE, 0, 0, 0); return; }
@@ -1472,7 +1548,12 @@ static void xdg_toplevel_configure(void* data, struct xdg_toplevel* tl, int32_t 
         }
     }
     bool became_active = (!app->activated && now_activated);
+    bool lost_active   = (app->activated && !now_activated);
     app->activated = now_activated;
+
+    if (now_activated) {
+        resume_vd_if_suspended(app);
+    }
 
     if (w > 0 && h > 0) {
         app->logical_w = w;
@@ -1500,6 +1581,8 @@ static void xdg_toplevel_configure(void* data, struct xdg_toplevel* tl, int32_t 
             send_input(app, KIND_ACK_FRAME, 1, 0, 0.0f, 0.0f);
         }
         present_staged_frame(app);
+    } else if (lost_active && app->mcp_fd >= 0) {
+        start_visibility_probe(app);
     }
 }
 static void xdg_toplevel_close(void* data, struct xdg_toplevel* tl) {
@@ -1924,15 +2007,38 @@ int main(int argc, char** argv) {
         }
         wl_display_flush(app.display);
 
+        int poll_timeout_ms = -1;
+        if (!app.activated && !app.vd_suspended && app.suspend_deadline_ms > 0) {
+            uint64_t now_ms = monotonic_ms();
+            if (now_ms >= app.suspend_deadline_ms) {
+                app.vd_suspended = true;
+                app.suspend_deadline_ms = 0;
+                send_input(&app, KIND_VISIBILITY, 0, 0, 0.0f, 0.0f);
+            } else {
+                uint64_t rem = app.suspend_deadline_ms - now_ms;
+                poll_timeout_ms = (rem > 5000ULL) ? 5000 : (int)rem;
+            }
+        }
+
         struct pollfd fds[2] = {
             { .fd = wl_fd,         .events = POLLIN },
             { .fd = app.frame_efd, .events = POLLIN },
         };
-        int prc = poll(fds, 2, -1);
+        int prc = poll(fds, 2, poll_timeout_ms);
         if (prc < 0) {
             wl_display_cancel_read(app.display);
             if (errno == EINTR) continue;
             break;
+        }
+        if (prc == 0) {
+            wl_display_cancel_read(app.display);
+            if (!app.activated && !app.vd_suspended && app.suspend_deadline_ms > 0 &&
+                monotonic_ms() >= app.suspend_deadline_ms) {
+                app.vd_suspended = true;
+                app.suspend_deadline_ms = 0;
+                send_input(&app, KIND_VISIBILITY, 0, 0, 0.0f, 0.0f);
+            }
+            continue;
         }
         if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             wl_display_cancel_read(app.display);
@@ -1964,6 +2070,7 @@ int main(int argc, char** argv) {
     shutdown(app.mcp_fd, SHUT_RDWR);
     pthread_join(reader_tid, NULL);
 
+    if (app.vis_probe_cb) wl_callback_destroy(app.vis_probe_cb);
     if (app.frame_cb) wl_callback_destroy(app.frame_cb);
     shmbuf_destroy(&app.remote_bufs[0]);
     shmbuf_destroy(&app.remote_bufs[1]);

@@ -1673,6 +1673,14 @@ pub mod display {
         pub cutout_rects: Vec<Rect>,
         #[serde(rename = "roundedCornerRadiusPx")]
         pub rounded_corner_radius_px: i64,
+        #[serde(rename = "roundedCornerTopLeftPx", default, skip_serializing_if = "Option::is_none")]
+        pub rounded_corner_top_left_px: Option<i64>,
+        #[serde(rename = "roundedCornerTopRightPx", default, skip_serializing_if = "Option::is_none")]
+        pub rounded_corner_top_right_px: Option<i64>,
+        #[serde(rename = "roundedCornerBottomLeftPx", default, skip_serializing_if = "Option::is_none")]
+        pub rounded_corner_bottom_left_px: Option<i64>,
+        #[serde(rename = "roundedCornerBottomRightPx", default, skip_serializing_if = "Option::is_none")]
+        pub rounded_corner_bottom_right_px: Option<i64>,
         #[serde(rename = "powerState")]
         pub power_state: PowerState,
     }

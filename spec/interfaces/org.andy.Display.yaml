@@ -40,6 +40,10 @@ types:
       wideColorGamut: bool
       cutoutRects: '[]Rect'
       roundedCornerRadiusPx: int
+      roundedCornerTopLeftPx: '?int'
+      roundedCornerTopRightPx: '?int'
+      roundedCornerBottomLeftPx: '?int'
+      roundedCornerBottomRightPx: '?int'
       powerState: PowerState
   Brightness:
     fields: {percent: int, current: int, max: int}

@@ -293,10 +293,13 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         configureWindowEdgeToEdge()
         setAndroidStatusBarDisabled(true)
 
+        window.decorView.defaultFocusHighlightEnabled = false
+
         choreographer = Choreographer.getInstance()
         surfaceView = SurfaceView(this).apply {
             isFocusable = true
             isFocusableInTouchMode = true
+            defaultFocusHighlightEnabled = false
             keepScreenOn = false
             holder.setFormat(PixelFormat.RGBA_8888)
             holder.addCallback(this@SurfaceActivity)
@@ -317,6 +320,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
+            defaultFocusHighlightEnabled = false
         }
         root.addView(
             surfaceView,

@@ -693,10 +693,12 @@ class AndyFrameworkService : Service() {
                         Intent.ACTION_SCREEN_OFF -> {
                             orientationBridge?.setScreenAwake(false)
                             sensors.setScreenAwake(false)
+                            VirtualWindowManager.setScreenAwake(false)
                         }
                         Intent.ACTION_SCREEN_ON -> {
                             orientationBridge?.setScreenAwake(true)
                             sensors.setScreenAwake(true)
+                            VirtualWindowManager.setScreenAwake(true)
                         }
                         Intent.ACTION_BATTERY_CHANGED -> power.batteryChanged(intent)
                         WifiManager.WIFI_STATE_CHANGED_ACTION,
