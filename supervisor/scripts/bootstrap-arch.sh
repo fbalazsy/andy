@@ -166,7 +166,16 @@ EOF
 }
 write_pacman_conf
 
-# 4. Install makepkg-andy.conf (fakeroot-tcp without SysV IPC) and PipeWire AAudio bridge config.
+# 4. Configure libattr to skip host Android SELinux xattrs so GNU patch/cp -p succeed on F2FS.
+if [[ -f "$ROOTFS/etc/xattr.conf" ]] && ! grep -q '^security\.selinux' "$ROOTFS/etc/xattr.conf"; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] append security.selinux skip to $ROOTFS/etc/xattr.conf"
+    else
+        printf 'security.selinux\t\tskip\t\t# managed by host SELinux\n' >>"$ROOTFS/etc/xattr.conf"
+    fi
+fi
+
+# 5. Install makepkg-andy.conf (fakeroot-tcp without SysV IPC) and PipeWire AAudio bridge config.
 if [[ -f "$CONFIG_DIR/makepkg-andy.conf" ]]; then
     run install -m 0644 "$CONFIG_DIR/makepkg-andy.conf" "$ROOTFS/etc/makepkg-andy.conf"
 else
