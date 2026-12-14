@@ -166,13 +166,29 @@ EOF
 }
 write_pacman_conf
 
-# 4. Configure libattr to skip host Android SELinux xattrs so GNU patch/cp -p succeed on F2FS.
+# 4. Configure libattr to skip host Android SELinux xattrs so GNU patch/cp -p succeed on F2FS,
+#    and install a tiny bwrap wrapper so glycin (gdk-pixbuf2 2.44+) falls back cleanly when
+#    host Android SELinux denies /proc/sys/kernel/overflowuid.
 if [[ -f "$ROOTFS/etc/xattr.conf" ]] && ! grep -q '^security\.selinux' "$ROOTFS/etc/xattr.conf"; then
     if [[ "$DRY_RUN" -eq 1 ]]; then
         echo "[dry-run] append security.selinux skip to $ROOTFS/etc/xattr.conf"
     else
         printf 'security.selinux\t\tskip\t\t# managed by host SELinux\n' >>"$ROOTFS/etc/xattr.conf"
     fi
+fi
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "[dry-run] install /usr/local/bin/bwrap glycin fallback shim"
+else
+    mkdir -p "$ROOTFS/usr/local/bin"
+    cat >"$ROOTFS/usr/local/bin/bwrap" <<'EOF'
+#!/bin/sh
+if [ ! -r /proc/sys/kernel/overflowuid ]; then
+    echo "Creating new namespace failed: Operation not permitted" >&2
+    exit 1
+fi
+exec /usr/bin/bwrap "$@"
+EOF
+    chmod 0755 "$ROOTFS/usr/local/bin/bwrap"
 fi
 
 # 5. Install makepkg-andy.conf (fakeroot-tcp without SysV IPC) and PipeWire AAudio bridge config.
