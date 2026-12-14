@@ -1,8 +1,11 @@
 # Linux Userspace Patches
 
-Patches applied inside the Linux rootfs container when running on stock Android
+Patches applied inside the Linux rootfs container or Android tree when running on stock Android
 kernels:
 
+- `aosp/frameworks-native-blast-epoll-pwait2-fallback.patch` — falls back from
+  `epoll_pwait2` to `epoll_pwait` on `ENOSYS` in `BLASTBufferQueue` so newer
+  Android `frameworks/native` builds run cleanly on GKI 5.10 kernels.
 - `aquamarine/0001-dmabuf-heap-allocator-kgsl.patch` — adds a
   `/dev/dma_heap/system` (`CDMABufHeapAllocator`) backend to Aquamarine so
   Wayland compositors such as Hyprland allocate zero-copy `zwp_linux_dmabuf_v1`

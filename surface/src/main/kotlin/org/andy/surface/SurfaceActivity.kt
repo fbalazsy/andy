@@ -774,7 +774,11 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     private fun dismissAndroidKeyguardIfShowing() {
         runCatching {
             val km = getSystemService(KeyguardManager::class.java) ?: return
-            if (km.isKeyguardLocked) {
+            // Only dismiss a non-secure (Swipe) keyguard automatically; when the user has
+            // configured a secure Android screen lock, calling requestDismissKeyguard() on every
+            // wake pops the Android bouncer on top of the Wayland session lockscreen, whereas
+            // setShowWhenLocked(true) already keeps SurfaceActivity visible without double prompts.
+            if (km.isKeyguardLocked && !km.isKeyguardSecure) {
                 km.requestDismissKeyguard(this, null)
             }
         }
