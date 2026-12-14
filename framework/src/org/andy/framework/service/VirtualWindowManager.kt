@@ -81,6 +81,8 @@ object VirtualWindowManager {
     private const val VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH = 1 shl 6
     private const val VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
     private const val VIRTUAL_DISPLAY_FLAG_TRUSTED = 1 shl 10
+    private const val VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP = 1 shl 11
+    private const val VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED = 1 shl 12
 
     // WindowManager.DISPLAY_IME_POLICY_LOCAL = 0 (allow headless AndyImeBridgeService to bind on VirtualDisplay)
     private const val DISPLAY_IME_POLICY_LOCAL = 0
@@ -235,25 +237,40 @@ object VirtualWindowManager {
                     return null
                 }
                 val paramsBuilderCls = Class.forName("android.companion.virtual.VirtualDeviceParams\$Builder")
-                val paramsBuilder = paramsBuilderCls.getConstructor().newInstance()
-                runCatching {
-                    paramsBuilderCls.getMethod("setName", String::class.java)
-                        .invoke(paramsBuilder, "andy-embedded")
-                }
-                runCatching {
-                    paramsBuilderCls.getMethod("setInputMethodComponent", ComponentName::class.java)
-                        .invoke(
-                            paramsBuilder,
-                            ComponentName("org.andy.framework", "org.andy.framework.service.AndyImeBridgeService"),
-                        )
-                }
-                val params = paramsBuilderCls.getMethod("build").invoke(paramsBuilder)
                 val paramsCls = Class.forName("android.companion.virtual.VirtualDeviceParams")
-                val vdev = vdm.javaClass.getMethod(
+                fun buildParams(alwaysUnlocked: Boolean): Any {
+                    val paramsBuilder = paramsBuilderCls.getConstructor().newInstance()
+                    runCatching {
+                        paramsBuilderCls.getMethod("setName", String::class.java)
+                            .invoke(paramsBuilder, "andy-embedded")
+                    }
+                    runCatching {
+                        paramsBuilderCls.getMethod("setInputMethodComponent", ComponentName::class.java)
+                            .invoke(
+                                paramsBuilder,
+                                ComponentName("org.andy.framework", "org.andy.framework.service.AndyImeBridgeService"),
+                            )
+                    }
+                    if (alwaysUnlocked) {
+                        runCatching {
+                            val lockAlwaysUnlocked = paramsCls.getField("LOCK_STATE_ALWAYS_UNLOCKED").getInt(null)
+                            paramsBuilderCls.getMethod("setLockState", Int::class.javaPrimitiveType)
+                                .invoke(paramsBuilder, lockAlwaysUnlocked)
+                        }
+                    }
+                    return paramsBuilderCls.getMethod("build").invoke(paramsBuilder)
+                }
+                val createVdevMethod = vdm.javaClass.getMethod(
                     "createVirtualDevice",
                     Int::class.javaPrimitiveType,
                     paramsCls,
-                ).invoke(vdm, assoc.id, params)
+                )
+                val vdev = runCatching {
+                    createVdevMethod.invoke(vdm, assoc.id, buildParams(alwaysUnlocked = true))
+                }.recoverCatching { err ->
+                    Log.w(TAG, "createVirtualDevice(LOCK_STATE_ALWAYS_UNLOCKED) failed (${err.cause?.message ?: err.message}); retrying with default lock state")
+                    createVdevMethod.invoke(vdm, assoc.id, buildParams(alwaysUnlocked = false))
+                }.getOrThrow()
                 sharedVirtualDevice = vdev
                 Log.i(TAG, "Created shared VirtualDevice (assocId=${assoc.id}) for kernel uinput VirtualTouchscreen")
                 vdev
@@ -854,17 +871,27 @@ object VirtualWindowManager {
             reader = createReader(curW, curH)
             val baseFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-            val candidateFlags = intArrayOf(
+            // VirtualDevice displays automatically inherit VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP
+            // and VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED from LOCK_STATE_ALWAYS_UNLOCKED.
+            val vdevCandidateFlags = intArrayOf(
                 baseFlags or VIRTUAL_DISPLAY_FLAG_TRUSTED or VIRTUAL_DISPLAY_FLAG_SECURE or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL,
                 baseFlags or VIRTUAL_DISPLAY_FLAG_TRUSTED or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL,
                 baseFlags or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL,
                 baseFlags,
             )
+            // Fallback DisplayManager path (when no VirtualDevice is available) requests its own
+            // always-unlocked display group so secondary-display KeyguardPresentation never occludes
+            // embedded apps once the host session lockscreen has already authenticated the user.
+            val dmCandidateFlags = intArrayOf(
+                baseFlags or VIRTUAL_DISPLAY_FLAG_TRUSTED or VIRTUAL_DISPLAY_FLAG_SECURE or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL or VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP or VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED,
+                baseFlags or VIRTUAL_DISPLAY_FLAG_TRUSTED or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL or VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP or VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED,
+                *vdevCandidateFlags,
+            )
             var created: VirtualDisplay? = null
             var lastErr: Throwable? = null
             val vdev = ensureVirtualDevice(context)
             if (vdev != null) {
-                for (flags in candidateFlags) {
+                for (flags in vdevCandidateFlags) {
                     created = runCatching {
                         val cfg = buildVdConfig(flags)
                         val createVdMethod = vdev.javaClass.getMethod(
@@ -883,7 +910,7 @@ object VirtualWindowManager {
                 }
             }
             if (created == null) {
-                for (flags in candidateFlags) {
+                for (flags in dmCandidateFlags) {
                     created = runCatching {
                         dm.createVirtualDisplay(buildVdConfig(flags), handler, null)
                     }.recoverCatching {
