@@ -27,7 +27,7 @@
 ### Embedded Android Windows (`andy-app-window`)
 - `andyd` generates `.desktop` entries (`Exec=andy launch <pkg>`) for User 0 Android apps.
 - `andy-app-window` (`userland/app-window/`) opens a native Wayland `xdg_toplevel` backed by a 1:1 physical-pixel, native-refresh-rate (120 Hz) Android `VirtualDisplay` (`flags=0x54d`) streaming zero-copy GPU `DMA-BUF` frames (`zwp_linux_dmabuf_v1`, `wl_shm` fallback) with `wl_surface.frame` VSYNC backpressure (`0%` CPU when occluded).
-- Multi-touch (`uinput`), Wayland IME (`zwp_text_input_v3` via `AndyImeBridgeService`), orientation, and task lifecycle stay synchronized with the compositor.
+- Multi-touch (`uinput` `VirtualTouchscreen`), native local Android IME (`DISPLAY_IME_POLICY_LOCAL`), orientation, and task lifecycle stay synchronized with the compositor.
 
 ### Camera2 (`libcamera`), Video (`VA-API`) & Audio (`PipeWire`)
 - While `AndySurface` is focused, it binds `AndyFramework` with `BIND_INCLUDE_CAPABILITIES` so `PipelineHandlerAndy` streams physical Camera2 lenses (`ACDM` zero-copy `HardwareBuffer` `DMA-BUF`) into standard `libcamera` apps, yielding automatically if an Android app opens the camera.

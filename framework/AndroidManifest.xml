@@ -105,19 +105,6 @@
         </service>
 
         <service
-            android:name=".service.AndyImeBridgeService"
-            android:exported="true"
-            android:label="Andy Wayland Keyboard Bridge"
-            android:permission="android.permission.BIND_INPUT_METHOD">
-            <intent-filter>
-                <action android:name="android.view.InputMethod" />
-            </intent-filter>
-            <meta-data
-                android:name="android.view.im"
-                android:resource="@xml/andy_ime_method" />
-        </service>
-
-        <service
             android:name=".service.AndyNotificationListenerService"
             android:exported="true"
             android:label="Andy Desktop Notification Bridge"

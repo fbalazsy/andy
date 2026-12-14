@@ -34,14 +34,12 @@
 
 #include "fractional-scale-v1-client-protocol.h"
 #include "linux-dmabuf-v1-client-protocol.h"
-#include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #define FRAME_MAGIC_LE        0x46444E41U /* 'A','N','D','F' (framed fallback) */
 #define FRAME_SHM_MAGIC_LE    0x53444E41U /* 'A','N','D','S' (20B header-only SharedMemory slot) */
 #define FRAME_DMABUF_MAGIC_LE 0x44444E41U /* 'A','N','D','D' (20B header + 1 SCM_RIGHTS dma_buf fd) */
-#define FRAME_IME_MAGIC_LE    0x4B444E41U /* 'A','N','D','K' (20B server->client IME state) */
 #define INPUT_MAGIC_LE     0x49444E41U /* 'A','N','D','I' */
 
 #define KIND_TOUCH          1
@@ -124,8 +122,6 @@ typedef struct {
     struct wp_fractional_scale_manager_v1* frac_scale_mgr;
     struct wp_fractional_scale_v1*         frac_scale;
     struct wl_output*         output;
-    struct zwp_text_input_manager_v3* text_input_mgr;
-    struct zwp_text_input_v3*         text_input;
     struct wl_seat*           seat;
     struct wl_touch*          touch;
     struct wl_pointer*        pointer;
@@ -135,20 +131,7 @@ typedef struct {
     struct xdg_toplevel*      xdg_toplevel;
     struct wp_viewport*       viewport;
 
-    /* Pending text-input-v3 state flushed on `done` + Android IME state */
-    char*                     ti_pending_commit;
-    uint32_t                  ti_pending_del_before;
-    bool                      ti_focused;
-    bool                      ti_enabled;
-    bool                      osk_user_hidden;
-    bool                      ime_wanted;
-    uint32_t                  ime_purpose;
-    uint32_t                  ime_hint;
-    uint32_t                  ime_serial;
-    uint32_t                  ime_applied_serial;
-    bool                      ime_dirty;
-
-    /* Full XKB keymap state for wtype, Wayland virtual-keyboard OSKs & physical keyboards */
+    /* Full XKB keymap state for physical keyboards and virtual-keyboard input */
     struct xkb_context*       xkb_ctx;
     struct xkb_keymap*        xkb_keymap;
     struct xkb_state*         xkb_state;
@@ -959,19 +942,6 @@ static void* frame_reader_thread(void* arg) {
             close(recv_fd);
             recv_fd = -1;
         }
-        if (hdr.magic == FRAME_IME_MAGIC_LE) {
-            pthread_mutex_lock(&app->stage_mu);
-            app->ime_wanted  = (hdr.width != 0);
-            app->ime_purpose = hdr.height;
-            app->ime_hint    = hdr.stride;
-            app->ime_serial  = hdr.len;
-            app->ime_dirty   = true;
-            pthread_mutex_unlock(&app->stage_mu);
-            uint64_t one = 1;
-            ssize_t ignored = write(app->frame_efd, &one, sizeof(one));
-            (void)ignored;
-            continue;
-        }
         if (hdr.magic == FRAME_SHM_MAGIC_LE) {
             if (hdr.width == 0 || hdr.height == 0 || hdr.stride == 0 || hdr.len > 1) {
                 break;
@@ -1111,28 +1081,12 @@ static void touch_down(void* data, struct wl_touch* t, uint32_t serial, uint32_t
     send_input(app, KIND_TOUCH, TOUCH_DOWN, id, x, y);
 }
 
-static void sync_text_input(AppWin* app, bool force);
-
 static void touch_up(void* data, struct wl_touch* t, uint32_t serial, uint32_t time, int32_t id) {
     (void)t; (void)serial; (void)time;
     AppWin* app = (AppWin*)data;
     float x = 0.0f, y = 0.0f;
-    bool is_tap = false;
-    touch_slot_take(app, id, &x, &y, &is_tap);
+    touch_slot_take(app, id, &x, &y, NULL);
     send_input(app, KIND_TOUCH, TOUCH_UP, id, x, y);
-    if (app->osk_user_hidden && app->ti_focused && is_tap) {
-        pthread_mutex_lock(&app->stage_mu);
-        bool wanted = app->ime_wanted;
-        if (wanted) {
-            app->ime_serial++;
-            app->ime_dirty = true;
-        }
-        pthread_mutex_unlock(&app->stage_mu);
-        if (wanted) {
-            app->osk_user_hidden = false;
-            sync_text_input(app, true);
-        }
-    }
 }
 
 static void touch_motion(void* data, struct wl_touch* t, uint32_t time, int32_t id,
@@ -1470,21 +1424,6 @@ static void recompute_vd_size(AppWin* app, bool send_resize, bool force_scale) {
         if (!force_scale && dw == 0 && dh <= 4U) {
             return;
         }
-        /* Detect when the user explicitly tapped Hide on the Linux OSK while an Android
-           EditText remains focused (window height jumps back up by >= 200 px). Immediately
-           disable zwp_text_input_v3 so the compositor/OSK state stays synchronized and the next
-           tap re-summons the OSK with a clean enable+commit. */
-        if (osk_reexpand && app->ti_enabled) {
-            app->osk_user_hidden = true;
-            if (app->text_input) {
-                zwp_text_input_v3_disable(app->text_input);
-                zwp_text_input_v3_commit(app->text_input);
-                app->ti_enabled = false;
-                wl_display_flush(app->display);
-            }
-        } else if (dw == 0 && target_h < app->vd_h && (app->vd_h - target_h) >= 200U) {
-            app->osk_user_hidden = false;
-        }
         app->vd_w = target_w;
         app->vd_h = target_h;
         app->last_resize_req_w = target_w;
@@ -1596,112 +1535,6 @@ static const struct xdg_toplevel_listener xdg_toplevel_listener = {
     .close     = xdg_toplevel_close,
 };
 
-/* Wayland zwp_text_input_v3 (Linux Wayland OSK <-> Android AndyImeBridgeService) */
-static void sync_text_input(AppWin* app, bool force) {
-    if (!app->text_input) return;
-
-    pthread_mutex_lock(&app->stage_mu);
-    bool wanted     = app->ime_wanted;
-    uint32_t purp   = app->ime_purpose;
-    uint32_t hint   = app->ime_hint;
-    uint32_t serial = app->ime_serial;
-    bool dirty      = app->ime_dirty;
-    app->ime_dirty  = false;
-    pthread_mutex_unlock(&app->stage_mu);
-
-    if (!app->ti_focused) {
-        if (app->ti_enabled) {
-            zwp_text_input_v3_disable(app->text_input);
-            zwp_text_input_v3_commit(app->text_input);
-            app->ti_enabled = false;
-            wl_display_flush(app->display);
-        }
-        return;
-    }
-
-    if (!force && !dirty && serial == app->ime_applied_serial) {
-        return;
-    }
-    app->ime_applied_serial = serial;
-
-    if (wanted) {
-        /* If text_input is already enabled (e.g. user tapped Hide on OSK and then tapped
-           another or the same EditText), cycle disable+commit -> enable+commit so the
-           Wayland compositor re-summons the on-screen keyboard reliably. */
-        if (app->ti_enabled) {
-            zwp_text_input_v3_disable(app->text_input);
-            zwp_text_input_v3_commit(app->text_input);
-        }
-        zwp_text_input_v3_enable(app->text_input);
-        zwp_text_input_v3_set_content_type(app->text_input, hint, purp);
-        zwp_text_input_v3_commit(app->text_input);
-        app->ti_enabled = true;
-        app->osk_user_hidden = false;
-    } else if (app->ti_enabled || force) {
-        zwp_text_input_v3_disable(app->text_input);
-        zwp_text_input_v3_commit(app->text_input);
-        app->ti_enabled = false;
-    }
-    wl_display_flush(app->display);
-}
-
-static void ti_enter(void* data, struct zwp_text_input_v3* ti, struct wl_surface* surface) {
-    (void)ti; (void)surface;
-    AppWin* app = (AppWin*)data;
-    app->ti_focused = true;
-    sync_text_input(app, true);
-}
-static void ti_leave(void* data, struct zwp_text_input_v3* ti, struct wl_surface* surface) {
-    (void)ti; (void)surface;
-    AppWin* app = (AppWin*)data;
-    app->ti_focused = false;
-    if (app->ti_enabled && app->text_input) {
-        zwp_text_input_v3_disable(app->text_input);
-        zwp_text_input_v3_commit(app->text_input);
-        app->ti_enabled = false;
-    }
-    free(app->ti_pending_commit);
-    app->ti_pending_commit = NULL;
-    app->ti_pending_del_before = 0;
-}
-static void ti_preedit(void* d, struct zwp_text_input_v3* ti, const char* text, int32_t cb, int32_t ce) {
-    (void)d; (void)ti; (void)text; (void)cb; (void)ce;
-}
-static void ti_commit_string(void* data, struct zwp_text_input_v3* ti, const char* text) {
-    (void)ti;
-    AppWin* app = (AppWin*)data;
-    free(app->ti_pending_commit);
-    app->ti_pending_commit = text ? strdup(text) : NULL;
-}
-static void ti_delete_surrounding(void* data, struct zwp_text_input_v3* ti, uint32_t before, uint32_t after) {
-    (void)ti; (void)after;
-    AppWin* app = (AppWin*)data;
-    app->ti_pending_del_before = before;
-}
-static void ti_done(void* data, struct zwp_text_input_v3* ti, uint32_t serial) {
-    (void)ti; (void)serial;
-    AppWin* app = (AppWin*)data;
-    if (app->ti_pending_del_before > 0) {
-        uint32_t cnt = app->ti_pending_del_before;
-        if (cnt > 32) cnt = 32;
-        send_input(app, KIND_DELETE, (int32_t)cnt, 0, 0.0f, 0.0f);
-        app->ti_pending_del_before = 0;
-    }
-    if (app->ti_pending_commit) {
-        send_utf8_text(app, app->ti_pending_commit);
-        free(app->ti_pending_commit);
-        app->ti_pending_commit = NULL;
-    }
-}
-static const struct zwp_text_input_v3_listener text_input_listener = {
-    .enter                   = ti_enter,
-    .leave                   = ti_leave,
-    .preedit_string          = ti_preedit,
-    .commit_string           = ti_commit_string,
-    .delete_surrounding_text = ti_delete_surrounding,
-    .done                    = ti_done,
-};
-
 static void registry_global(void* data, struct wl_registry* reg, uint32_t id,
                             const char* iface, uint32_t version) {
     AppWin* app = (AppWin*)data;
@@ -1721,8 +1554,6 @@ static void registry_global(void* data, struct wl_registry* reg, uint32_t id,
     } else if (strcmp(iface, wl_output_interface.name) == 0 && !app->output) {
         app->output = wl_registry_bind(reg, id, &wl_output_interface, version < 3 ? version : 3);
         wl_output_add_listener(app->output, &output_listener, app);
-    } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0) {
-        app->text_input_mgr = wl_registry_bind(reg, id, &zwp_text_input_manager_v3_interface, 1);
     } else if (strcmp(iface, wl_seat_interface.name) == 0) {
         app->seat = wl_registry_bind(reg, id, &wl_seat_interface, version < 5 ? version : 5);
         wl_seat_add_listener(app->seat, &seat_listener, app);
@@ -1856,10 +1687,6 @@ int main(int argc, char** argv) {
     }
 
     app.surface = wl_compositor_create_surface(app.compositor);
-    if (app.text_input_mgr && app.seat) {
-        app.text_input = zwp_text_input_manager_v3_get_text_input(app.text_input_mgr, app.seat);
-        zwp_text_input_v3_add_listener(app.text_input, &text_input_listener, &app);
-    }
     if (app.viewporter) {
         app.viewport = wp_viewporter_get_viewport(app.viewporter, app.surface);
     }
@@ -2061,7 +1888,6 @@ int main(int argc, char** argv) {
             uint64_t cnt = 0;
             ssize_t ignored = read(app.frame_efd, &cnt, sizeof(cnt));
             (void)ignored;
-            sync_text_input(&app, false);
             present_staged_frame(&app);
         }
     }
@@ -2092,12 +1918,9 @@ int main(int argc, char** argv) {
     free(app.stage_pixels);
     if (app.frame_efd >= 0) close(app.frame_efd);
     if (app.mcp_fd >= 0) close(app.mcp_fd);
-    free(app.ti_pending_commit);
     if (app.xkb_state) xkb_state_unref(app.xkb_state);
     if (app.xkb_keymap) xkb_keymap_unref(app.xkb_keymap);
     if (app.xkb_ctx) xkb_context_unref(app.xkb_ctx);
-    if (app.text_input) zwp_text_input_v3_destroy(app.text_input);
-    if (app.text_input_mgr) zwp_text_input_manager_v3_destroy(app.text_input_mgr);
     if (app.frac_scale) wp_fractional_scale_v1_destroy(app.frac_scale);
     if (app.frac_scale_mgr) wp_fractional_scale_manager_v1_destroy(app.frac_scale_mgr);
     if (app.output) wl_output_destroy(app.output);

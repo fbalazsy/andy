@@ -4,7 +4,6 @@
 android_app {
     name: "AndyFramework",
     srcs: ["src/**/*.kt"],
-    resource_dirs: ["res"],
     manifest: "AndroidManifest.xml",
     platform_apis: true,
     privileged: true,

@@ -3,7 +3,6 @@ package org.andy.framework.service
 import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.companion.CompanionDeviceManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -23,7 +22,6 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.system.Os
-import android.text.InputType
 import android.util.Log
 import android.view.InputDevice
 import android.view.InputEvent
@@ -54,18 +52,17 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Android apps in session windows.
  *
- * Each app runs on its own [VirtualDisplay] without Android system bars or IME. Frames reach
- * the session client (`andy-app-window`) through double-buffered [SharedMemory] (a memfd passed
- * with `SCM_RIGHTS` and mapped into a `wl_shm_pool`) or as dma-buf, paced by frame credits that
- * the client returns on `wl_surface.frame` (`KIND_ACK_FRAME`). While the window is hidden no
- * credits arrive and no frames are read back.
+ * Each app runs on its own [VirtualDisplay] with native Android local IME (`DISPLAY_IME_POLICY_LOCAL`)
+ * and without Android system bars. Frames reach the session client (`andy-app-window`) through
+ * double-buffered [SharedMemory] (a memfd passed with `SCM_RIGHTS` and mapped into a `wl_shm_pool`)
+ * or as dma-buf, paced by frame credits that the client returns on `wl_surface.frame` (`KIND_ACK_FRAME`).
+ * While the window is hidden no credits arrive and no frames are read back.
  */
 object VirtualWindowManager {
     private const val TAG = "AndyVirtualWin"
     private const val FRAME_MAGIC_LE = 0x46444E41     // 'A','N','D','F' (fallback raw stream)
     private const val FRAME_SHM_MAGIC_LE = 0x53444E41 // 'A','N','D','S' (20B header-only SharedMemory slot)
     private const val FRAME_DMABUF_MAGIC_LE = 0x44444E41 // 'A','N','D','D' (20B header + 1 SCM_RIGHTS dma_buf fd)
-    private const val FRAME_IME_MAGIC_LE = 0x4B444E41 // 'A','N','D','K' (20B server->client IME state)
     private const val DRM_FORMAT_ABGR8888 = 0x34324241 // 'A','B','2','4' (RGBA8888 little-endian)
     private const val DRM_FORMAT_XBGR8888 = 0x34324258 // 'X','B','2','4' (RGBX8888 little-endian)
     private const val INPUT_MAGIC_LE = 0x49444E41     // 'A','N','D','I'
@@ -84,7 +81,7 @@ object VirtualWindowManager {
     private const val VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP = 1 shl 11
     private const val VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED = 1 shl 12
 
-    // WindowManager.DISPLAY_IME_POLICY_LOCAL = 0 (allow headless AndyImeBridgeService to bind on VirtualDisplay)
+    // WindowManager.DISPLAY_IME_POLICY_LOCAL = 0 (render native Android IME directly on the VirtualDisplay)
     private const val DISPLAY_IME_POLICY_LOCAL = 0
 
     // InputManager.INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH = 2 (deterministic KeyEvent ordering)
@@ -119,7 +116,6 @@ object VirtualWindowManager {
 
     private val activePackages = ConcurrentHashMap<String, Int>()
     private val windowWaiters = ConcurrentHashMap<String, CopyOnWriteArrayList<CompletableFuture<Int>>>()
-    private val activeImeNotifiers = ConcurrentHashMap<String, (Boolean, Int) -> Unit>()
     private val activeTaskCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
     private val activeScreenListeners = ConcurrentHashMap<String, (Boolean) -> Unit>()
     private val pendingLaunchIntents = ConcurrentHashMap<String, Intent>()
@@ -212,7 +208,6 @@ object VirtualWindowManager {
             runCatching { cb.invoke(awake) }
         }
     }
-    private val imeSerialCounter = AtomicInteger(1)
     private val virtualDeviceLock = Any()
     @Volatile
     private var sharedVirtualDevice: Any? = null
@@ -243,13 +238,6 @@ object VirtualWindowManager {
                     runCatching {
                         paramsBuilderCls.getMethod("setName", String::class.java)
                             .invoke(paramsBuilder, "andy-embedded")
-                    }
-                    runCatching {
-                        paramsBuilderCls.getMethod("setInputMethodComponent", ComponentName::class.java)
-                            .invoke(
-                                paramsBuilder,
-                                ComponentName("org.andy.framework", "org.andy.framework.service.AndyImeBridgeService"),
-                            )
                     }
                     if (alwaysUnlocked) {
                         runCatching {
@@ -409,47 +397,6 @@ object VirtualWindowManager {
         }.getOrDefault(false)
     }
 
-    fun notifyImeState(pkg: String, visible: Boolean, inputType: Int) {
-        val direct = activeImeNotifiers[pkg]
-        if (direct != null) {
-            direct.invoke(visible, inputType)
-            return
-        }
-        // Route cross-package sub-activities (e.g. microG/GMS sign-in, Chrome Custom Tabs,
-        // OAuth dialogs) to the focused host VirtualDisplay session.
-        val fallbackPkg = lastFocusedPackage?.takeIf { activeImeNotifiers.containsKey(it) }
-            ?: if (activeImeNotifiers.size == 1) activeImeNotifiers.keys.firstOrNull() else null
-        if (fallbackPkg != null) {
-            activeImeNotifiers[fallbackPkg]?.invoke(visible, inputType)
-        }
-    }
-
-    private fun mapInputTypeToWayland(inputType: Int): Pair<Int, Int> {
-        val cls = inputType and InputType.TYPE_MASK_CLASS
-        val variation = inputType and InputType.TYPE_MASK_VARIATION
-        // zwp_text_input_v3_content_purpose:
-        // 0=normal, 2=digits, 3=number, 4=phone, 5=url, 6=email, 8=password, 9=pin
-        val purpose = when (cls) {
-            InputType.TYPE_CLASS_PHONE -> 4
-            InputType.TYPE_CLASS_NUMBER -> {
-                if (variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) 9 else 3
-            }
-            InputType.TYPE_CLASS_TEXT -> when (variation) {
-                InputType.TYPE_TEXT_VARIATION_URI -> 5
-                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-                InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> 6
-                InputType.TYPE_TEXT_VARIATION_PASSWORD,
-                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-                InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> 8
-                else -> 0
-            }
-            else -> 0
-        }
-        val sensitive = (purpose == 8 || purpose == 9)
-        val hint = if (sensitive) 0x20 /* ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA */ else 0
-        return Pair(purpose, hint)
-    }
-
     private val injectInputMethod by lazy {
         runCatching {
             InputManager::class.java.getMethod(
@@ -549,7 +496,6 @@ object VirtualWindowManager {
         val deferredReaders = ArrayList<ImageReader>()
         var vd: VirtualDisplay? = null
         var sessionDisplayId: Int? = null
-        var sessionImeNotifier: ((Boolean, Int) -> Unit)? = null
         var sessionTaskCallback: ((Boolean) -> Unit)? = null
         var sessionScreenListener: ((Boolean) -> Unit)? = null
         var clientVisible = true
@@ -951,34 +897,6 @@ object VirtualWindowManager {
             enableLocalImeOnDisplay(displayId)
             OrientationTracker.activeInstance?.notifySessionStarted(pkg, initRawOrient)
 
-            val imeHdrBuf = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
-            val imeNotifier: (Boolean, Int) -> Unit = { visible, inputType ->
-                if (alive.get()) {
-                    val (purpose, hint) = mapInputTypeToWayland(inputType)
-                    val serial = imeSerialCounter.incrementAndGet()
-                    handler.post {
-                        if (!alive.get()) return@post
-                        synchronized(outLock) {
-                            if (!alive.get()) return@synchronized
-                            runCatching {
-                                imeHdrBuf.clear()
-                                imeHdrBuf.putInt(FRAME_IME_MAGIC_LE)
-                                imeHdrBuf.putInt(if (visible) 1 else 0)
-                                imeHdrBuf.putInt(purpose)
-                                imeHdrBuf.putInt(hint)
-                                imeHdrBuf.putInt(serial)
-                                bufOut.write(imeHdrBuf.array(), 0, 20)
-                                bufOut.flush()
-                            }.onFailure {
-                                alive.set(false)
-                            }
-                        }
-                    }
-                }
-            }
-            sessionImeNotifier = imeNotifier
-            activeImeNotifiers[pkg] = imeNotifier
-
             // Send handshake ACK (advertising `/run/andy/vd-<pkg>.shm` zero-copy `wl_shm_pool` backing file)
             val _unusedSock = sock
             synchronized(outLock) {
@@ -1160,10 +1078,8 @@ object VirtualWindowManager {
                                 injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_FORWARD)
                             } else if (keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_FORWARD) {
                                 if (a == 0) {
-                                    if (!AndyImeBridgeService.sendKeyDownUp(pkg, keyCode)) {
-                                        focusTaskOnDisplay(context, pkg, displayId)
-                                        injectKeyDownUp(im, displayId, keyCode)
-                                    }
+                                    focusTaskOnDisplay(context, pkg, displayId)
+                                    injectKeyDownUp(im, displayId, keyCode)
                                 }
                             }
                         }
@@ -1183,21 +1099,13 @@ object VirtualWindowManager {
                         }
                     }
                     KIND_ENTER -> {
-                        if (!AndyImeBridgeService.performEnter(pkg) && im != null) {
+                        if (im != null) {
                             focusTaskOnDisplay(context, pkg, displayId)
                             injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_ENTER)
                         }
                     }
                     KIND_CONTEXT_ACTION -> {
-                        val androidActionId = when (a) {
-                            CTX_COPY -> android.R.id.copy
-                            CTX_PASTE -> android.R.id.paste
-                            CTX_CUT -> android.R.id.cut
-                            CTX_SELECT_ALL -> android.R.id.selectAll
-                            else -> 0
-                        }
-                        val handled = androidActionId != 0 && AndyImeBridgeService.performContextAction(pkg, androidActionId)
-                        if (!handled && im != null) {
+                        if (im != null) {
                             val kc = when (a) {
                                 CTX_COPY -> KeyEvent.KEYCODE_C
                                 CTX_PASTE -> KeyEvent.KEYCODE_V
@@ -1285,7 +1193,7 @@ object VirtualWindowManager {
                                 break
                             }
                             val text = String(utf8, Charsets.UTF_8)
-                            if (!AndyImeBridgeService.commitUtf8(pkg, text) && im != null) {
+                            if (im != null) {
                                 focusTaskOnDisplay(context, pkg, displayId)
                                 injectUtf8Text(im, displayId, text)
                             }
@@ -1293,7 +1201,7 @@ object VirtualWindowManager {
                     }
                     KIND_DELETE -> {
                         val count = a.coerceIn(1, 64)
-                        if (!AndyImeBridgeService.deleteBackward(pkg, count) && im != null) {
+                        if (im != null) {
                             focusTaskOnDisplay(context, pkg, displayId)
                             repeat(count) {
                                 injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_DEL)
@@ -1305,7 +1213,6 @@ object VirtualWindowManager {
         } finally {
             alive.set(false)
             val removedOwnSession = sessionDisplayId?.let { activePackages.remove(pkg, it) } ?: false
-            sessionImeNotifier?.let { activeImeNotifiers.remove(pkg, it) }
             sessionTaskCallback?.let { activeTaskCallbacks.remove(pkg, it) }
             sessionScreenListener?.let { activeScreenListeners.remove(pkg, it) }
             if (removedOwnSession) {

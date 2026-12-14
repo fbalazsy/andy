@@ -50,6 +50,7 @@ on property:sys.boot_completed=1 && property:ro.andy.adb_default=0
 # Android init does not support `!=` in `on property:` triggers; fire `andy-provision` for
 # unset or older `persist.andy.init_ver` values so upgrades apply automatically once.
 on property:sys.boot_completed=1 && property:persist.andy.init_ver=
+    exec - system system -- /system/bin/cmd lock_settings set-disabled true
     trigger andy-provision
 
 on property:sys.boot_completed=1 && property:persist.andy.init_ver=1
@@ -61,11 +62,13 @@ on property:sys.boot_completed=1 && property:persist.andy.init_ver=2
 on property:sys.boot_completed=1 && property:persist.andy.init_ver=3
     trigger andy-provision
 
+on property:sys.boot_completed=1 && property:persist.andy.init_ver=4
+    trigger andy-provision
+
 on andy-provision
     # Disable Android 12+ Phantom Process Killer so Linux session processes are never SIGKILLed.
     exec - system system -- /system/bin/cmd device_config set_sync_disabled_for_tests persistent
     exec - system system -- /system/bin/cmd device_config put activity_manager max_phantom_processes 2147483647
-    exec - system system -- /system/bin/cmd lock_settings set-disabled true
     # Grant runtime permissions and background appops to org.andy.framework.
     exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.CAMERA
     exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.RECORD_AUDIO
@@ -91,22 +94,29 @@ on andy-provision
     exec - system system -- /system/bin/cmd appops set org.andy.framework BLUETOOTH_CONNECT allow
     exec - system system -- /system/bin/cmd appops set org.andy.framework BLUETOOTH_SCAN allow
     exec - system system -- /system/bin/cmd appops set org.andy.framework NEARBY_WIFI_DEVICES allow
-    # Bind headless Dialer, SMS, IME, NotificationListener, and VirtualDevice roles.
+    # Bind headless Dialer, SMS, NotificationListener, and VirtualDevice roles.
     exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.DIALER org.andy.framework 1
     exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.SMS org.andy.framework 1
     exec - system system -- /system/bin/cmd telecom set-default-dialer org.andy.framework
-    exec - system system -- /system/bin/cmd input_method ime enable org.andy.framework/.service.AndyImeBridgeService
-    exec - system system -- /system/bin/cmd input_method ime set org.andy.framework/.service.AndyImeBridgeService
     exec - system system -- /system/bin/cmd notification allow_listener org.andy.framework/org.andy.framework.service.AndyNotificationListenerService
     exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.COMPANION_DEVICE_APP_STREAMING org.andy.framework 1
     exec - system system -- /system/bin/cmd companiondevice associate 0 org.andy.framework 02:00:00:41:4e:44 android.app.role.COMPANION_DEVICE_APP_STREAMING
-    # Keep Android strictly as a headless backend by disabling duplicate stock AOSP GUI apps.
+    exec - system system -- /system/bin/cmd companiondevice associate 0 org.andy.framework 02:00:00:41:4e:44
+    # Keep vanilla Android IME, browser, and Settings search enabled for Android apps running in VirtualDisplays.
+    exec - system system -- /system/bin/cmd package enable com.android.inputmethod.latin
+    exec - system system -- /system/bin/cmd package enable org.chromium.webview_shell
+    exec - system system -- /system/bin/cmd package enable com.android.settings.intelligence
+    exec - system system -- /system/bin/cmd package enable com.android.providers.userdictionary
+    exec - system system -- /system/bin/cmd package enable com.android.htmlviewer
+    exec - system system -- /system/bin/cmd package enable com.android.soundpicker
+    exec - system system -- /system/bin/cmd package enable com.android.avatarpicker
+    exec - system system -- /system/bin/cmd input_method ime enable com.android.inputmethod.latin/.LatinIME
+    exec - system system -- /system/bin/cmd settings put secure show_ime_with_hard_keyboard 1
+    # Disable duplicate stock AOSP telephony/camera/shell bloat superseded by Linux apps.
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dialer
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.messaging
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.contacts
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.camera2
-    exec - system system -- /system/bin/cmd package disable-user --user 0 org.chromium.webview_shell
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.inputmethod.latin
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dreams.basic
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dreams.phototable
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.egg
@@ -117,7 +127,6 @@ on andy-provision
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bips
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.adservices.api
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.federatedcompute.services
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.settings.intelligence
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.printspooler
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.printservice.recommendation
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bookmarkprovider
@@ -133,11 +142,7 @@ on andy-provision
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.devicediagnostics
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.DeviceAsWebcam
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bluetoothmidiservice
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.providers.userdictionary
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.htmlviewer
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.soundpicker
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.systemui.accessibility.accessibilitymenu
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.avatarpicker
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.storagemanager
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.privatespace
     exec - system system -- /system/bin/cmd settings put global settings_enable_monitor_phantom_procs false
@@ -163,7 +168,7 @@ on andy-provision
     # AOT-compile core substrate APKs to native ARM64 machine code (`speed`) for zero JIT warmup.
     exec - system system -- /system/bin/cmd package compile -m speed -f org.andy.surface
     exec - system system -- /system/bin/cmd package compile -m speed -f org.andy.framework
-    setprop persist.andy.init_ver 4
+    setprop persist.andy.init_ver 5
 
 service andy-supervisor /system_ext/bin/andy-supervisor \
         --rootfs /data/andy/arch \

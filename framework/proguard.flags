@@ -9,7 +9,6 @@
 
 # Explicit manifest component classes.
 -keep class org.andy.framework.service.AndyFrameworkService { *; }
--keep class org.andy.framework.service.AndyImeBridgeService { *; }
 -keep class org.andy.framework.service.AndyNotificationListenerService { *; }
 -keep class org.andy.framework.service.AndyInCallService { *; }
 -keep class org.andy.framework.service.AndyRespondViaMessageService { *; }

@@ -29,12 +29,10 @@ import kotlin.concurrent.withLock
  * Android audio (`AudioTrack` / `AudioRecord`).
  *
  * Design invariants:
- *   1. `org.andy.framework` shares a UID with `AndyImeBridgeService` (the active Android IME).
- *      Under Android's concurrent capture policy, an active `AudioRecord` held by the IME UID
- *      silences microphone capture in regular foreground Android apps (e.g. WhatsApp video/voice
- *      calls). Because PipeWire's `pipe-tunnel` opens `/run/andy/aaudio-source.pipe` at daemon
+ *   1. Because PipeWire's `pipe-tunnel` opens `/run/andy/aaudio-source.pipe` at daemon
  *      startup and stops draining it when WirePlumber suspends the source node, blocking writes
- *      on the FIFO would leave `AudioRecord` active 24/7.
+ *      on the FIFO would leave `AudioRecord` active 24/7 and contend with foreground Android
+ *      capture (e.g. voice/video calls).
  *   2. Therefore `/data/andy/run/aaudio-source.pipe` is driven strictly with `O_NONBLOCK` +
  *      `Os.poll(POLLOUT)`: whenever WirePlumber suspends the PipeWire source (pipe buffer full,
  *      no Linux consumer draining within [SOURCE_IDLE_TIMEOUT_MS]) OR any other Android app /

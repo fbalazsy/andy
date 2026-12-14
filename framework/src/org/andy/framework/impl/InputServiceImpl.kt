@@ -5,7 +5,6 @@ import android.provider.Settings
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import org.andy.framework.service.AndyFrameworkService
-import org.andy.framework.service.AndyImeBridgeService
 import org.andy.framework.service.VirtualWindowManager
 import org.andy.framework.varlink.CallContext
 import org.andy.framework.varlink.InputIdl
@@ -29,8 +28,7 @@ class InputServiceImpl(private val svc: AndyFrameworkService) : InputService {
         if (Policy.isProtected(pkg)) {
             throw VarlinkError.protectedPackage(pkg)
         }
-        val ok = AndyImeBridgeService.commitUtf8(pkg, params.text) ||
-            VirtualWindowManager.typeTextOnPackageDisplay(svc, pkg, params.text)
+        val ok = VirtualWindowManager.typeTextOnPackageDisplay(svc, pkg, params.text)
         if (!ok) {
             throw VarlinkError.unavailable("no active input target for $pkg")
         }

@@ -21,7 +21,7 @@ Because modern Android 12–16+ phones share ARM64 Project Treble and GKI, `andy
 | **120 Hz Display & Touch** | `AndySurface` (`libwayland-server`, `/dev/dma_heap/system` → `VkImage`, 240 Hz touch) | `zwp_linux_dmabuf_v1`, `xdg_shell`, `wl_seat` (`~750 µs` p50 @ 120 Hz) |
 | **Capability Broker** | `AndyFramework` (`AF_UNIX` `/run/andy/org.andy.Framework`, `SO_PEERCRED` + SELinux MAC) | Varlink (`org.andy.*`) + event stream; KeyMint TEE ECDSA P-256 confirmation |
 | **System & Telephony D-Bus** | Single-threaded static musl `andyd` (0 polling timers) + headless `ROLE_DIALER` | `UPower`, `NetworkManager`, `BlueZ`, `ModemManager1`, `CallAudio`, `SensorProxy`, `login1`, `Notifications` |
-| **Android App Windows** | `VirtualWindowManager` (120 Hz `VirtualDisplay` `flags=0x54d` → zero-copy `DMA-BUF` + `uinput`) | `andy-app-window` (`xdg_toplevel`, `zwp_text_input_v3` IME, VSYNC backpressure) |
+| **Android App Windows** | `VirtualWindowManager` (120 Hz `VirtualDisplay` + `uinput` `VirtualTouchscreen` + local Android IME → zero-copy `DMA-BUF`) | `andy-app-window` (`xdg_toplevel`, VSYNC backpressure) |
 | **Camera2, Video & Audio** | `Camera2StreamBridge` (`ACDM` `DMA-BUF`), `MediaCodecBridge` & `AudioFifoBridge` | `libcamera` (`PipelineHandlerAndy`), `VA-API` (`andy_drv_video.so`) & `PipeWire` ↔ `AAudio` |
 | **Biometric Auth** | `BiometricConfirmActivity` (KeyMint TEE / UDFPS) | `pam_andy.so` (`/etc/pam.d/andy-auth`) + `org.freedesktop.secrets` |
 | **Multi-SoC GPU / pKVM** | `andy-venus` (`Turnip KGSL`, `venus-gate` Mali proxy, AVF `AF_VSOCK` `SCM_RIGHTS`) | Native Vulkan/OpenGL across Snapdragon, Mali, Exynos, Dimensity & Tensor |
