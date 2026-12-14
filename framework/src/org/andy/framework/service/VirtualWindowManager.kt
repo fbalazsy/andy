@@ -114,6 +114,16 @@ object VirtualWindowManager {
     private const val TOUCH_UP = 2
     private const val TOUCH_CANCEL = 3
 
+    // Packages allowed to occupy Display 0 (the Linux Wayland host and Android SystemUI/framework).
+    // Any other Activity task that lands on Display 0 while a VirtualDisplay session is active
+    // (e.g. an Android app launching Chrome, Play Store, a picker, or another app with NEW_TASK)
+    // is reparented onto the active VirtualDisplay so Android-to-Android navigation stays seamless.
+    private val DISPLAY0_ALLOWED_PACKAGES = setOf(
+        "org.andy.surface",
+        "org.andy.framework",
+        "com.android.systemui",
+    )
+
     private val activePackages = ConcurrentHashMap<String, Int>()
     private val windowWaiters = ConcurrentHashMap<String, CopyOnWriteArrayList<CompletableFuture<Int>>>()
     private val activeTaskCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
@@ -1054,6 +1064,9 @@ object VirtualWindowManager {
                         }
                     }
                     KIND_TOUCH -> {
+                        if (a == TOUCH_DOWN) {
+                            lastFocusedPackage = pkg
+                        }
                         if (a == TOUCH_DOWN || a == TOUCH_MOVE) {
                             boostInteraction(pm, 250)
                         }
@@ -1171,6 +1184,9 @@ object VirtualWindowManager {
                     }
                     KIND_VISIBILITY -> {
                         val visible = (a != 0)
+                        if (visible) {
+                            lastFocusedPackage = pkg
+                        }
                         handler.post {
                             if (!alive.get()) return@post
                             if (clientVisible != visible) {
@@ -1298,9 +1314,45 @@ object VirtualWindowManager {
     }
 
     /**
-     * Ensures that if an embedded package spawns a new root Task (e.g. SplashActivity -> MainActivity
-     * with `FLAG_ACTIVITY_NEW_TASK`) that Android's TaskLaunchParamsModifier placed on Display 0,
-     * it is immediately moved onto the package's VirtualDisplay and `AndySurface` keeps Display 0.
+     * Event-driven reparenting called from `TaskStackListener.onTaskMovedToFront`: if an Android
+     * app inside a VirtualDisplay launches another Android app with `FLAG_ACTIVITY_NEW_TASK`
+     * (e.g. Chrome, Play Store, Contacts/Gallery/Camera picker, PDF viewer) and Android places it
+     * on Display 0, move it immediately onto its own VirtualDisplay (if open) or the currently
+     * focused Android VirtualDisplay, and keep `AndySurface` on Display 0.
+     */
+    internal fun reparentEscapedDisplay0Task(context: Context, taskId: Int, topPkg: String) {
+        if (taskId <= 0 || topPkg.isEmpty() || topPkg in DISPLAY0_ALLOWED_PACKAGES) return
+        if (activePackages.isEmpty()) return
+        val targetDisplayId = activePackages[topPkg]
+            ?: lastFocusedPackage?.let { activePackages[it] }
+            ?: activePackages.values.firstOrNull()
+            ?: return
+        if (targetDisplayId <= 0) return
+        housekeepingExecutor.execute {
+            runCatching {
+                val atmCls = Class.forName("android.app.ActivityTaskManager")
+                val iAtm = atmCls.getMethod("getService").invoke(null) ?: return@execute
+                iAtm.javaClass.getMethod(
+                    "moveRootTaskToDisplay",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                ).invoke(iAtm, taskId, targetDisplayId)
+                Log.i(TAG, "Reparented cross-app Display 0 task $taskId ($topPkg) -> VirtualDisplay $targetDisplayId")
+                val home = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_HOME)
+                    .setPackage("org.andy.surface")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(home) }
+            }.onFailure { e ->
+                Log.w(TAG, "reparentEscapedDisplay0Task($taskId, $topPkg) failed: ${e.cause?.message ?: e.message}")
+            }
+        }
+    }
+
+    /**
+     * Ensures that if an embedded package (or a cross-package Activity it launched with
+     * `FLAG_ACTIVITY_NEW_TASK`) lands on Display 0, it is immediately moved onto the target
+     * VirtualDisplay and `AndySurface` keeps Display 0.
      */
     internal fun keepPackageTasksOnDisplay(context: Context, pkg: String, targetDisplayId: Int) {
         if (!activePackages.containsKey(pkg)) return
@@ -1314,19 +1366,27 @@ object VirtualWindowManager {
             for (t in tasks) {
                 if (t.numActivities <= 0 || t.topActivity == null) continue
                 val topPkg = t.topActivity?.packageName ?: t.baseActivity?.packageName ?: continue
-                if (topPkg != pkg) continue
+                if (topPkg in DISPLAY0_ALLOWED_PACKAGES) continue
                 val curDisp = runCatching {
                     t.javaClass.getField("displayId").getInt(t)
                 }.getOrDefault(targetDisplayId)
                 if (curDisp == 0 && targetDisplayId != 0) {
-                    runCatching {
-                        iAtm.javaClass.getMethod(
-                            "moveRootTaskToDisplay",
-                            Int::class.javaPrimitiveType,
-                            Int::class.javaPrimitiveType,
-                        ).invoke(iAtm, t.taskId, targetDisplayId)
-                        Log.i(TAG, "Moved escaped task ${t.taskId} ($pkg) from Display 0 -> VirtualDisplay $targetDisplayId")
-                        escaped = true
+                    val destDisplayId = if (topPkg == pkg) {
+                        targetDisplayId
+                    } else {
+                        activePackages[topPkg]
+                            ?: if (lastFocusedPackage == pkg || activePackages.size == 1) targetDisplayId else null
+                    }
+                    if (destDisplayId != null && destDisplayId > 0) {
+                        runCatching {
+                            iAtm.javaClass.getMethod(
+                                "moveRootTaskToDisplay",
+                                Int::class.javaPrimitiveType,
+                                Int::class.javaPrimitiveType,
+                            ).invoke(iAtm, t.taskId, destDisplayId)
+                            Log.i(TAG, "Moved escaped task ${t.taskId} ($topPkg) from Display 0 -> VirtualDisplay $destDisplayId")
+                            escaped = true
+                        }
                     }
                 }
             }

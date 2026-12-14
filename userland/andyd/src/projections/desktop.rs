@@ -90,6 +90,26 @@ pub(crate) fn android_icons_dir(applications_dir: &Path) -> PathBuf {
 
 pub const ICON_BADGE_MARKER: &str = ".andy-badge-v2";
 
+/// Stock AOSP helper/picker packages kept enabled inside Android so Android apps have
+/// 100% vanilla intent targets (camera capture, contact/media pickers, WebView browser,
+/// print spooler) without cluttering the Linux app launcher with duplicate stock icons.
+pub fn is_hidden_stock_android_app(pkg: &str) -> bool {
+    matches!(
+        pkg,
+        "org.chromium.webview_shell"
+            | "com.android.contacts"
+            | "com.android.gallery3d"
+            | "com.android.camera2"
+            | "com.android.dialer"
+            | "com.android.messaging"
+            | "com.android.deskclock"
+            | "com.android.music"
+            | "com.android.printspooler"
+            | "com.android.htmlviewer"
+            | "com.android.soundpicker"
+    )
+}
+
 pub async fn hydrate_android_app_icons(applications_dir: &Path, apps: &[App], fw: &Framework) {
     let icons_dir = android_icons_dir(applications_dir);
     let badge_marker = icons_dir.join(ICON_BADGE_MARKER);
@@ -104,7 +124,10 @@ pub async fn hydrate_android_app_icons(applications_dir: &Path, apps: &[App], fw
 
     let mut refreshed_any = false;
     for app in apps {
-        if !app.launchable || !is_valid_package_name(&app.package) {
+        if !app.launchable
+            || !is_valid_package_name(&app.package)
+            || is_hidden_stock_android_app(&app.package)
+        {
             continue;
         }
         let png_path = icons_dir.join(format!("{MANAGED_PREFIX}{}.png", app.package));
@@ -167,10 +190,10 @@ pub fn sync_android_desktop_entries(
     let mut expected = HashSet::new();
 
     for app in apps {
-        if !app.launchable || !is_valid_package_name(&app.package) {
-            continue;
-        }
-        if app.package == "org.chromium.webview_shell" {
+        if !app.launchable
+            || !is_valid_package_name(&app.package)
+            || is_hidden_stock_android_app(&app.package)
+        {
             continue;
         }
         let filename = format!("{MANAGED_PREFIX}{}.desktop", app.package);

@@ -1059,16 +1059,36 @@ async fn e2e_fdo_feedback_and_power_profiles() {
 #[test]
 fn desktop_sync_and_session_notification_identity() {
     let dir = tempfile::tempdir().unwrap();
-    let apps = vec![apps::App {
-        package: "com.example.notes".into(),
-        label: "Notes".into(),
-        launchable: true,
-        system: false,
-        version_name: "2.1".into(),
-        schemes: Some(vec!["notesapp".into(), "x-notes".into()]),
-    }];
+    let apps = vec![
+        apps::App {
+            package: "com.example.notes".into(),
+            label: "Notes".into(),
+            launchable: true,
+            system: false,
+            version_name: "2.1".into(),
+            schemes: Some(vec!["notesapp".into(), "x-notes".into()]),
+        },
+        apps::App {
+            package: "com.android.camera2".into(),
+            label: "Camera".into(),
+            launchable: true,
+            system: true,
+            version_name: "1.0".into(),
+            schemes: None,
+        },
+        apps::App {
+            package: "com.android.contacts".into(),
+            label: "Contacts".into(),
+            launchable: true,
+            system: true,
+            version_name: "1.0".into(),
+            schemes: None,
+        },
+    ];
     let rep = sync_android_desktop_entries(dir.path(), &apps).unwrap();
     assert_eq!(rep.written, 1);
+    assert!(!dir.path().join("andy-android-com.android.camera2.desktop").exists());
+    assert!(!dir.path().join("andy-android-com.android.contacts.desktop").exists());
     let content =
         std::fs::read_to_string(dir.path().join("andy-android-com.example.notes.desktop")).unwrap();
     assert!(content.contains("AndyFramework"));

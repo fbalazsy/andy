@@ -377,6 +377,12 @@ class OrientationTracker(
                     handleTaskInfoUpdate(taskInfo)
                     val pkg = taskInfo.topActivity?.packageName ?: taskInfo.baseActivity?.packageName
                     if (!pkg.isNullOrEmpty()) {
+                        val disp = runCatching {
+                            taskInfo.javaClass.getField("displayId").getInt(taskInfo)
+                        }.getOrDefault(-1)
+                        if (disp == 0) {
+                            VirtualWindowManager.reparentEscapedDisplay0Task(context, taskInfo.taskId, pkg)
+                        }
                         VirtualWindowManager.onTaskEvent(pkg, removed = false)
                     }
                 }

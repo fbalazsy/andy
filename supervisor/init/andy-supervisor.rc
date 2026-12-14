@@ -65,6 +65,9 @@ on property:sys.boot_completed=1 && property:persist.andy.init_ver=3
 on property:sys.boot_completed=1 && property:persist.andy.init_ver=4
     trigger andy-provision
 
+on property:sys.boot_completed=1 && property:persist.andy.init_ver=5
+    trigger andy-provision
+
 on andy-provision
     # Disable Android 12+ Phantom Process Killer so Linux session processes are never SIGKILLed.
     exec - system system -- /system/bin/cmd device_config set_sync_disabled_for_tests persistent
@@ -102,7 +105,9 @@ on andy-provision
     exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.COMPANION_DEVICE_APP_STREAMING org.andy.framework 1
     exec - system system -- /system/bin/cmd companiondevice associate 0 org.andy.framework 02:00:00:41:4e:44 android.app.role.COMPANION_DEVICE_APP_STREAMING
     exec - system system -- /system/bin/cmd companiondevice associate 0 org.andy.framework 02:00:00:41:4e:44
-    # Keep vanilla Android IME, browser, and Settings search enabled for Android apps running in VirtualDisplays.
+    # Keep vanilla Android IME, browser, pickers, camera, gallery, print, and Settings search enabled
+    # so Android apps running in VirtualDisplays have 100% stock Android intents (andyd hides stock
+    # duplicates from the Linux launcher).
     exec - system system -- /system/bin/cmd package enable com.android.inputmethod.latin
     exec - system system -- /system/bin/cmd package enable org.chromium.webview_shell
     exec - system system -- /system/bin/cmd package enable com.android.settings.intelligence
@@ -110,26 +115,26 @@ on andy-provision
     exec - system system -- /system/bin/cmd package enable com.android.htmlviewer
     exec - system system -- /system/bin/cmd package enable com.android.soundpicker
     exec - system system -- /system/bin/cmd package enable com.android.avatarpicker
+    exec - system system -- /system/bin/cmd package enable com.android.contacts
+    exec - system system -- /system/bin/cmd package enable com.android.gallery3d
+    exec - system system -- /system/bin/cmd package enable com.android.camera2
+    exec - system system -- /system/bin/cmd package enable com.android.printspooler
+    exec - system system -- /system/bin/cmd package enable com.android.printservice.recommendation
+    exec - system system -- /system/bin/cmd package enable com.android.bookmarkprovider
+    exec - system system -- /system/bin/cmd package enable com.android.deskclock
+    exec - system system -- /system/bin/cmd package enable com.android.music
+    exec - system system -- /system/bin/cmd package enable com.android.musicfx
     exec - system system -- /system/bin/cmd input_method ime enable com.android.inputmethod.latin/.LatinIME
     exec - system system -- /system/bin/cmd settings put secure show_ime_with_hard_keyboard 1
-    # Disable duplicate stock AOSP telephony/camera/shell bloat superseded by Linux apps.
+    # Disable duplicate stock AOSP telephony/screensaver/wallpaper bloat superseded by the Linux host.
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dialer
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.messaging
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.contacts
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.camera2
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dreams.basic
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dreams.phototable
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.egg
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.gallery3d
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.deskclock
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.music
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.musicfx
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bips
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.adservices.api
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.federatedcompute.services
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.printspooler
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.printservice.recommendation
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bookmarkprovider
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.wallpaperbackup
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.wallpapercropper
     exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.wallpaper.livepicker
@@ -168,7 +173,7 @@ on andy-provision
     # AOT-compile core substrate APKs to native ARM64 machine code (`speed`) for zero JIT warmup.
     exec - system system -- /system/bin/cmd package compile -m speed -f org.andy.surface
     exec - system system -- /system/bin/cmd package compile -m speed -f org.andy.framework
-    setprop persist.andy.init_ver 5
+    setprop persist.andy.init_ver 6
 
 service andy-supervisor /system_ext/bin/andy-supervisor \
         --rootfs /data/andy/arch \
