@@ -1,0 +1,89 @@
+From: andy <andy@localhost>
+Subject: [PATCH] TrustManagerService, VirtualDeviceManagerService: delegate isDeviceSecure for local platform-signed org.andy.framework VirtualDevice
+
+Embedded Android apps run inside local on-device VirtualDisplays created by
+platform-signed org.andy.framework so they receive kernel uinput
+VirtualTouchscreen input and local IME. External/remote VirtualDevices remain
+untrusted (`isDeviceSecure() == false`), while the local platform-signed
+org.andy.framework VirtualDevice delegates `isDeviceSecure()` to the host
+device's real `LockPatternUtils.isSecure(userId)` and suppresses the remote
+app-streaming authentication toast.
+
+---
+ .../server/companion/virtual/VirtualDeviceManagerService.java |  3 +++
+ .../java/com/android/server/trust/TrustManagerService.java    | 34 ++++++++++++++++++++++++++++++++--
+ 2 files changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java b/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java
+index 265b813dd..afba36bd1 100644
+--- a/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java
++++ b/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java
+@@ -881,6 +881,9 @@ public class VirtualDeviceManagerService extends SystemService {
+             ArrayList<VirtualDeviceImpl> virtualDevicesSnapshot = getVirtualDevicesSnapshot();
+             for (int i = 0; i < virtualDevicesSnapshot.size(); i++) {
+                 VirtualDeviceImpl device = virtualDevicesSnapshot.get(i);
++                if ("org.andy.framework".equals(device.getOwnerPackageName())) {
++                    continue;
++                }
+                 device.showToastWhereUidIsRunning(uid,
+                         R.string.app_streaming_blocked_message_for_fingerprint_dialog,
+                         Toast.LENGTH_LONG, Looper.getMainLooper());
+diff --git a/services/core/java/com/android/server/trust/TrustManagerService.java b/services/core/java/com/android/server/trust/TrustManagerService.java
+index 11edc2e05..a5fe01a63 100644
+--- a/services/core/java/com/android/server/trust/TrustManagerService.java
++++ b/services/core/java/com/android/server/trust/TrustManagerService.java
+@@ -61,6 +61,7 @@ import android.os.IBinder;
+ import android.os.Looper;
+ import android.os.Message;
+ import android.os.PersistableBundle;
++import android.os.Process;
+ import android.os.RemoteCallbackList;
+ import android.os.RemoteException;
+ import android.os.SystemClock;
+@@ -90,6 +91,7 @@ import com.android.internal.util.DumpUtils;
+ import com.android.internal.widget.LockPatternUtils;
+ import com.android.server.LocalServices;
+ import com.android.server.SystemService;
++import com.android.server.companion.virtual.VirtualDeviceManagerInternal;
+ import com.android.server.locksettings.LockSettingsInternal;
+ import com.android.server.locksettings.LockSettingsStateListener;
+ import com.android.server.pm.UserManagerInternal;
+@@ -1885,8 +1887,36 @@ public class TrustManagerService extends SystemService {
+         @Override
+         public boolean isDeviceSecure(int userId, int deviceId) throws RemoteException {
+             if (deviceId != Context.DEVICE_ID_DEFAULT) {
+-                // Virtual devices are considered insecure.
+-                return false;
++                boolean localTrustedVirtualDevice = false;
++                final VirtualDeviceManagerInternal vdm = LocalServices.getService(
++                        VirtualDeviceManagerInternal.class);
++                if (vdm != null) {
++                    final int ownerUid = vdm.getDeviceOwnerUid(deviceId);
++                    final long idToken = Binder.clearCallingIdentity();
++                    try {
++                        if (ownerUid != Process.INVALID_UID
++                                && mContext.getPackageManager().checkSignatures(
++                                        Process.SYSTEM_UID, ownerUid)
++                                        == PackageManager.SIGNATURE_MATCH) {
++                            final String[] pkgs = mContext.getPackageManager()
++                                    .getPackagesForUid(ownerUid);
++                            if (pkgs != null) {
++                                for (String pkg : pkgs) {
++                                    if ("org.andy.framework".equals(pkg)) {
++                                        localTrustedVirtualDevice = true;
++                                        break;
++                                    }
++                                }
++                            }
++                        }
++                    } finally {
++                        Binder.restoreCallingIdentity(idToken);
++                    }
++                }
++                if (!localTrustedVirtualDevice) {
++                    // External/untrusted virtual devices are considered insecure.
++                    return false;
++                }
+             }
+             userId = ActivityManager.handleIncomingUser(getCallingPid(), getCallingUid(), userId,
+                     false /* allowAll */, true /* requireFull */, "isDeviceSecure", null);

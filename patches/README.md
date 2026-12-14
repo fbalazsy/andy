@@ -6,6 +6,11 @@ kernels:
 - `aosp/frameworks-native-blast-epoll-pwait2-fallback.patch` — falls back from
   `epoll_pwait2` to `epoll_pwait` on `ENOSYS` in `BLASTBufferQueue` so newer
   Android `frameworks/native` builds run cleanly on GKI 5.10 kernels.
+- `aosp/frameworks-base-local-virtualdevice-secure.patch` — delegates
+  `TrustManagerService.isDeviceSecure()` to the host's real lock-screen state
+  for the local platform-signed `org.andy.framework` `VirtualDevice` (while
+  keeping external virtual devices insecure) and suppresses the remote
+  app-streaming authentication toast in `VirtualDeviceManagerService`.
 - `aquamarine/0001-dmabuf-heap-allocator-kgsl.patch` — adds a
   `/dev/dma_heap/system` (`CDMABufHeapAllocator`) backend to Aquamarine so
   Wayland compositors such as Hyprland allocate zero-copy `zwp_linux_dmabuf_v1`
