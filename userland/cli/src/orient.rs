@@ -23,6 +23,100 @@ const DISPLAY_PATH: &str = "/org/andy/Display";
 
 const NATURAL_LANDSCAPE_TRANSFORM: i32 = 3;
 const REVERSE_LANDSCAPE_TRANSFORM: i32 = 1;
+const DEFAULT_SETTLE: Duration = Duration::from_millis(400);
+const DEFAULT_COOLDOWN: Duration = Duration::from_millis(750);
+
+/// Pure monotonic settle + post-commit cooldown debouncer for sensor-driven
+/// rotations. Explicit overrides (lockscreen, rotation lock, app orientation
+/// hints) bypass debounce immediately; when idle `next_deadline()` is `None`
+/// so the daemon never arms a periodic timer.
+#[derive(Debug, Clone)]
+pub struct RotationDebouncer {
+    settle: Duration,
+    cooldown: Duration,
+    committed: i32,
+    pending: Option<i32>,
+    deadline: Option<Instant>,
+    last_commit: Option<Instant>,
+}
+
+impl RotationDebouncer {
+    pub fn new(initial_transform: i32, settle: Duration, cooldown: Duration) -> Self {
+        Self {
+            settle,
+            cooldown,
+            committed: initial_transform,
+            pending: None,
+            deadline: None,
+            last_commit: None,
+        }
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    pub fn cancel_pending(&mut self) {
+        self.pending = None;
+        self.deadline = None;
+    }
+
+    pub fn mark_committed(&mut self, transform: i32, now: Instant) {
+        self.committed = transform;
+        self.pending = None;
+        self.deadline = None;
+        self.last_commit = Some(now);
+    }
+
+    pub fn observe(&mut self, target: i32, immediate: bool, now: Instant) -> Option<i32> {
+        if immediate {
+            self.cancel_pending();
+            return (target != self.committed).then_some(target);
+        }
+        if target == self.committed {
+            self.cancel_pending();
+            return None;
+        }
+        if self.pending != Some(target) {
+            let settle_at = now + self.settle;
+            let cool_at = self
+                .last_commit
+                .map(|t| t + self.cooldown)
+                .unwrap_or(now);
+            self.pending = Some(target);
+            self.deadline = Some(settle_at.max(cool_at));
+        }
+        None
+    }
+
+    pub fn take_due(&mut self, now: Instant) -> Option<i32> {
+        let due = self.deadline?;
+        if now < due {
+            return None;
+        }
+        let target = self.pending.take();
+        self.deadline = None;
+        target.filter(|&t| t != self.committed)
+    }
+}
+
+fn is_immediate_override(screen_locked: bool, rotation_locked: bool, window_hint: &str) -> bool {
+    if screen_locked || rotation_locked {
+        return true;
+    }
+    matches!(
+        window_hint.trim().to_ascii_lowercase().as_str(),
+        "landscape"
+            | "sensor_landscape"
+            | "user_landscape"
+            | "reverse_landscape"
+            | "portrait"
+            | "sensor_portrait"
+            | "user_portrait"
+            | "reverse_portrait"
+            | "locked"
+    )
+}
 
 fn sensor_to_transform(orientation: &str) -> i32 {
     match orientation {
@@ -356,6 +450,7 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
         let mut active_class = String::new();
         let mut current_transform: i32 = 0;
         let mut sensor_claimed = false;
+        let mut debouncer = RotationDebouncer::new(0, DEFAULT_SETTLE, DEFAULT_COOLDOWN);
 
         let mut win_reader: Option<BufReader<UnixStream>> = if let Some(ref sp) = window_socket {
             UnixStream::connect(sp).await.ok().map(BufReader::new)
@@ -380,6 +475,8 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
             active_class: &str,
             current_transform: &mut i32,
             sensor_claimed: &mut bool,
+            debouncer: &mut RotationDebouncer,
+            initial: bool,
         ) {
             let (rot_locked, locked_t) = read_rotation_lock(lock_file);
             let hint = read_hint_for_class(active_class, dbus_hints, hint_dir);
@@ -396,6 +493,15 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                         hint.as_str(),
                         "sensor_landscape" | "user_landscape" | "full_sensor"
                     ));
+            let immediate = initial || is_immediate_override(screen_locked, rot_locked, &hint);
+            if want_claim != *sensor_claimed {
+                *sensor_claimed = want_claim;
+                set_sensor_claim(conn, want_claim).await;
+            }
+            if !immediate && sensor_orientation.eq_ignore_ascii_case("undefined") {
+                debouncer.cancel_pending();
+                return;
+            }
             let target = resolve_target_transform(
                 screen_locked,
                 rot_locked,
@@ -404,13 +510,13 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                 &hint,
                 *current_transform,
             );
-            if want_claim != *sensor_claimed {
-                *sensor_claimed = want_claim;
-                set_sensor_claim(conn, want_claim).await;
-            }
-            if target != *current_transform && apply_transform(set_cmd, target).await {
-                *current_transform = target;
-                sync_display_transform(conn, target).await;
+            let now = Instant::now();
+            if let Some(commit_t) = debouncer.observe(target, immediate, now) {
+                if apply_transform(set_cmd, commit_t).await {
+                    *current_transform = commit_t;
+                    debouncer.mark_committed(commit_t, now);
+                    sync_display_transform(conn, commit_t).await;
+                }
             }
         }
 
@@ -425,6 +531,8 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
             &active_class,
             &mut current_transform,
             &mut sensor_claimed,
+            &mut debouncer,
+            true,
         )
         .await;
 
@@ -438,6 +546,13 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
         loop {
             let retry_sleep = async {
                 if let Some(when) = next_sock_retry {
+                    tokio::time::sleep_until(when).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            let debounce_sleep = async {
+                if let Some(when) = debouncer.next_deadline() {
                     tokio::time::sleep_until(when).await;
                 } else {
                     std::future::pending::<()>().await;
@@ -472,6 +587,7 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
             };
 
             let mut changed = false;
+            let mut debounce_fired = false;
             tokio::select! {
                 msg_opt = dbus_stream.next() => {
                     match msg_opt {
@@ -549,8 +665,22 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                         }
                     }
                 }
+                _ = debounce_sleep => {
+                    debounce_fired = true;
+                }
                 _ = tokio::signal::ctrl_c() => break,
                 _ = sigterm_fut => break,
+            }
+
+            if debounce_fired {
+                let now = Instant::now();
+                if let Some(commit_t) = debouncer.take_due(now) {
+                    if apply_transform(set_cmd.as_deref(), commit_t).await {
+                        current_transform = commit_t;
+                        debouncer.mark_committed(commit_t, now);
+                        sync_display_transform(&conn, commit_t).await;
+                    }
+                }
             }
 
             if changed {
@@ -565,6 +695,8 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
                     &active_class,
                     &mut current_transform,
                     &mut sensor_claimed,
+                    &mut debouncer,
+                    false,
                 )
                 .await;
             }
@@ -579,7 +711,11 @@ pub fn run_orient_daemon(rest: &[String]) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_target_transform;
+    use super::{
+        is_immediate_override, resolve_target_transform, RotationDebouncer, DEFAULT_COOLDOWN,
+        DEFAULT_SETTLE,
+    };
+    use tokio::time::{Duration, Instant};
 
     #[test]
     fn lockscreen_forces_portrait() {
@@ -619,5 +755,61 @@ mod tests {
             resolve_target_transform(false, false, 0, "bottom-up", "full_sensor", 0),
             2
         );
+    }
+
+    #[test]
+    fn debouncer_idle_has_no_deadline_and_commits_after_settle() {
+        let t0 = Instant::now();
+        let mut d = RotationDebouncer::new(0, DEFAULT_SETTLE, DEFAULT_COOLDOWN);
+        assert_eq!(d.next_deadline(), None);
+        assert_eq!(d.observe(3, false, t0), None);
+        assert_eq!(d.next_deadline(), Some(t0 + DEFAULT_SETTLE));
+        assert_eq!(d.take_due(t0 + Duration::from_millis(399)), None);
+        assert_eq!(d.take_due(t0 + DEFAULT_SETTLE), Some(3));
+        d.mark_committed(3, t0 + DEFAULT_SETTLE);
+        assert_eq!(d.next_deadline(), None);
+    }
+
+    #[test]
+    fn debouncer_cancels_on_jitter_or_flat() {
+        let t0 = Instant::now();
+        let mut d = RotationDebouncer::new(0, DEFAULT_SETTLE, DEFAULT_COOLDOWN);
+        assert_eq!(d.observe(3, false, t0), None);
+        assert!(d.next_deadline().is_some());
+        // Returning to committed orientation cancels pending tilt.
+        assert_eq!(d.observe(0, false, t0 + Duration::from_millis(150)), None);
+        assert_eq!(d.next_deadline(), None);
+        // Flat ("undefined") cancels pending tilt mid-settle.
+        assert_eq!(d.observe(1, false, t0 + Duration::from_millis(200)), None);
+        assert!(d.next_deadline().is_some());
+        d.cancel_pending();
+        assert_eq!(d.next_deadline(), None);
+        assert_eq!(d.take_due(t0 + Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn debouncer_enforces_post_commit_cooldown() {
+        let t0 = Instant::now();
+        let mut d = RotationDebouncer::new(0, DEFAULT_SETTLE, DEFAULT_COOLDOWN);
+        d.mark_committed(3, t0);
+        // Sensor flips back 100ms after commit -> must wait until t0 + 750ms, not t0 + 500ms.
+        assert_eq!(d.observe(0, false, t0 + Duration::from_millis(100)), None);
+        assert_eq!(d.next_deadline(), Some(t0 + DEFAULT_COOLDOWN));
+        assert_eq!(d.take_due(t0 + Duration::from_millis(500)), None);
+        assert_eq!(d.take_due(t0 + DEFAULT_COOLDOWN), Some(0));
+    }
+
+    #[test]
+    fn debouncer_immediate_overrides_bypass_settle_and_cooldown() {
+        let t0 = Instant::now();
+        let mut d = RotationDebouncer::new(0, DEFAULT_SETTLE, DEFAULT_COOLDOWN);
+        d.mark_committed(0, t0);
+        assert!(is_immediate_override(true, false, "auto"));
+        assert!(is_immediate_override(false, true, "auto"));
+        assert!(is_immediate_override(false, false, "landscape"));
+        assert!(!is_immediate_override(false, false, "auto"));
+        assert!(!is_immediate_override(false, false, "full_sensor"));
+        assert_eq!(d.observe(3, true, t0 + Duration::from_millis(50)), Some(3));
+        assert_eq!(d.next_deadline(), None);
     }
 }
