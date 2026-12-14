@@ -766,6 +766,13 @@ impl Supervisor {
         if let Some(ref raw_name) = spec.name {
             validate_name(raw_name)?;
         }
+        if !self.cfg.dry_run && !self.is_rootfs_ready() && allow_profile_sync {
+            if let Err(err) = self.bootstrap_rootfs(None) {
+                if !self.rootfs_present() {
+                    return Err(err);
+                }
+            }
+        }
         if !self.cfg.dry_run && !self.rootfs_present() {
             return Err(SupervisorError::RootfsMissing {
                 searched: vec![self.cfg.rootfs.display().to_string()],
