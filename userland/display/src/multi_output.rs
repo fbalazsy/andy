@@ -1,8 +1,8 @@
-//! Multi-`wl_output` USB-C 4K Desktop Mode manager for reference ARM64 phone.
+//! Multi-`wl_output` USB-C 4K Desktop Mode manager for ARM64 handheld devices.
 //!
-//! Coordinates internal OLED `DSI-1` (`1080x2412 @ 120Hz`, scale `2.25` -> `480x1072` logical)
-//! and an external USB-C DisplayPort Alt-Mode monitor `DP-1` (e.g. `3840x2160 @ 60Hz`, scale `1.0`)
-//! backed by Android's `Presentation` Activity on the secondary display.
+//! Coordinates internal primary display `DSI-1` and an external USB-C DisplayPort Alt-Mode
+//! monitor `DP-*` (e.g. `3840x2160 @ 60Hz`, scale `1.0`) backed by Android's `Presentation`
+//! Activity on the secondary display.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -11,6 +11,19 @@ use std::collections::BTreeMap;
 pub enum OutputRole {
     InternalPhoneOled,
     ExternalUsbCDesktop,
+}
+
+/// Compositor-agnostic display geometry exported for any Wayland WM/DE.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplayGeometry {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub refresh_mhz: u32,
+    pub pos_x: i32,
+    pub pos_y: i32,
+    pub scale: f32,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,17 +42,28 @@ pub struct WlOutputDescriptor {
 }
 
 impl WlOutputDescriptor {
-    /// Default internal reference ARM64 phone LTPO OLED configuration matching ADR 0009.
-    pub fn pong_internal() -> Self {
+    /// Generic default internal handheld OLED panel descriptor.
+    pub fn default_internal() -> Self {
+        Self::internal(1080, 2412, 120_000, 2.25, 108)
+    }
+
+    /// Construct an internal display descriptor from probed panel metrics.
+    pub fn internal(
+        physical_width: u32,
+        physical_height: u32,
+        refresh_mhz: u32,
+        scale: f32,
+        cutout_top_px: u32,
+    ) -> Self {
         Self {
             name: "DSI-1".into(),
             android_display_id: 0,
             role: OutputRole::InternalPhoneOled,
-            physical_width: 1080,
-            physical_height: 2412,
-            refresh_mhz: 120_000,
-            scale: 2.25,
-            cutout_top_px: 108,
+            physical_width,
+            physical_height,
+            refresh_mhz,
+            scale,
+            cutout_top_px,
             pos_x: 0,
             pos_y: 0,
             enabled: true,
@@ -57,7 +81,7 @@ impl WlOutputDescriptor {
             refresh_mhz,
             scale: 1.0,
             cutout_top_px: 0,
-            pos_x: 480, // Placed right of the phone's 480 px logical viewport
+            pos_x: 480, // Placed right of the internal logical viewport
             pos_y: 0,
             enabled: true,
         }
@@ -71,19 +95,18 @@ impl WlOutputDescriptor {
         ((self.physical_height as f32) / self.scale).round() as u32
     }
 
-    /// Generates the exact `hyprctl keyword monitor` argument string for this output.
-    pub fn hyprland_monitor_rule(&self) -> String {
-        let hz = (self.refresh_mhz as f64) / 1000.0;
-        format!(
-            "{},{}x{}@{:.2},{}x{},{:.2}",
-            self.name,
-            self.physical_width,
-            self.physical_height,
-            hz,
-            self.pos_x,
-            self.pos_y,
-            self.scale
-        )
+    /// Returns a compositor-agnostic geometry summary for this output.
+    pub fn geometry(&self) -> DisplayGeometry {
+        DisplayGeometry {
+            name: self.name.clone(),
+            width: self.physical_width,
+            height: self.physical_height,
+            refresh_mhz: self.refresh_mhz,
+            pos_x: self.pos_x,
+            pos_y: self.pos_y,
+            scale: self.scale,
+            enabled: self.enabled,
+        }
     }
 }
 
@@ -108,8 +131,12 @@ impl Default for MultiOutputManager {
 
 impl MultiOutputManager {
     pub fn new_default() -> Self {
+        Self::with_internal(WlOutputDescriptor::default_internal())
+    }
+
+    pub fn with_internal(internal: WlOutputDescriptor) -> Self {
         let mut outputs = BTreeMap::new();
-        outputs.insert(0, WlOutputDescriptor::pong_internal());
+        outputs.insert(0, internal);
         Self { outputs }
     }
 
@@ -159,18 +186,8 @@ impl MultiOutputManager {
         self.outputs.values().collect()
     }
 
-    /// Emits ordered `hyprctl` commands to reconcile Hyprland's monitor layout on hotplug.
-    pub fn hyprctl_reconcile_commands(&self) -> Vec<Vec<String>> {
-        self.outputs
-            .values()
-            .map(|o| {
-                vec![
-                    "hyprctl".into(),
-                    "keyword".into(),
-                    "monitor".into(),
-                    o.hyprland_monitor_rule(),
-                ]
-            })
-            .collect()
+    /// Emits ordered compositor-agnostic `DisplayGeometry` entries on hotplug.
+    pub fn layout_geometries(&self) -> Vec<DisplayGeometry> {
+        self.outputs.values().map(WlOutputDescriptor::geometry).collect()
     }
 }

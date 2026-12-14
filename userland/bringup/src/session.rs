@@ -126,7 +126,6 @@ pub fn build_session_plan(
     env.insert("DBUS_SESSION_BUS_ADDRESS".into(), dbus_addr.clone());
     env.insert("DBUS_SYSTEM_BUS_ADDRESS".into(), dbus_addr.clone());
     env.insert("WAYLAND_DISPLAY".into(), "wayland-0".into());
-    env.insert("ANDY_MCP_SOCK".into(), cfg.mcp_socket.display().to_string());
     env.insert("WLR_BACKENDS".into(), "wayland".into());
     env.insert("AQ_BACKENDS".into(), "wayland".into());
     env.insert("AQ_DMABUF_HEAP".into(), dma_heap);

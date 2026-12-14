@@ -294,11 +294,10 @@ IFACES = {
 "org.andy.Input": dict(
   title="Text and input devices",
   description="Input into Android windows shown in the session.\n",
-  android=["android.view.inputmethod.InputMethodManager", "android.hardware.input.InputManager"],
-  linux=[{"kind": "wayland", "name": "zwp_input_method_v2", "standard": "wayland-protocols"}],
+  android=["android.hardware.input.InputManager"],
   methods={
     "TypeText": m("Commits text into the focused field of an app window.", params={"package": S, "text": S},
-                  api=["android.view.inputmethod.InputConnection#commitText"], replaces="phone.vscreen.type"),
+                  api=["android.hardware.input.InputManager#injectInputEvent"], replaces="phone.vscreen.type"),
     "CreateDevice": m("Creates a virtual input device owned by the framework (uinput replacement).", status="planned",
                       params={"name": S, "kind": "(keyboard, pointer, touch)"}, returns={"id": I},
                       api=["android.hardware.input.InputManager#injectInputEvent"]),

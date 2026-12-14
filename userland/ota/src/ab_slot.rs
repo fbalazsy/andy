@@ -113,7 +113,7 @@ impl Tier2OtaApproval {
 pub struct PostBootHealthCheck {
     pub surface_host_ready: bool,
     pub telephony_ims_registered: bool,
-    pub tatra_rasp_clean: bool,
+    pub integrity_clean: bool,
     pub avb_verified: bool,
 }
 
@@ -121,7 +121,7 @@ impl PostBootHealthCheck {
     pub fn all_healthy(self) -> bool {
         self.surface_host_ready
             && self.telephony_ims_registered
-            && self.tatra_rasp_clean
+            && self.integrity_clean
             && self.avb_verified
     }
 }

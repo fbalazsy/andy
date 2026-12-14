@@ -116,7 +116,7 @@ async fn signed_ota_streaming_ed25519_tier2_biometric_and_ab_slot_lifecycle() {
     let bad_health = PostBootHealthCheck {
         surface_host_ready: true,
         telephony_ims_registered: true,
-        tatra_rasp_clean: false,
+        integrity_clean: false,
         avb_verified: true,
     };
     assert_eq!(slots.report_boot_health(bad_health), AbSlot::B); // tries left: 2
@@ -140,7 +140,7 @@ async fn signed_ota_streaming_ed25519_tier2_biometric_and_ab_slot_lifecycle() {
     let good_health = PostBootHealthCheck {
         surface_host_ready: true,
         telephony_ims_registered: true,
-        tatra_rasp_clean: true,
+        integrity_clean: true,
         avb_verified: true,
     };
     assert_eq!(slots.report_boot_health(good_health), AbSlot::B);

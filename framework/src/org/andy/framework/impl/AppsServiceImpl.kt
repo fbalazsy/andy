@@ -7,8 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.Path as GfxPath
 import android.graphics.RectF
 import android.net.Uri
@@ -82,8 +80,6 @@ class AppsServiceImpl(private val svc: AndyFrameworkService) : AppsService {
             drawable.draw(canvas)
             canvas.restore()
 
-            drawAndroidBadge(canvas, scale)
-
             val baos = ByteArrayOutputStream(8192)
             bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
             Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
@@ -91,37 +87,6 @@ class AppsServiceImpl(private val svc: AndyFrameworkService) : AppsService {
             bmp.recycle()
         }
         return AppsIdl.GetIconReply(png = png)
-    }
-
-    private fun drawAndroidBadge(canvas: Canvas, scale: Float) {
-        val cx = 148f * scale
-        val cy = 148f * scale
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1F1F28")
-            style = Paint.Style.FILL
-        }
-        val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#3DDC84")
-            style = Paint.Style.FILL
-        }
-        val whiteFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        }
-        val whiteStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.STROKE
-            strokeWidth = 4.2f * scale
-            strokeCap = Paint.Cap.ROUND
-        }
-        canvas.drawCircle(cx, cy, 40f * scale, ringPaint)
-        canvas.drawCircle(cx, cy, 34f * scale, greenPaint)
-        canvas.drawLine(cx - 8f * scale, cy - 8f * scale, cx - 15f * scale, cy - 19f * scale, whiteStroke)
-        canvas.drawLine(cx + 8f * scale, cy - 8f * scale, cx + 15f * scale, cy - 19f * scale, whiteStroke)
-        val dome = RectF(cx - 19f * scale, cy - 12f * scale, cx + 19f * scale, cy + 24f * scale)
-        canvas.drawArc(dome, 180f, 180f, true, whiteFill)
-        canvas.drawCircle(cx - 7.5f * scale, cy - 1f * scale, 2.7f * scale, greenPaint)
-        canvas.drawCircle(cx + 7.5f * scale, cy - 1f * scale, 2.7f * scale, greenPaint)
     }
 
     override fun openUri(params: AppsIdl.OpenUriParams, call: CallContext): AppsIdl.OpenUriReply {
@@ -136,46 +101,22 @@ class AppsServiceImpl(private val svc: AndyFrameworkService) : AppsService {
             addCategory(Intent.CATEGORY_BROWSABLE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val targetPkg = requestedPkg ?: resolveTargetPackageForUri(intent)
-        if (targetPkg != null) {
-            intent.setPackage(targetPkg)
-            val activeDisplay = VirtualWindowManager.activeDisplayId(targetPkg)
-            if (activeDisplay != null) {
-                val opts = ActivityOptions.makeBasic().setLaunchDisplayId(activeDisplay).toBundle()
-                val ok = runCatching { svc.startActivity(intent, opts); true }.getOrDefault(false)
-                if (ok) return AppsIdl.OpenUriReply(targetPkg)
+        val activeDisplay = requestedPkg?.let { VirtualWindowManager.activeDisplayId(it) }
+        if (activeDisplay != null) {
+            val opts = ActivityOptions.makeBasic().setLaunchDisplayId(activeDisplay).toBundle()
+            if (runCatching { svc.startActivity(intent, opts); true }.getOrDefault(false)) {
+                return AppsIdl.OpenUriReply(requestedPkg)
             }
-            // Queue the ACTION_VIEW intent so VirtualWindowManager delivers it directly when the
-            // session window opens for `targetPkg`.
-            VirtualWindowManager.queuePendingIntent(targetPkg, intent)
-            return AppsIdl.OpenUriReply(targetPkg)
         }
         if (!svc.launchActivity(intent)) {
             throw VarlinkError(AppsIdl.ERROR_NOT_FOUND)
         }
-        return AppsIdl.OpenUriReply(null)
-    }
-
-    private fun resolveTargetPackageForUri(intent: Intent): String? {
-        val pm = svc.packageManager
-        val candidates = runCatching {
-            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        }.getOrDefault(emptyList())
-        if (candidates.isEmpty()) return null
-        val browserPkgs = setOf(
-            "com.android.chrome",
-            "org.mozilla.firefox",
-            "org.chromium.webview_shell",
-            "com.android.browser",
-        )
-        return candidates.firstOrNull { ri ->
-            val p = ri.activityInfo?.packageName
-            !p.isNullOrEmpty() && p != "android" && p != "org.andy.surface" && p != svc.packageName && p !in browserPkgs
-        }?.activityInfo?.packageName
-            ?: candidates.firstOrNull { ri ->
-                val p = ri.activityInfo?.packageName
-                !p.isNullOrEmpty() && p != "android" && p != "org.andy.surface" && p != svc.packageName
-            }?.activityInfo?.packageName
+        val resolvedPkg = requestedPkg ?: runCatching {
+            svc.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName
+                ?.takeIf { it.isNotEmpty() && it != "android" }
+        }.getOrNull()
+        return AppsIdl.OpenUriReply(resolvedPkg)
     }
 
     override fun monitor(

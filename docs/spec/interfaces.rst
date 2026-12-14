@@ -462,9 +462,7 @@ org.andy.Input
 
 Input into Android windows shown in the session.
 
-Android: ``android.view.inputmethod.InputMethodManager``, ``android.hardware.input.InputManager``
-
-Linux: ``zwp_input_method_v2`` (wayland-protocols)
+Android: ``android.hardware.input.InputManager``
 
 .. list-table::
    :header-rows: 1

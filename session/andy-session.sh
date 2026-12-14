@@ -43,7 +43,7 @@ export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-65536}"
 export MESA_DISK_CACHE_SINGLE_FILE="${MESA_DISK_CACHE_SINGLE_FILE:-1}"
 export QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL="${QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL:--1}"
 
-# Linux owns text input; the Android IME is suppressed in AndySurface.
+# Linux Wayland clients use native Wayland text-input (Android apps on VirtualDisplays use Android's native IME).
 export INPUT_METHOD="${INPUT_METHOD:-none}"
 export QT_IM_MODULE="${QT_IM_MODULE:-wayland}"
 export GTK_IM_MODULE="${GTK_IM_MODULE:-wayland}"
@@ -204,46 +204,6 @@ run mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/applications" "$MESA_SHADER_CACH
 run chmod 0700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 if [[ -S "$ANDY_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
     run ln -sfn "$ANDY_RUNTIME_DIR/$WAYLAND_DISPLAY" "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-fi
-
-# Zero-systemd `uwsm-app` drop-in when running without systemd user manager,
-# detaching launched `.desktop` entries and commands cleanly via `setsid -f`.
-# Skip if the distro/profile already provides `/usr/local/bin/uwsm-app`.
-if [[ ! -d /run/systemd/system && ! -x /usr/local/bin/uwsm-app && "$DRY_RUN" -eq 0 ]]; then
-    cat > "$HOME/.local/bin/uwsm-app" <<'UWSM_EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-case "${1:-}" in
-    ping) echo "pong"; exit 0 ;;
-    stop|"") exit 0 ;;
-esac
-is_term=0
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --) shift; break ;;
-        -T) is_term=1; shift ;;
-        -s|-t|-a|-d|-u) shift 2 ;;
-        -s*|-t*|-a*|-d*|-u*|-S|-E|--*=*) shift ;;
-        -*) shift ;;
-        *) break ;;
-    esac
-done
-if [[ "$is_term" -eq 1 ]]; then
-    if [[ $# -eq 0 ]]; then
-        setsid -f xdg-terminal-exec >/dev/null 2>&1 < /dev/null
-    else
-        setsid -f xdg-terminal-exec -e "$@" >/dev/null 2>&1 < /dev/null
-    fi
-    exit 0
-fi
-[[ $# -gt 0 ]] || exit 0
-if [[ "$1" == *.desktop && "$1" != */* ]]; then
-    setsid -f gtk-launch "${1%.desktop}" >/dev/null 2>&1 < /dev/null
-else
-    setsid -f "$@" >/dev/null 2>&1 < /dev/null
-fi
-UWSM_EOF
-    chmod 0755 "$HOME/.local/bin/uwsm-app"
 fi
 
 # Source optional profile layer (`/etc/andy/profiles/<profile>/profile.sh` or `<profile>.sh`)

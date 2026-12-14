@@ -330,9 +330,8 @@ class AndyFrameworkService : Service() {
             allowSessionNetworking()
             grantRuntimePermissions()
             enableNotificationListener()
-            takeRole(android.app.role.RoleManager.ROLE_DIALER, "dialer_default_application")
-            takeRole(android.app.role.RoleManager.ROLE_SMS, "sms_default_application")
-            clearStaleInterruptionFilter()
+            takeRoleIfUnset(android.app.role.RoleManager.ROLE_DIALER, "dialer_default_application")
+            takeRoleIfUnset(android.app.role.RoleManager.ROLE_SMS, "sms_default_application")
         }
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             if (running) {
@@ -542,9 +541,24 @@ class AndyFrameworkService : Service() {
         }.onFailure { Log.w(TAG, "Notification listener registration: ${it.message}") }
     }
 
-    private fun takeRole(role: String, legacySetting: String) {
+    /** Claims [role] only when no app currently holds it, preserving user-selected defaults across restarts. */
+    private fun takeRoleIfUnset(role: String, legacySetting: String) {
+        val currentLegacy = runCatching {
+            Settings.Secure.getString(contentResolver, legacySetting)?.trim()
+        }.getOrNull()
+        if (!currentLegacy.isNullOrEmpty()) return
+        val rm = getSystemService(android.app.role.RoleManager::class.java) ?: return
+        val currentHolders = runCatching {
+            @Suppress("UNCHECKED_CAST")
+            rm.javaClass.getMethod("getRoleHolders", String::class.java)
+                .invoke(rm, role) as? List<String>
+        }.recoverCatching {
+            @Suppress("UNCHECKED_CAST")
+            rm.javaClass.getMethod("getRoleHoldersAsUser", String::class.java, android.os.UserHandle::class.java)
+                .invoke(rm, role, Process.myUserHandle()) as? List<String>
+        }.getOrNull() ?: return
+        if (currentHolders.any { it.isNotBlank() }) return
         runCatching {
-            val rm = getSystemService(android.app.role.RoleManager::class.java) ?: return@runCatching
             rm.javaClass.getMethod(
                 "addRoleHolderAsUser", String::class.java, String::class.java, Int::class.javaPrimitiveType,
                 android.os.UserHandle::class.java, java.util.concurrent.Executor::class.java, java.util.function.Consumer::class.java,
@@ -552,16 +566,6 @@ class AndyFrameworkService : Service() {
                 java.util.function.Consumer<Boolean> { ok -> Log.i(TAG, "$role assigned: $ok") })
         }.onFailure { Log.w(TAG, "$role: ${it.message}") }
         runCatching { Settings.Secure.putString(contentResolver, legacySetting, packageName) }
-    }
-
-    /** An implicit zen rule left from an earlier boot would keep media and ring streams muted. */
-    private fun clearStaleInterruptionFilter() {
-        runCatching {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (nm != null && nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) {
-                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-            }
-        }
     }
 
     /**

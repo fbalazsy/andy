@@ -34,7 +34,7 @@ protected_packages = [
   "com.example.egov",
   "com.example.eid.identity",
   "com.example.eid.docs",
-  "prod.com.pingidentity.pingid",
+  "com.example.authenticator",
   "com.google.android.apps.authenticator2",
   "com.github.android",
   "com.x8bit.bitwarden",

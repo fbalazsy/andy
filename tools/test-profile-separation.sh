@@ -6,7 +6,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # 1. Core `andy` repository code/config files must never hardcode desktop-profile or QML shell hooks
-FORBIDDEN_PATTERN='omamobile|omandy|omarchy-shell|omarchy-lock-password|omarchy-brightness|omacam|Launcher\.qml|LockView\.qml|squeekboard'
+FORBIDDEN_PATTERN='omamobile|omandy|omarchy|hyprctl|hl\.dsp|tatra_rasp|pingidentity|omacam|Launcher\.qml|LockView\.qml|squeekboard'
 leaks=0
 while IFS= read -r -d '' rel; do
     case "$rel" in

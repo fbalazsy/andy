@@ -29,56 +29,18 @@ BOARD_PLAT_PRIVATE_SEPOLICY_DIR += \
     vendor/andy/supervisor/sepolicy \
     vendor/andy/venus/sepolicy
 
-# Strip duplicate AOSP GUI sample apps and unused background daemons so Android
-# runs lean as a headless hardware backend on every target device.
-# Core system packages (SystemUI, Settings, PackageInstaller, PermissionController,
-# DocumentsUI, WebView, Telephony/Telecom) are intentionally preserved.
+# Exclude alternate Android HOME launchers, setup wizards, and screen savers/easter eggs
+# while keeping vanilla Android runtime, IME, picker, and intent-handling packages intact.
 PRODUCT_PACKAGES := $(filter-out \
-    BasicDreams \
-    Browser2 \
-    WebViewShell \
-    Dialer \
-    messaging \
     Launcher3 \
     Launcher3QuickStep \
     TrebuchetQuickStep \
     SetupWizard \
     LineageSetupWizard \
+    BasicDreams \
     EasterEgg \
-    Gallery2 \
-    LiveWallpapersPicker \
-    Music \
     PhotoTable \
-    DeskClock \
-    Camera2 \
-    LatinIME \
-    Contacts \
-    Calendar \
-    ExactCalculator \
-    MusicFX \
-    PrintSpooler \
-    PrintRecommendationService \
-    BuiltInPrintService \
-    BookmarkProvider \
-    WallpaperBackup \
-    WallpaperCropper \
-    BackupRestoreConfirmation \
-    LocalTransport \
-    SharedStorageBackup \
-    CallLogBackup \
-    ManagedProvisioning \
-    DynamicSystemInstallationService \
-    DeviceDiagnostics \
-    DeviceAsWebcam \
-    BluetoothMidiService \
-    UserDictionaryProvider \
-    HTMLViewer \
-    SoundPicker \
-    AccessibilityMenu \
-    AvatarPicker \
-    StorageManager \
-    PrivateSpace \
-    SettingsIntelligence, \
+    LiveWallpapersPicker, \
     $(PRODUCT_PACKAGES))
 
 # Minimal runtime footprint & ART heap tuning (device-agnostic).

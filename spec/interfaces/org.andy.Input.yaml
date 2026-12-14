@@ -9,15 +9,13 @@ description: |
   Input into Android windows shown in the session.
 interface: org.andy.Input
 version: 1
-android: [android.view.inputmethod.InputMethodManager, android.hardware.input.InputManager]
-linux:
-  - {kind: wayland, name: zwp_input_method_v2, standard: wayland-protocols}
+android: [android.hardware.input.InputManager]
 methods:
   TypeText:
     description: Commits text into the focused field of an app window.
     parameters: {package: string, text: string}
     android:
-      api: [android.view.inputmethod.InputConnection#commitText]
+      api: [android.hardware.input.InputManager#injectInputEvent]
     authorization: none
     status: implemented
     replaces: phone.vscreen.type

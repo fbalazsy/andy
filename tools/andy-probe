@@ -68,13 +68,7 @@ TIER_A_DENYLIST_RELOCK = {
 BANKING_PKG_PATTERNS = (
     "com.example.bank",
     "examplebank",
-    "examplebank",
-    "citacka",
     "pay",
-    "slsp",
-    "george",
-    "vub",
-    "csob",
     "revolut",
 )
 

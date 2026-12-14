@@ -1038,6 +1038,9 @@ pub async fn run_monitors(
                                 if text.is_empty() {
                                     continue;
                                 }
+                                if wayland_clipboard_is_sensitive(&wl).await {
+                                    continue;
+                                }
                                 {
                                     let mut guard = last.lock().await;
                                     if guard.as_deref() == Some(text.as_str()) {
@@ -1104,5 +1107,146 @@ fn orientation_str(ori: display::Orientation) -> &'static str {
         display::Orientation::BottomUp => "bottom-up",
         display::Orientation::LeftUp => "left-up",
         display::Orientation::RightUp => "right-up",
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardSensitivity {
+    Safe,
+    /// Sensitive MIME type directly present (e.g. KeePass, Bitwarden, Freedesktop Secret).
+    Sensitive,
+    /// `x-kde-passwordManagerHint` MIME type is present; caller must inspect its value
+    /// and block when the trimmed value equals `"secret"` (case-insensitive).
+    CheckKdeHint,
+}
+
+/// Evaluates `wl-paste --list-types` output to determine whether the current Wayland
+/// clipboard selection belongs to a password manager or secret store.
+pub fn classify_wayland_clipboard_types(mime_list: &str) -> ClipboardSensitivity {
+    let mut saw_kde_hint = false;
+    for raw in mime_list.lines() {
+        let mime = raw.trim().to_ascii_lowercase();
+        if mime.is_empty() {
+            continue;
+        }
+        if mime == "application/x-keepass"
+            || mime.starts_with("application/x-keepass")
+            || mime == "application/x-bitwarden"
+            || mime.starts_with("application/x-bitwarden")
+            || mime == "org.freedesktop.secret"
+            || mime.starts_with("org.freedesktop.secret.")
+            || mime.starts_with("org.freedesktop.secret/")
+        {
+            return ClipboardSensitivity::Sensitive;
+        }
+        if mime == "x-kde-passwordmanagerhint" {
+            saw_kde_hint = true;
+        }
+    }
+    if saw_kde_hint {
+        ClipboardSensitivity::CheckKdeHint
+    } else {
+        ClipboardSensitivity::Safe
+    }
+}
+
+/// Returns `true` if a Wayland clipboard selection should be blocked from syncing to Android.
+pub fn should_skip_wayland_clipboard_sync(mime_list: &str, kde_hint_value: Option<&str>) -> bool {
+    match classify_wayland_clipboard_types(mime_list) {
+        ClipboardSensitivity::Sensitive => true,
+        ClipboardSensitivity::CheckKdeHint => kde_hint_value
+            .map(|v| v.trim().eq_ignore_ascii_case("secret"))
+            .unwrap_or(false),
+        ClipboardSensitivity::Safe => false,
+    }
+}
+
+async fn wayland_clipboard_is_sensitive(wl_display: &str) -> bool {
+    use tokio::process::Command;
+
+    let Ok(Ok(out)) = tokio::time::timeout(
+        Duration::from_millis(500),
+        Command::new("wl-paste")
+            .env("WAYLAND_DISPLAY", wl_display)
+            .arg("--list-types")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output(),
+    )
+    .await
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let mime_list = String::from_utf8_lossy(&out.stdout);
+    match classify_wayland_clipboard_types(&mime_list) {
+        ClipboardSensitivity::Sensitive => true,
+        ClipboardSensitivity::Safe => false,
+        ClipboardSensitivity::CheckKdeHint => {
+            let hint_val = match tokio::time::timeout(
+                Duration::from_millis(500),
+                Command::new("wl-paste")
+                    .env("WAYLAND_DISPLAY", wl_display)
+                    .args(["--no-newline", "--type", "x-kde-passwordManagerHint"])
+                    .stdin(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .output(),
+            )
+            .await
+            {
+                Ok(Ok(o)) if o.status.success() => {
+                    Some(String::from_utf8_lossy(&o.stdout).into_owned())
+                }
+                _ => None,
+            };
+            should_skip_wayland_clipboard_sync(&mime_list, hint_val.as_deref())
+        }
+    }
+}
+
+#[cfg(test)]
+mod clipboard_filter_tests {
+    use super::*;
+
+    #[test]
+    fn allows_regular_text_clips() {
+        let mimes = "text/plain;charset=utf-8\ntext/plain\nUTF8_STRING\n";
+        assert_eq!(classify_wayland_clipboard_types(mimes), ClipboardSensitivity::Safe);
+        assert!(!should_skip_wayland_clipboard_sync(mimes, None));
+    }
+
+    #[test]
+    fn blocks_password_manager_mime_types() {
+        for mime in [
+            "application/x-keepass",
+            "application/x-keepassxc",
+            "application/x-bitwarden",
+            "org.freedesktop.secret",
+            "org.freedesktop.secret.item",
+        ] {
+            let list = format!("text/plain;charset=utf-8\n{mime}\n");
+            assert_eq!(
+                classify_wayland_clipboard_types(&list),
+                ClipboardSensitivity::Sensitive,
+                "expected Sensitive for {mime}"
+            );
+            assert!(should_skip_wayland_clipboard_sync(&list, None));
+        }
+    }
+
+    #[test]
+    fn kde_password_manager_hint_blocks_only_when_secret() {
+        let list = "text/plain;charset=utf-8\nx-kde-passwordManagerHint\n";
+        assert_eq!(
+            classify_wayland_clipboard_types(list),
+            ClipboardSensitivity::CheckKdeHint
+        );
+        assert!(should_skip_wayland_clipboard_sync(list, Some("secret")));
+        assert!(should_skip_wayland_clipboard_sync(list, Some(" SECRET\n")));
+        assert!(!should_skip_wayland_clipboard_sync(list, Some("public")));
+        assert!(!should_skip_wayland_clipboard_sync(list, Some("")));
+        assert!(!should_skip_wayland_clipboard_sync(list, None));
     }
 }

@@ -10,7 +10,6 @@ name = "andy"
 path = "src/main.rs"
 
 [dependencies]
-andy-share = { path = "../share" }
 andy-bringup = { path = "../bringup", default-features = false }
 andy-display = { path = "../display" }
 andy-kernel = { path = "../runtime" }

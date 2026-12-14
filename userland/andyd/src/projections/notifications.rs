@@ -2,7 +2,7 @@
 //! `org.andy.Notifications` Varlink.
 
 use super::state::*;
-use crate::framework::{dbus_error, Framework};
+use crate::framework::Framework;
 use andy_varlink::notifications::{self, Notifications};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -30,35 +30,17 @@ impl FreedesktopNotifications {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn notify(
         &self,
-        app_name: String,
+        _app_name: String,
         replaces_id: u32,
         _app_icon: String,
-        summary: String,
-        body: String,
+        _summary: String,
+        _body: String,
         _actions: Vec<String>,
         _hints: HashMap<String, ZValue<'_>>,
         _expire_timeout: i32,
     ) -> zbus::fdo::Result<u32> {
-        let pkg = if app_name.contains('.') {
-            app_name
-        } else if app_name.is_empty() {
-            SESSION_APP.into()
-        } else {
-            format!("{SESSION_APP}.{app_name}")
-        };
-        let mut conn = self.fw.connect().await.map_err(dbus_error)?;
-        let reply = Notifications::new(&mut conn)
-            .post(notifications::PostParams {
-                app_name: pkg,
-                title: summary,
-                body,
-            })
-            .await
-            .map_err(dbus_error)?;
         let id = if replaces_id != 0 {
             replaces_id
-        } else if !reply.key.is_empty() {
-            self.state.write().await.register_notification(reply.key, &self.next_id)
         } else {
             self.next_id.fetch_add(1, Ordering::Relaxed)
         };

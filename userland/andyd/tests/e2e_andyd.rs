@@ -1092,8 +1092,10 @@ fn desktop_sync_and_session_notification_identity() {
     let content =
         std::fs::read_to_string(dir.path().join("andy-android-com.example.notes.desktop")).unwrap();
     assert!(content.contains("AndyFramework"));
-    assert!(content.contains("Exec=andy launch com.example.notes %u"));
-    assert!(content.contains("MimeType=x-scheme-handler/notesapp;x-scheme-handler/x-notes;"));
+    assert!(content.contains("Exec=andy launch com.example.notes\n"));
+    assert!(!content.contains("%u"));
+    assert!(!content.contains("MimeType="));
+    assert!(!content.contains("x-scheme-handler/"));
     assert_eq!(SESSION_APP, "org.andy.Session");
     let _ = (
         Path::new(PATH_UPOWER),

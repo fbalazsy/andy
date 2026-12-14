@@ -320,72 +320,6 @@ internal fun AndyFrameworkService.apps(): List<AppsIdl.App> {
         pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.ResolveInfoFlags.of(0))
             .mapNotNull { it.activityInfo?.packageName }.toSet()
     }.getOrDefault(emptySet())
-    // Dynamically discover custom browsable URI schemes declared in each launchable app's
-    // AndroidManifest `<intent-filter>` (ACTION_VIEW + CATEGORY_BROWSABLE) via the standard
-    // binary AXML parser so Linux XDG desktop entries route deep links with zero hardcoded lists.
-    val linuxOwnedSchemes = setOf(
-        "http", "https", "file", "content", "mailto",
-        "tel", "sms", "smsto", "mms", "about", "javascript", "data",
-    )
-    val androidNs = "http://schemas.android.com/apk/res/android"
-    val schemesByPkg = HashMap<String, List<String>>()
-    for (pkg in launchable) {
-        val found = java.util.TreeSet<String>()
-        runCatching {
-            val pkgCtx = createPackageContext(pkg, 0)
-            pkgCtx.assets.openXmlResourceParser("AndroidManifest.xml").use { xml ->
-                var inFilter = false
-                var hasView = false
-                var hasBrowsable = false
-                val filterSchemes = ArrayList<String>()
-                var ev = xml.eventType
-                while (ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                    when (ev) {
-                        org.xmlpull.v1.XmlPullParser.START_TAG -> when (xml.name) {
-                            "intent-filter" -> {
-                                inFilter = true
-                                hasView = false
-                                hasBrowsable = false
-                                filterSchemes.clear()
-                            }
-                            "action" -> if (inFilter) {
-                                val name = xml.getAttributeValue(androidNs, "name")
-                                if (name == Intent.ACTION_VIEW) hasView = true
-                            }
-                            "category" -> if (inFilter) {
-                                val name = xml.getAttributeValue(androidNs, "name")
-                                if (name == Intent.CATEGORY_BROWSABLE) hasBrowsable = true
-                            }
-                            "data" -> if (inFilter) {
-                                val resId = xml.getAttributeResourceValue(androidNs, "scheme", 0)
-                                val rawScheme = if (resId != 0) {
-                                    runCatching { pkgCtx.resources.getString(resId) }.getOrNull()
-                                } else {
-                                    xml.getAttributeValue(androidNs, "scheme")
-                                }
-                                val s = rawScheme?.trim()?.lowercase()
-                                if (!s.isNullOrEmpty()
-                                    && s !in linuxOwnedSchemes
-                                    && s[0].isLetter()
-                                    && s.all { c -> c.isLetterOrDigit() || c == '+' || c == '-' || c == '.' }
-                                ) {
-                                    filterSchemes.add(s)
-                                }
-                            }
-                        }
-                        org.xmlpull.v1.XmlPullParser.END_TAG -> if (xml.name == "intent-filter") {
-                            if (inFilter && hasView && hasBrowsable) {
-                                found.addAll(filterSchemes)
-                            }
-                            inFilter = false
-                        }
-                    }
-                    ev = xml.next()
-                }
-            }
-        }
-        if (found.isNotEmpty()) schemesByPkg[pkg] = found.toList()
-    }
     return pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
         .sortedBy { it.packageName }
         .map { ai ->
@@ -397,7 +331,7 @@ internal fun AndyFrameworkService.apps(): List<AppsIdl.App> {
                 versionName = runCatching {
                     pm.getPackageInfo(ai.packageName, PackageManager.PackageInfoFlags.of(0)).versionName
                 }.getOrNull() ?: "",
-                schemes = schemesByPkg[ai.packageName]?.toList()?.takeIf { it.isNotEmpty() },
+                schemes = emptyList(),
             )
         }
 }

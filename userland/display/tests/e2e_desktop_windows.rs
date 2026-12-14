@@ -7,7 +7,7 @@ use andy_display::window_bridge::{
 };
 
 #[test]
-fn multi_output_4k_desktop_mode_lifecycle_and_hyprctl_rules() {
+fn multi_output_4k_desktop_mode_lifecycle_and_layout_geometries() {
     let mut mgr = MultiOutputManager::new_default();
     assert_eq!(mgr.mode(), DesktopModeState::PhoneOnly);
     assert_eq!(mgr.outputs().len(), 1);
@@ -32,10 +32,14 @@ fn multi_output_4k_desktop_mode_lifecycle_and_hyprctl_rules() {
         }
     );
 
-    let cmds = mgr.hyprctl_reconcile_commands();
-    assert_eq!(cmds.len(), 2);
-    assert!(cmds[0][3].contains("DSI-1,1080x2412@120.00,0x0,2.25"));
-    assert!(cmds[1][3].contains("DP-2,3840x2160@60.00,480x0,1.00"));
+    let geoms = mgr.layout_geometries();
+    assert_eq!(geoms.len(), 2);
+    assert_eq!(geoms[0].name, "DSI-1");
+    assert_eq!((geoms[0].width, geoms[0].height, geoms[0].refresh_mhz), (1080, 2412, 120_000));
+    assert_eq!((geoms[0].pos_x, geoms[0].pos_y), (0, 0));
+    assert_eq!(geoms[1].name, "DP-2");
+    assert_eq!((geoms[1].width, geoms[1].height, geoms[1].refresh_mhz), (3840, 2160, 60_000));
+    assert_eq!((geoms[1].pos_x, geoms[1].pos_y), (480, 0));
 
     // Cannot detach internal primary OLED display 0
     assert!(mgr.detach_external_display(0).is_err());
@@ -56,7 +60,6 @@ fn window_embedding_hard_blocks_banking_passwords_flag_secure_and_volte() {
         "com.example.egov",
         "com.example.eid.identity",
         "com.example.eid.docs",
-        "com.pingidentity.pingid",
         "com.google.android.apps.authenticator2",
         "com.github.android",
         "com.azure.authenticator",

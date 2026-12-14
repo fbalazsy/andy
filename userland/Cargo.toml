@@ -4,7 +4,6 @@ members = [
     "runtime",
     "auth",
     "snapshot",
-    "share",
     "display",
     "ota",
     "audit",

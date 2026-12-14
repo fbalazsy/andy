@@ -68,10 +68,6 @@ Conventions:
      - session
      - Wayland `xdg_toplevel` client presenting embedded Android VirtualDisplay windows.
      - ``userland/andy-app-window/``
-   * - ``andy-share``
-     - session
-     - Clipboard synchronisation, URI handler routing and Android share-target inbox.
-     - ``userland/andy-share/``, ``userland/andy-bridge/``, ``andy-bridge``, ``andy-open``, ``omandy-open``, ``OmandyAndyBridge``
    * - ``andy-audit``
      - session
      - Audit log reader and verifier for privileged operations.

@@ -9,12 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub const BANKING_AND_CREDENTIAL_PREFIXES: &[&str] = &[
     "com.example.bank.",
-    "com.example.bank.",
     "com.example.egov",
     "com.example.eid.",
     "com.example.esign.",
-    "com.pingidentity.",
-    "prod.com.pingidentity.",
     "com.google.android.apps.authenticator2",
     "com.google.android.apps.walletnfcrel",
     "com.paypal.android.",
@@ -43,7 +40,6 @@ pub const TELEPHONY_AND_CALL_PREFIXES: &[&str] = &[
     "com.android.incallui",
     "com.google.android.dialer",
     "com.example.oem.dialer",
-    "com.android.dialer",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

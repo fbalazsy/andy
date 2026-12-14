@@ -47,18 +47,11 @@
 #define KIND_RESIZE         3
 #define KIND_BACK           4
 #define KIND_CLOSE          5
-#define KIND_TEXT           6
 #define KIND_DELETE         7
 #define KIND_ACK_FRAME      8
 #define KIND_FORWARD        9
 #define KIND_ENTER          10
-#define KIND_CONTEXT_ACTION 11
 #define KIND_VISIBILITY     12
-
-#define CTX_COPY       1
-#define CTX_PASTE      2
-#define CTX_CUT        3
-#define CTX_SELECT_ALL 4
 
 #define MAX_TOUCH_SLOTS 16
 
@@ -131,7 +124,7 @@ typedef struct {
     struct xdg_toplevel*      xdg_toplevel;
     struct wp_viewport*       viewport;
 
-    /* Full XKB keymap state for physical keyboards and virtual-keyboard input */
+    /* Full XKB keymap state for physical hardware keyboards */
     struct xkb_context*       xkb_ctx;
     struct xkb_keymap*        xkb_keymap;
     struct xkb_state*         xkb_state;
@@ -253,7 +246,8 @@ static bool is_valid_pkg_name(const char* s) {
     return true;
 }
 
-static int run_hyprctl_quiet(char* const argv[]) {
+static int run_focus_cmd_quiet(const char* focus_cmd, const char* app_id) {
+    if (!focus_cmd || !*focus_cmd || !app_id || !*app_id) return -1;
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) {
@@ -264,7 +258,13 @@ static int run_hyprctl_quiet(char* const argv[]) {
             dup2(devnull, STDERR_FILENO);
             if (devnull > 2) close(devnull);
         }
-        execvp("hyprctl", argv);
+        setenv("ANDY_APP_ID", app_id, 1);
+        if (strpbrk(focus_cmd, " \t;|&$`\"'") != NULL) {
+            execl("/bin/sh", "sh", "-c", focus_cmd, "andy-focus", app_id, (char*)NULL);
+        } else {
+            char* argv[] = { (char*)focus_cmd, (char*)app_id, NULL };
+            execvp(focus_cmd, argv);
+        }
         _exit(127);
     }
     int status = 0;
@@ -316,25 +316,6 @@ static void send_input(AppWin* app, uint32_t kind, int32_t a, int32_t b, float x
     };
     pthread_mutex_lock(&app->mcp_write_mu);
     if (!write_all(app->mcp_fd, &pkt, sizeof(pkt))) {
-        atomic_store(&app->running, false);
-    }
-    pthread_mutex_unlock(&app->mcp_write_mu);
-}
-
-static void send_utf8_text(AppWin* app, const char* utf8) {
-    if (!utf8 || !*utf8 || app->mcp_fd < 0) return;
-    size_t len = strlen(utf8);
-    if (len > 4096) len = 4096;
-    struct InputPkt pkt = {
-        .magic = INPUT_MAGIC_LE,
-        .kind  = KIND_TEXT,
-        .a     = (int32_t)len,
-        .b     = 0,
-        .x     = 0.0f,
-        .y     = 0.0f,
-    };
-    pthread_mutex_lock(&app->mcp_write_mu);
-    if (!write_all(app->mcp_fd, &pkt, sizeof(pkt)) || !write_all(app->mcp_fd, utf8, len)) {
         atomic_store(&app->running, false);
     }
     pthread_mutex_unlock(&app->mcp_write_mu);
@@ -1186,7 +1167,7 @@ static const struct wl_pointer_listener pointer_listener = {
     .axis_discrete = ptr_axis_disc,
 };
 
-/* Wayland Keyboard (full libxkbcommon decoding for virtual-keyboard OSKs, wtype, & physical keyboards) */
+/* Wayland Keyboard (hardware keyboard forwarding; Android's native IME handles touch text input) */
 static void kb_keymap(void* data, struct wl_keyboard* k, uint32_t format, int32_t fd, uint32_t sz) {
     (void)k;
     AppWin* app = (AppWin*)data;
@@ -1230,11 +1211,9 @@ static void kb_key(void* data, struct wl_keyboard* k, uint32_t serial, uint32_t 
     if (app->xkb_state) {
         xkb_keycode_t xkb_kc = (xkb_keycode_t)(key + 8U);
         xkb_keysym_t sym = xkb_state_key_get_one_sym(app->xkb_state, xkb_kc);
-        bool ctrl  = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_CTRL,  XKB_STATE_MODS_EFFECTIVE) > 0;
-        bool alt   = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_ALT,   XKB_STATE_MODS_EFFECTIVE) > 0;
-        bool shift = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
+        bool alt = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0;
 
-        /* Navigation: back gesture (`wtype -k Escape`), XF86Back/Forward, Alt+Left/Right */
+        /* Navigation: Escape, XF86Back/Forward, Alt+Left/Right */
         if (sym == XKB_KEY_Escape || sym == XKB_KEY_XF86Back || (alt && sym == XKB_KEY_Left)) {
             send_input(app, KIND_BACK, 0, 0, 0.0f, 0.0f);
             return;
@@ -1242,25 +1221,6 @@ static void kb_key(void* data, struct wl_keyboard* k, uint32_t serial, uint32_t 
         if (sym == XKB_KEY_XF86Forward || (alt && sym == XKB_KEY_Right)) {
             send_input(app, KIND_FORWARD, 0, 0, 0.0f, 0.0f);
             return;
-        }
-        /* Clipboard shortcuts (Ctrl+C/V/X/A, Shift+Insert, Ctrl+Insert, Shift+Delete, XF86Paste/Copy/Cut) */
-        if (sym == XKB_KEY_XF86Paste || (shift && !ctrl && !alt && sym == XKB_KEY_Insert)) {
-            send_input(app, KIND_CONTEXT_ACTION, CTX_PASTE, 0, 0, 0);
-            return;
-        }
-        if (sym == XKB_KEY_XF86Copy || (ctrl && !shift && !alt && sym == XKB_KEY_Insert)) {
-            send_input(app, KIND_CONTEXT_ACTION, CTX_COPY, 0, 0, 0);
-            return;
-        }
-        if (sym == XKB_KEY_XF86Cut || (shift && !ctrl && !alt && sym == XKB_KEY_Delete)) {
-            send_input(app, KIND_CONTEXT_ACTION, CTX_CUT, 0, 0, 0);
-            return;
-        }
-        if (ctrl && !alt) {
-            if (sym == XKB_KEY_c || sym == XKB_KEY_C) { send_input(app, KIND_CONTEXT_ACTION, CTX_COPY, 0, 0, 0); return; }
-            if (sym == XKB_KEY_v || sym == XKB_KEY_V) { send_input(app, KIND_CONTEXT_ACTION, CTX_PASTE, 0, 0, 0); return; }
-            if (sym == XKB_KEY_x || sym == XKB_KEY_X) { send_input(app, KIND_CONTEXT_ACTION, CTX_CUT, 0, 0, 0); return; }
-            if (sym == XKB_KEY_a || sym == XKB_KEY_A) { send_input(app, KIND_CONTEXT_ACTION, CTX_SELECT_ALL, 0, 0, 0); return; }
         }
         /* Editing & cursor keys */
         if (sym == XKB_KEY_BackSpace) {
@@ -1283,16 +1243,27 @@ static void kb_key(void* data, struct wl_keyboard* k, uint32_t serial, uint32_t 
         if (sym == XKB_KEY_End)    { send_input(app, KIND_KEY, 0, 107, 0, 0); return; }
         if (sym == XKB_KEY_Delete) { send_input(app, KIND_KEY, 0, 111, 0, 0); return; }
 
-        /* Printable UTF-8 text (letters, digits, symbols, diacritics, dynamic wtype/virtual-keyboard keysyms) */
-        if (!ctrl && !alt) {
-            char utf8[64];
-            int n = xkb_state_key_get_utf8(app->xkb_state, xkb_kc, utf8, sizeof(utf8));
-            if (n > 0 && ((unsigned char)utf8[0] >= 0x20U)) {
-                send_utf8_text(app, utf8);
+        /* Ignore standalone modifier keys so they do not emit synthetic tap events */
+        switch (sym) {
+            case XKB_KEY_Shift_L:
+            case XKB_KEY_Shift_R:
+            case XKB_KEY_Control_L:
+            case XKB_KEY_Control_R:
+            case XKB_KEY_Alt_L:
+            case XKB_KEY_Alt_R:
+            case XKB_KEY_Meta_L:
+            case XKB_KEY_Meta_R:
+            case XKB_KEY_Super_L:
+            case XKB_KEY_Super_R:
+            case XKB_KEY_Caps_Lock:
+            case XKB_KEY_ISO_Level3_Shift:
                 return;
-            }
+            default:
+                break;
         }
-        /* Ignore pure modifier / XF86 OSK control keys so they never inject stray Android events */
+
+        /* Forward standard hardware keyboard evdev keycodes */
+        send_input(app, KIND_KEY, 0, (int32_t)key, 0.0f, 0.0f);
         return;
     }
 
@@ -1651,7 +1622,7 @@ int main(int argc, char** argv) {
     snprintf(app.app_id, sizeof(app.app_id), "andy-android-%s", app.pkg);
     snprintf(app.title, sizeof(app.title), "%s", app.pkg);
 
-    /* Single-instance lock: if already running in Hyprland, focus existing window and exit cleanly. */
+    /* Single-instance lock: if already running, optionally invoke ANDY_FOCUS_CMD and exit cleanly. */
     const char* rdir = getenv("XDG_RUNTIME_DIR");
     if (!rdir || !*rdir) rdir = "/tmp";
     char lock_path[512];
@@ -1659,14 +1630,9 @@ int main(int argc, char** argv) {
     snprintf(app.stat_path, sizeof(app.stat_path), "%s/andy-win-%s.stat", rdir, app.pkg);
     int lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (lock_fd >= 0 && flock(lock_fd, LOCK_EX | LOCK_NB) < 0) {
-        char lua_arg[384];
-        char focus_arg[340];
-        snprintf(lua_arg, sizeof(lua_arg), "hl.dsp.focus({ window = \"class:^%s$\" })", app.app_id);
-        snprintf(focus_arg, sizeof(focus_arg), "class:^%s$", app.app_id);
-        char* argv1[] = { "hyprctl", "dispatch", lua_arg, NULL };
-        if (run_hyprctl_quiet(argv1) != 0) {
-            char* argv2[] = { "hyprctl", "dispatch", "focuswindow", focus_arg, NULL };
-            (void)run_hyprctl_quiet(argv2);
+        const char* focus_cmd = getenv("ANDY_FOCUS_CMD");
+        if (focus_cmd && *focus_cmd) {
+            (void)run_focus_cmd_quiet(focus_cmd, app.app_id);
         }
         close(lock_fd);
         return 0;
@@ -1802,10 +1768,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    /* Paint an immediate dark Kanagawa placeholder frame so Hyprland maps the window instantly */
+    /* Paint an immediate neutral black placeholder frame so the compositor maps the window instantly */
     if (shmbuf_ensure(&app, &app.bufs[0], 16, 16, 64)) {
         uint32_t* px = (uint32_t*)app.bufs[0].data;
-        for (int i = 0; i < 16 * 16; ++i) px[i] = 0xFF281F1FU; /* #1F1F28 in XBGR8888 */
+        for (int i = 0; i < 16 * 16; ++i) px[i] = 0xFF000000U; /* #000000 in XBGR8888 */
         if (app.viewport && app.logical_w > 0 && app.logical_h > 0) {
             wp_viewport_set_destination(app.viewport, app.logical_w, app.logical_h);
         }

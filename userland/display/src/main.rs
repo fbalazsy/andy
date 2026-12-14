@@ -40,7 +40,7 @@ fn main() -> ExitCode {
                 Ok(_) => {
                     println!(
                         "{}",
-                        serde_json::to_string_pretty(&mgr.hyprctl_reconcile_commands()).unwrap()
+                        serde_json::to_string_pretty(&mgr.layout_geometries()).unwrap()
                     );
                     ExitCode::SUCCESS
                 }

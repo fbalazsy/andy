@@ -94,19 +94,10 @@ object VirtualWindowManager {
     private const val KIND_RESIZE = 3
     private const val KIND_BACK = 4
     private const val KIND_CLOSE = 5
-    private const val KIND_TEXT = 6
-    private const val KIND_DELETE = 7
     private const val KIND_ACK_FRAME = 8
     private const val KIND_FORWARD = 9
     private const val KIND_ENTER = 10
-    private const val KIND_CONTEXT_ACTION = 11
     private const val KIND_VISIBILITY = 12
-
-    // Context action IDs (KIND_CONTEXT_ACTION)
-    private const val CTX_COPY = 1
-    private const val CTX_PASTE = 2
-    private const val CTX_CUT = 3
-    private const val CTX_SELECT_ALL = 4
 
     // Touch actions
     private const val TOUCH_DOWN = 0
@@ -128,7 +119,6 @@ object VirtualWindowManager {
     private val windowWaiters = ConcurrentHashMap<String, CopyOnWriteArrayList<CompletableFuture<Int>>>()
     private val activeTaskCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
     private val activeScreenListeners = ConcurrentHashMap<String, (Boolean) -> Unit>()
-    private val pendingLaunchIntents = ConcurrentHashMap<String, Intent>()
     @Volatile
     private var screenAwake: Boolean = true
     private val housekeepingExecutor = Executors.newSingleThreadScheduledExecutor { r ->
@@ -172,10 +162,6 @@ object VirtualWindowManager {
                 TimeUnit.MILLISECONDS,
             )
         }
-    }
-
-    fun queuePendingIntent(pkg: String, intent: Intent) {
-        pendingLaunchIntents[pkg] = Intent(intent)
     }
 
     private val userActivityMethod by lazy {
@@ -934,10 +920,9 @@ object VirtualWindowManager {
             // Launch the Android Activity directly onto the VirtualDisplay via top-app proxy.
             // Never set FLAG_ACTIVITY_MULTIPLE_TASK: multi-instance apps like Chrome have a hard
             // 5-window cap and would spawn a new persistent window on every VirtualDisplay session.
-            val effectiveIntent = pendingLaunchIntents.remove(pkg) ?: launchIntent
-            effectiveIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val opts = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
-            val launched = launchOnDisplay(effectiveIntent, opts)
+            val launched = launchOnDisplay(launchIntent, opts)
             Log.i(TAG, "Launched $pkg onto VirtualDisplay id=$displayId ok=$launched")
 
             // Guard multi-Activity splash -> main transitions: ensure tasks belonging to `pkg`
@@ -1117,21 +1102,6 @@ object VirtualWindowManager {
                             injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_ENTER)
                         }
                     }
-                    KIND_CONTEXT_ACTION -> {
-                        if (im != null) {
-                            val kc = when (a) {
-                                CTX_COPY -> KeyEvent.KEYCODE_C
-                                CTX_PASTE -> KeyEvent.KEYCODE_V
-                                CTX_CUT -> KeyEvent.KEYCODE_X
-                                CTX_SELECT_ALL -> KeyEvent.KEYCODE_A
-                                else -> KeyEvent.KEYCODE_UNKNOWN
-                            }
-                            if (kc != KeyEvent.KEYCODE_UNKNOWN) {
-                                focusTaskOnDisplay(context, pkg, displayId)
-                                injectKeyDownUp(im, displayId, kc, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
-                            }
-                        }
-                    }
                     KIND_RESIZE -> {
                         val nw = a.coerceIn(320, MAX_VD_WIDTH)
                         val nh = b.coerceIn(320, MAX_VD_HEIGHT)
@@ -1199,31 +1169,6 @@ object VirtualWindowManager {
                         Log.i(TAG, "Client requested close for $pkg (VirtualDisplay id=$displayId)")
                         break
                     }
-                    KIND_TEXT -> {
-                        val byteLen = a.coerceIn(0, 4096)
-                        if (byteLen > 0) {
-                            val utf8 = ByteArray(byteLen)
-                            try {
-                                din.readFully(utf8)
-                            } catch (_: Exception) {
-                                break
-                            }
-                            val text = String(utf8, Charsets.UTF_8)
-                            if (im != null) {
-                                focusTaskOnDisplay(context, pkg, displayId)
-                                injectUtf8Text(im, displayId, text)
-                            }
-                        }
-                    }
-                    KIND_DELETE -> {
-                        val count = a.coerceIn(1, 64)
-                        if (im != null) {
-                            focusTaskOnDisplay(context, pkg, displayId)
-                            repeat(count) {
-                                injectKeyDownUp(im, displayId, KeyEvent.KEYCODE_DEL)
-                            }
-                        }
-                    }
                 }
             }
         } finally {
@@ -1233,15 +1178,10 @@ object VirtualWindowManager {
             sessionScreenListener?.let { activeScreenListeners.remove(pkg, it) }
             if (removedOwnSession) {
                 OrientationTracker.activeInstance?.notifySessionClosed(pkg)
-                // Stop package and remove its RecentTasks BEFORE releasing VirtualDisplay so
-                // WindowManager never reparents tasks to Display 0 or leaks multi-instance windows.
-                removePackageRecentTasks(context, pkg)
-                runCatching {
-                    val am = context.getSystemService(ActivityManager::class.java)
-                    ActivityManager::class.java
-                        .getMethod("forceStopPackage", String::class.java)
-                        .invoke(am, pkg)
-                }
+                // Remove only the tasks on this VirtualDisplay BEFORE releasing it so
+                // WindowManager never reparents them to Display 0, while keeping background
+                // services, push listeners, media playback, and downloads alive.
+                sessionDisplayId?.let { removeTasksOnDisplay(context, it) }
             }
             synchronized(vTouchLock) {
                 closeVirtualTouchscreen(vTouchRef)
@@ -1272,6 +1212,58 @@ object VirtualWindowManager {
             runCatching { shmFile?.delete() }
             shmMap = null
             Log.i(TAG, "Closed VirtualDisplay session for $pkg")
+        }
+    }
+
+    /**
+     * Cleanly finishes and removes only the Android task(s) hosted on [displayId] without
+     * calling `forceStopPackage`, preserving background services, push listeners, audio, and downloads.
+     */
+    private fun removeTasksOnDisplay(context: Context, displayId: Int) {
+        if (displayId <= 0) return
+        runCatching {
+            val atmCls = Class.forName("android.app.ActivityTaskManager")
+            val iAtm = atmCls.getMethod("getService").invoke(null) ?: return
+            val removeTask = iAtm.javaClass.getMethod("removeTask", Int::class.javaPrimitiveType)
+            val taskIds = LinkedHashSet<Int>()
+
+            val am = context.getSystemService(ActivityManager::class.java)
+            @Suppress("DEPRECATION")
+            val running = am?.getRunningTasks(64).orEmpty()
+            for (t in running) {
+                val curDisp = runCatching { t.javaClass.getField("displayId").getInt(t) }.getOrDefault(-1)
+                if (curDisp == displayId && t.taskId > 0) {
+                    taskIds.add(t.taskId)
+                }
+            }
+
+            val slice = iAtm.javaClass.getMethod(
+                "getRecentTasks",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            ).invoke(iAtm, 64, ActivityManager.RECENT_WITH_EXCLUDED, 0)
+            val recent = slice?.javaClass?.getMethod("getList")?.invoke(slice) as? List<*> ?: emptyList<Any>()
+            for (item in recent) {
+                val r = item as? ActivityManager.RecentTaskInfo ?: continue
+                val curDisp = runCatching { r.javaClass.getField("displayId").getInt(r) }.getOrDefault(-1)
+                if (curDisp == displayId) {
+                    val tid = if (r.persistentId > 0) r.persistentId else r.id
+                    if (tid > 0) taskIds.add(tid)
+                }
+            }
+
+            var removed = 0
+            for (tid in taskIds) {
+                if (runCatching { removeTask.invoke(iAtm, tid) as? Boolean }.getOrDefault(false) == true) {
+                    removed++
+                }
+            }
+            if (removed > 0) {
+                Log.i(TAG, "Removed $removed task(s) on VirtualDisplay id=$displayId")
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "removeTasksOnDisplay($displayId) failed: ${e.cause?.message ?: e.message}")
         }
     }
 

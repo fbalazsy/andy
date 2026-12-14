@@ -11,7 +11,6 @@
 // Hash file resolution order:
 //   1. PAM module argument `hash_file=<path>` (explicit admin override in `/etc/pam.d/*`)
 //   2. `<pw_dir>/.config/andy/lock.hash` (resolved strictly via `getpwnam_r`)
-//   3. `<pw_dir>/.config/omarchy/lock.hash` (profile-compatible fallback via `getpwnam_r`)
 // Environment variables (`HOME`, `ANDY_LOCK_HASH_FILE`) are never trusted.
 // Format: `sha256$<rounds>$<salt_hex>$<digest_hex>` (100,000-round salted SHA-256, constant-time
 // compare). Fails closed (`PAM_AUTH_ERR`) on any `stat`/`fopen` error other than `ENOENT`;
@@ -351,15 +350,13 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t* pamh, int flags, int argc, cons
     }
 
     char cand_andy[512];
-    char cand_fallback[512];
     int n1 = snprintf(cand_andy, sizeof(cand_andy), "%s/.config/andy/lock.hash", home_dir);
-    int n2 = snprintf(cand_fallback, sizeof(cand_fallback), "%s/.config/omarchy/lock.hash", home_dir);
-    if (n1 <= 0 || (size_t)n1 >= sizeof(cand_andy) || n2 <= 0 || (size_t)n2 >= sizeof(cand_fallback)) {
+    if (n1 <= 0 || (size_t)n1 >= sizeof(cand_andy)) {
         return PAM_AUTH_ERR;
     }
 
-    const char* paths[2] = { cand_andy, cand_fallback };
-    return verify_lock_candidates(paths, 2, authtok) ? PAM_SUCCESS : PAM_AUTH_ERR;
+    const char* paths[1] = { cand_andy };
+    return verify_lock_candidates(paths, 1, authtok) ? PAM_SUCCESS : PAM_AUTH_ERR;
 }
 
 PAM_EXTERN int pam_sm_setcred(pam_handle_t* pamh, int flags, int argc, const char** argv) {

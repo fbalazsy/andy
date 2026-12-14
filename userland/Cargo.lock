@@ -43,7 +43,6 @@ dependencies = [
  "andy-display",
  "andy-kernel",
  "andy-ota",
- "andy-share",
  "andy-snap",
  "andy-tee",
  "andyd",
@@ -93,20 +92,6 @@ dependencies = [
  "p256",
  "rand",
  "rayon",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "andy-share"
-version = "0.5.0"
-dependencies = [
- "andy-varlink",
- "base64",
- "hex",
  "serde",
  "serde_json",
  "sha2",

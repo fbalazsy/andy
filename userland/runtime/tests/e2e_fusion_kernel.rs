@@ -394,17 +394,10 @@ fn live_kernel_power_sealed_memfd_copy_file_range_so_peercred_and_ricing_agnosti
     let cred = get_unix_peer_cred(s1.as_raw_fd()).expect("live SO_PEERCRED");
     assert_eq!(cred.pid, std::process::id() as i32);
 
-    // 4. Ricing-agnostic ThemeTokens (TOML palette adapter + XDG Portal adapter)
-    let palette_toml = r##"
-        background = "#1a1b26"
-        foreground = "#c0caf5"
-        accent = "#7aa2f7"
-        color1 = "#f7768e"
-        color2 = "#9ece6a"
-    "##;
-    let t_om = ThemeTokens::from_omarchy_colors_toml("tokyo-night", palette_toml);
-    assert_eq!(t_om.mode, ColorMode::Dark);
-    assert_eq!(t_om.accent, "#7aa2f7");
+    // 4. Ricing-agnostic ThemeTokens (default neutral + XDG Portal adapter)
+    let t_def = ThemeTokens::default();
+    assert_eq!(t_def.mode, ColorMode::Dark);
+    assert_eq!(t_def.profile_name, "andy-neutral");
 
     let t_xdg = ThemeTokens::from_xdg_portal(2, Some((0.2, 0.5, 0.9)));
     assert_eq!(t_xdg.mode, ColorMode::Light);

@@ -8,7 +8,6 @@
 
 mod orient;
 
-use andy_share::router::{classify_uri, RouteDecision, RouterConfig};
 use andy_bringup::doctor::run_bringup_doctor;
 use andy_bringup::dsu::prepare_dsu_dualboot_package;
 use andy_bringup::session::{
@@ -77,7 +76,6 @@ fn main() -> ExitCode {
             println!("{}", serde_json::to_string_pretty(&caps).unwrap());
             ExitCode::SUCCESS
         }
-        "andy-share" | "open" => run_open_applet(&rest),
         "andy-display" | "display" | "guard" => {
             let Some(pkg) = rest.first() else {
                 eprintln!("Usage: andy guard <android.package.name>");
@@ -650,50 +648,6 @@ fn run_dbus_watch_exec(rest: &[String]) -> ExitCode {
         }
         ExitCode::SUCCESS
     })
-}
-
-fn run_open_applet(rest: &[String]) -> ExitCode {
-    let Some(uri) = rest.first() else {
-        eprintln!("Usage: andy open <URI> [--dispatch]");
-        return ExitCode::from(2);
-    };
-    let dispatch = rest.iter().any(|a| a == "--dispatch");
-    match classify_uri(uri, &RouterConfig::default()) {
-        Ok(dec) => {
-            if dispatch {
-                let is_android = matches!(&dec, RouteDecision::AndroidIntent { .. });
-                if is_android {
-                    let sock_path = resolve_framework_socket();
-                    let params = serde_json::json!({
-                        "uri": uri,
-                    });
-                    match varlink_call(&sock_path, "org.andy.Apps.OpenUri", params) {
-                        Ok(reply) => {
-                            if let Some(resolved_pkg) = reply
-                                .get("package")
-                                .and_then(|v| v.as_str())
-                                .filter(|s| !s.is_empty())
-                            {
-                                // Spawn or focus the Android app's VirtualDisplay window so the
-                                // queued ACTION_VIEW intent opens visibly in the Linux session.
-                                let _ = run_cli_applet("launch", &[resolved_pkg.to_string()]);
-                            }
-                        }
-                        Err(e) => {
-                            eprintln!("andy-share: intent dispatch failed: {e}");
-                            return ExitCode::FAILURE;
-                        }
-                    }
-                }
-            }
-            println!("{}", serde_json::to_string_pretty(&dec).unwrap());
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("andy-share: {e}");
-            ExitCode::from(2)
-        }
-    }
 }
 
 fn run_dsu_applet(rest: &[String]) -> ExitCode {
@@ -1958,104 +1912,6 @@ fn run_nmcli_applet(rest: &[String]) -> ExitCode {
     }
 }
 
-fn find_desktop_for_mime(mime: &str) -> Option<(String, PathBuf)> {
-    // 1. Respect user/DE default via xdg-mime when available
-    if let Ok(out) = std::process::Command::new("xdg-mime")
-        .args(["query", "default", mime])
-        .output()
-    {
-        if out.status.success() {
-            let desktop = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if desktop.ends_with(".desktop") {
-                for dir in [
-                    std::env::var("HOME")
-                        .ok()
-                        .map(|h| PathBuf::from(h).join(".local/share/applications")),
-                    Some(PathBuf::from("/usr/local/share/applications")),
-                    Some(PathBuf::from("/usr/share/applications")),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    let p = dir.join(&desktop);
-                    if p.is_file() {
-                        let id = desktop.trim_end_matches(".desktop").to_string();
-                        return Some((id, p));
-                    }
-                }
-            }
-        }
-    }
-    // 2. Scan standard XDG desktop directories for a native Linux app advertising this MimeType
-    //    (ignoring synthetic andy-android-* wrappers so calls/SMS stay on native Linux clients).
-    for dir in [
-        PathBuf::from("/usr/share/applications"),
-        PathBuf::from("/usr/local/share/applications"),
-    ] {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        paths.sort();
-        for path in paths {
-            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if !fname.ends_with(".desktop") || fname.starts_with("andy-android-") {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let matches_mime = text.lines().any(|line| {
-                line.strip_prefix("MimeType=")
-                    .map(|vals| vals.split(';').any(|m| m.trim() == mime))
-                    .unwrap_or(false)
-            });
-            if matches_mime {
-                let id = fname.trim_end_matches(".desktop").to_string();
-                return Some((id, path));
-            }
-        }
-    }
-    None
-}
-
-fn launch_xdg_mime_app(mime: &str) -> bool {
-    let Some((desktop_id, desktop_path)) = find_desktop_for_mime(mime) else {
-        return false;
-    };
-    if let Ok(launcher) = std::env::var("ANDY_APP_LAUNCHER") {
-        if !launcher.is_empty() && std::path::Path::new(&launcher).is_file() {
-            return std::process::Command::new(&launcher)
-                .args(["app", &desktop_id])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .is_ok();
-        }
-    }
-    if std::process::Command::new("gio")
-        .arg("launch")
-        .arg(&desktop_path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .is_ok()
-    {
-        return true;
-    }
-    std::process::Command::new("gtk-launch")
-        .arg(&desktop_id)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .is_ok()
-}
-
 fn run_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
     let (sock_path, args) = parse_socket_flag(rest);
 
@@ -2067,69 +1923,10 @@ fn run_cli_applet(cmd: &str, rest: &[String]) -> ExitCode {
                 "org.andy.Notifications.Dismiss",
                 serde_json::json!({ "key": args[1] }),
             ),
-            Some("open") if args.len() >= 2 => {
-                // Route headless Android telephony/SMS backend notifications (e.g. Missed calls from
-                // `com.android.server.telecom`) to the Linux desktop's standard Freedesktop XDG
-                // `x-scheme-handler/tel` or `x-scheme-handler/sms` application (WM/DE-agnostic),
-                // then dismiss the Android backend notification.
-                let target_pkg = args.get(2).map(String::as_str).unwrap_or("");
-                let native_scheme = match target_pkg {
-                    "com.android.server.telecom" | "com.android.phone" | "com.android.dialer" => {
-                        Some("x-scheme-handler/tel")
-                    }
-                    "com.android.messaging" | "com.android.mms" => Some("x-scheme-handler/sms"),
-                    _ => None,
-                };
-                if let Some(mime) = native_scheme {
-                    if launch_xdg_mime_app(mime) {
-                        (
-                            "org.andy.Notifications.Dismiss",
-                            serde_json::json!({ "key": args[1] }),
-                        )
-                    } else {
-                        (
-                            "org.andy.Notifications.Activate",
-                            serde_json::json!({ "key": args[1] }),
-                        )
-                    }
-                } else {
-                    // Ensure the target Android app's embedded Wayland window is open & focused first
-                    // so Android's PendingIntent contentIntent lands directly inside the Linux desktop.
-                    // Route Android system notifications (`android` / `com.android.systemui`) to
-                    // `com.android.settings` inside an embedded VirtualDisplay.
-                    let effective_pkg = match target_pkg {
-                        "android" | "com.android.systemui" => "com.android.settings",
-                        other => other,
-                    };
-                    if !effective_pkg.is_empty() {
-                        let desktop_id = format!("andy-android-{effective_pkg}");
-                        let custom_launcher = std::env::var("ANDY_APP_LAUNCHER")
-                            .ok()
-                            .filter(|p| !p.is_empty() && std::path::Path::new(p).is_file());
-                        if let Some(launcher) = custom_launcher {
-                            let _ = std::process::Command::new(&launcher)
-                                .args(["app", &desktop_id])
-                                .stdin(std::process::Stdio::null())
-                                .stdout(std::process::Stdio::null())
-                                .stderr(std::process::Stdio::null())
-                                .spawn();
-                        } else if std::path::Path::new("/usr/local/bin/andy-app-window").is_file() {
-                            let _ = std::process::Command::new("/usr/local/bin/andy-app-window")
-                                .arg(effective_pkg)
-                                .stdin(std::process::Stdio::null())
-                                .stdout(std::process::Stdio::null())
-                                .stderr(std::process::Stdio::null())
-                                .spawn();
-                        }
-                        // `org.andy.Notifications.Activate` waits event-driven on `VirtualWindowManager`
-                        // for the newly spawned window to register its VirtualDisplay (zero polling).
-                    }
-                    (
-                        "org.andy.Notifications.Activate",
-                        serde_json::json!({ "key": args[1] }),
-                    )
-                }
-            }
+            Some("open") if args.len() >= 2 => (
+                "org.andy.Notifications.Activate",
+                serde_json::json!({ "key": args[1] }),
+            ),
             Some("action") if args.len() >= 3 => (
                 "org.andy.Notifications.InvokeAction",
                 serde_json::json!({ "key": args[1], "action": args[2] }),
@@ -2271,7 +2068,7 @@ fn print_applets() {
         env!("CARGO_PKG_VERSION")
     );
     println!(
-        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, sudo, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, call, introspect, status, interfaces (tools), notifications, launch, clipboard, tether, modem, airplane, hardware, biometric, session, dsu, doctor, probe, open, guard, theme, snapshot (andy-snapshot), ota (andy-ota), auth (andy-auth, andy-tee)"
+        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, sudo, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, call, introspect, status, interfaces (tools), notifications, launch, clipboard, tether, modem, airplane, hardware, biometric, session, dsu, doctor, probe, guard, theme, snapshot (andy-snapshot), ota (andy-ota), auth (andy-auth, andy-tee)"
     );
 }
 

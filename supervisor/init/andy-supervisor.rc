@@ -40,9 +40,6 @@ on post-fs-data
     write /dev/cpuctl/andy-gui/cpu.uclamp.min 0.00
     write /dev/cpuctl/andy-gui/cpu.uclamp.latency_sensitive 0
 
-on property:sys.boot_completed=1
-    exec - system system -- /system/bin/cmd statusbar send-disable-flag statusbar-expansion notification-peek system-icons clock notification-icons
-
 on property:sys.boot_completed=1 && property:ro.andy.adb_default=0
     exec - system system -- /system/bin/cmd settings put global adb_enabled 0
 
@@ -50,7 +47,10 @@ on property:sys.boot_completed=1 && property:ro.andy.adb_default=0
 # Android init does not support `!=` in `on property:` triggers; fire `andy-provision` for
 # unset or older `persist.andy.init_ver` values so upgrades apply automatically once.
 on property:sys.boot_completed=1 && property:persist.andy.init_ver=
-    exec - system system -- /system/bin/cmd lock_settings set-disabled true
+    # Claim default Dialer/SMS roles on first boot only so user choices survive upgrades.
+    exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.DIALER org.andy.framework 1
+    exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.SMS org.andy.framework 1
+    exec - system system -- /system/bin/cmd telecom set-default-dialer org.andy.framework
     trigger andy-provision
 
 on property:sys.boot_completed=1 && property:persist.andy.init_ver=1
@@ -66,6 +66,9 @@ on property:sys.boot_completed=1 && property:persist.andy.init_ver=4
     trigger andy-provision
 
 on property:sys.boot_completed=1 && property:persist.andy.init_ver=5
+    trigger andy-provision
+
+on property:sys.boot_completed=1 && property:persist.andy.init_ver=6
     trigger andy-provision
 
 on andy-provision
@@ -97,17 +100,12 @@ on andy-provision
     exec - system system -- /system/bin/cmd appops set org.andy.framework BLUETOOTH_CONNECT allow
     exec - system system -- /system/bin/cmd appops set org.andy.framework BLUETOOTH_SCAN allow
     exec - system system -- /system/bin/cmd appops set org.andy.framework NEARBY_WIFI_DEVICES allow
-    # Bind headless Dialer, SMS, NotificationListener, and VirtualDevice roles.
-    exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.DIALER org.andy.framework 1
-    exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.SMS org.andy.framework 1
-    exec - system system -- /system/bin/cmd telecom set-default-dialer org.andy.framework
+    # Bind headless NotificationListener and VirtualDevice roles.
     exec - system system -- /system/bin/cmd notification allow_listener org.andy.framework/org.andy.framework.service.AndyNotificationListenerService
     exec - system system -- /system/bin/cmd role add-role-holder --user 0 android.app.role.COMPANION_DEVICE_APP_STREAMING org.andy.framework 1
     exec - system system -- /system/bin/cmd companiondevice associate 0 org.andy.framework 02:00:00:41:4e:44 android.app.role.COMPANION_DEVICE_APP_STREAMING
     exec - system system -- /system/bin/cmd companiondevice associate 0 org.andy.framework 02:00:00:41:4e:44
-    # Keep vanilla Android IME, browser, pickers, camera, gallery, print, and Settings search enabled
-    # so Android apps running in VirtualDisplays have 100% stock Android intents (andyd hides stock
-    # duplicates from the Linux launcher).
+    # Re-enable vanilla Android runtime/intent packages so existing devices recover cleanly on upgrade.
     exec - system system -- /system/bin/cmd package enable com.android.inputmethod.latin
     exec - system system -- /system/bin/cmd package enable org.chromium.webview_shell
     exec - system system -- /system/bin/cmd package enable com.android.settings.intelligence
@@ -120,60 +118,41 @@ on andy-provision
     exec - system system -- /system/bin/cmd package enable com.android.camera2
     exec - system system -- /system/bin/cmd package enable com.android.printspooler
     exec - system system -- /system/bin/cmd package enable com.android.printservice.recommendation
+    exec - system system -- /system/bin/cmd package enable com.android.bips
     exec - system system -- /system/bin/cmd package enable com.android.bookmarkprovider
     exec - system system -- /system/bin/cmd package enable com.android.deskclock
     exec - system system -- /system/bin/cmd package enable com.android.music
     exec - system system -- /system/bin/cmd package enable com.android.musicfx
+    exec - system system -- /system/bin/cmd package enable com.android.storagemanager
+    exec - system system -- /system/bin/cmd package enable com.android.managedprovisioning
+    exec - system system -- /system/bin/cmd package enable com.android.privatespace
+    exec - system system -- /system/bin/cmd package enable com.android.backupconfirm
+    exec - system system -- /system/bin/cmd package enable com.android.localtransport
+    exec - system system -- /system/bin/cmd package enable com.android.sharedstoragebackup
+    exec - system system -- /system/bin/cmd package enable com.android.calllogbackup
+    exec - system system -- /system/bin/cmd package enable com.android.wallpaperbackup
+    exec - system system -- /system/bin/cmd package enable com.android.wallpapercropper
+    exec - system system -- /system/bin/cmd package enable com.android.systemui.accessibility.accessibilitymenu
+    exec - system system -- /system/bin/cmd package enable com.android.dynsystem
+    exec - system system -- /system/bin/cmd package enable com.android.devicediagnostics
+    exec - system system -- /system/bin/cmd package enable com.android.DeviceAsWebcam
+    exec - system system -- /system/bin/cmd package enable com.android.bluetoothmidiservice
+    exec - system system -- /system/bin/cmd package enable com.android.dialer
+    exec - system system -- /system/bin/cmd package enable com.android.messaging
     exec - system system -- /system/bin/cmd input_method ime enable com.android.inputmethod.latin/.LatinIME
     exec - system system -- /system/bin/cmd settings put secure show_ime_with_hard_keyboard 1
-    # Disable duplicate stock AOSP telephony/screensaver/wallpaper bloat superseded by the Linux host.
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dialer
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.messaging
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dreams.basic
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dreams.phototable
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.egg
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bips
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.adservices.api
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.federatedcompute.services
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.wallpaperbackup
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.wallpapercropper
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.wallpaper.livepicker
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.backupconfirm
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.localtransport
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.sharedstoragebackup
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.calllogbackup
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.managedprovisioning
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.dynsystem
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.devicediagnostics
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.DeviceAsWebcam
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.bluetoothmidiservice
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.systemui.accessibility.accessibilitymenu
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.storagemanager
-    exec - system system -- /system/bin/cmd package disable-user --user 0 com.android.privatespace
     exec - system system -- /system/bin/cmd settings put global settings_enable_monitor_phantom_procs false
-    exec - system system -- /system/bin/cmd settings put global heads_up_notifications_enabled 0
-    exec - system system -- /system/bin/cmd settings put system screen_off_timeout 60000
-    exec - system system -- /system/bin/cmd settings put system accelerometer_rotation 0
-    exec - system system -- /system/bin/cmd settings delete global policy_control
-    exec - system system -- /system/bin/cmd settings put secure enabled_accessibility_services ""
     # Enable native cgroup v2 Cached Apps Freezer + App Standby for zero-wakeup background Android apps.
     exec - system system -- /system/bin/cmd settings put global cached_apps_freezer enabled
     exec - system system -- /system/bin/cmd device_config put activity_manager_native_boot use_freezer true
     exec - system system -- /system/bin/cmd device_config put activity_manager_native_boot freeze_debounce_timeout 10000
     exec - system system -- /system/bin/cmd settings put global adaptive_battery_management_enabled 1
     exec - system system -- /system/bin/cmd settings put global app_standby_enabled 1
-    # Disable unused background radio scans, hidden Android AOD/Doze, and continuous FaceDown accelerometer.
-    exec - system system -- /system/bin/cmd settings put global wifi_scan_always_enabled 0
-    exec - system system -- /system/bin/cmd settings put global ble_scan_always_enabled 0
-    exec - system system -- /system/bin/cmd settings put secure doze_enabled 0
-    exec - system system -- /system/bin/cmd settings put secure doze_always_on 0
-    exec - system system -- /system/bin/cmd settings put secure doze_pulse_on_pick_up 0
-    exec - system system -- /system/bin/cmd settings put secure doze_pulse_on_double_tap 0
     exec - system system -- /system/bin/cmd device_config put attention_manager_service enable_flip_to_screen_off false
     # AOT-compile core substrate APKs to native ARM64 machine code (`speed`) for zero JIT warmup.
     exec - system system -- /system/bin/cmd package compile -m speed -f org.andy.surface
     exec - system system -- /system/bin/cmd package compile -m speed -f org.andy.framework
-    setprop persist.andy.init_ver 6
+    setprop persist.andy.init_ver 7
 
 service andy-supervisor /system_ext/bin/andy-supervisor \
         --rootfs /data/andy/arch \

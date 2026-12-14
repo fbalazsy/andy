@@ -107,21 +107,6 @@ impl ThemeInterface {
         serde_json::to_string(t).unwrap_or_else(|_| "{}".into())
     }
 
-    async fn apply_omarchy_colors_toml(
-        &self,
-        profile_name: String,
-        toml_text: String,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> String {
-        let tokens = ThemeTokens::from_omarchy_colors_toml(&profile_name, &toml_text);
-        let out = serde_json::to_string(&tokens).unwrap_or_else(|_| "{}".into());
-        self.state.write().await.theme = tokens;
-        let _ = self.profile_name_changed(&emitter).await;
-        let _ = self.tokens_json_changed(&emitter).await;
-        let _ = Self::theme_changed(&emitter, &profile_name, &out).await;
-        out
-    }
-
     async fn apply_xdg_portal(
         &self,
         color_scheme: u32,
