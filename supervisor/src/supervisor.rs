@@ -173,10 +173,8 @@ impl Supervisor {
             }
             self.cgroup.set_screen_off(true, &gui_pids)
         } else {
-            let was_frozen = self.cgroup.is_frozen(&self.cgroup.gui_dir());
             let res = self.cgroup.set_screen_off(false, &gui_pids);
             if res.is_ok()
-                && was_frozen
                 && !self.cfg.dry_run
                 && !gui_pids.is_empty()
                 && self.container_mnt_ns_fd.is_some()

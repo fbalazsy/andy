@@ -206,6 +206,17 @@ class AndyFrameworkService : Service() {
     private var telephonyCallback: TelephonyCallback? = null
     private var telephonyCallbackManager: TelephonyManager? = null
     private var torchCallback: CameraManager.TorchCallback? = null
+    private var defaultDisplayListener: android.hardware.display.DisplayManager.DisplayListener? = null
+    @Volatile
+    private var lastDefaultDisplayAwake: Boolean = true
+
+    private fun handleDefaultDisplayAwake(awake: Boolean) {
+        if (lastDefaultDisplayAwake == awake) return
+        lastDefaultDisplayAwake = awake
+        orientationBridge?.setScreenAwake(awake)
+        sensors.setScreenAwake(awake)
+        VirtualWindowManager.setScreenAwake(awake)
+    }
     @Volatile private var lastDns: Pair<List<String>, List<String>>? = null
 
     @Volatile internal var activeWifiNetwork: Network? = null
@@ -694,16 +705,8 @@ class AndyFrameworkService : Service() {
                 val action = intent?.action ?: return
                 postEvent {
                     when (action) {
-                        Intent.ACTION_SCREEN_OFF -> {
-                            orientationBridge?.setScreenAwake(false)
-                            sensors.setScreenAwake(false)
-                            VirtualWindowManager.setScreenAwake(false)
-                        }
-                        Intent.ACTION_SCREEN_ON -> {
-                            orientationBridge?.setScreenAwake(true)
-                            sensors.setScreenAwake(true)
-                            VirtualWindowManager.setScreenAwake(true)
-                        }
+                        Intent.ACTION_SCREEN_OFF -> handleDefaultDisplayAwake(false)
+                        Intent.ACTION_SCREEN_ON -> handleDefaultDisplayAwake(true)
                         Intent.ACTION_BATTERY_CHANGED -> power.batteryChanged(intent)
                         WifiManager.WIFI_STATE_CHANGED_ACTION,
                         WifiManager.NETWORK_STATE_CHANGED_ACTION,
@@ -761,6 +764,28 @@ class AndyFrameworkService : Service() {
             )) addAction(a)
         }
         runCatching { registerReceiver(sysReceiver, sysFilter, RECEIVER_EXPORTED) }.onSuccess { stateReceiver = sysReceiver }
+
+        // Watch Display 0 power state directly because OWN_DISPLAY_GROUP VirtualDisplays keep
+        // global PowerManager wakefulness Awake and suppress ACTION_SCREEN_OFF/ON broadcasts.
+        runCatching {
+            val dm = getSystemService(android.hardware.display.DisplayManager::class.java) ?: return@runCatching
+            val initState = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.state
+            lastDefaultDisplayAwake = initState == null ||
+                initState == android.view.Display.STATE_ON ||
+                initState == android.view.Display.STATE_ON_SUSPEND
+            val dl = object : android.hardware.display.DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) {}
+                override fun onDisplayRemoved(displayId: Int) {}
+                override fun onDisplayChanged(displayId: Int) {
+                    if (displayId != android.view.Display.DEFAULT_DISPLAY) return
+                    val st = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.state ?: return
+                    val awake = st == android.view.Display.STATE_ON || st == android.view.Display.STATE_ON_SUSPEND
+                    postEvent { handleDefaultDisplayAwake(awake) }
+                }
+            }
+            dm.registerDisplayListener(dl, eventHandler)
+            defaultDisplayListener = dl
+        }.onFailure { Log.w(TAG, "DisplayListener unavailable: ${it.message}") }
 
         val pkgReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -968,6 +993,7 @@ class AndyFrameworkService : Service() {
         wifiNetworkCallback?.let { runCatching { cm?.unregisterNetworkCallback(it) } }
         telephonyCallback?.let { runCatching { telephonyCallbackManager?.unregisterTelephonyCallback(it) } }
         torchCallback?.let { runCatching { getSystemService(CameraManager::class.java)?.unregisterTorchCallback(it) } }
+        defaultDisplayListener?.let { runCatching { getSystemService(android.hardware.display.DisplayManager::class.java)?.unregisterDisplayListener(it) } }
         stateReceiver = null
         packageReceiver = null
         brightnessObserver = null
@@ -978,6 +1004,7 @@ class AndyFrameworkService : Service() {
         telephonyCallback = null
         telephonyCallbackManager = null
         torchCallback = null
+        defaultDisplayListener = null
     }
 }
 

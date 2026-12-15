@@ -16,6 +16,7 @@ import android.os.Message
 import android.os.Messenger
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Build
@@ -27,6 +28,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Choreographer
+import android.view.Display
 import android.view.DisplayCutout
 import android.view.Gravity
 import android.view.KeyEvent
@@ -245,40 +247,66 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     private val touchXs = FloatArray(MAX_BATCH_SAMPLES)
     private val touchYs = FloatArray(MAX_BATCH_SAMPLES)
 
+    private val defaultDisplayOn = AtomicBoolean(true)
+    private var defaultDisplayListener: DisplayManager.DisplayListener? = null
+
+    private fun isDefaultDisplayOn(): Boolean {
+        val dm = getSystemService(DisplayManager::class.java)
+        val state = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.state
+        if (state != null) {
+            return state == Display.STATE_ON || state == Display.STATE_ON_SUSPEND
+        }
+        val pm = getSystemService(PowerManager::class.java)
+        return pm == null || pm.isInteractive
+    }
+
+    /**
+     * Tracks Display 0 power state directly via DisplayManager.DisplayListener as well as
+     * ACTION_SCREEN_OFF/ON. When an embedded VirtualDisplay uses OWN_DISPLAY_GROUP, Android's
+     * global PowerManager wakefulness stays Awake while Display 0 sleeps, suppressing
+     * ACTION_SCREEN_OFF/ON broadcasts and keeping pm.isInteractive true.
+     */
+    private fun handleDefaultDisplayPowerChanged(displayOn: Boolean) {
+        if (!defaultDisplayOn.compareAndSet(!displayOn, displayOn)) {
+            return
+        }
+        if (!displayOn) {
+            val seq = screenStateSeq.incrementAndGet()
+            sendTouchCancel()
+            screenOffLocking.set(true)
+            callSupervisor("SetScreen", JSONObject().put("screenOn", false)) { _, _ ->
+                if (screenStateSeq.get() != seq) return@callSupervisor
+                screenOffLocking.set(false)
+                runOnUiThread {
+                    if (screenStateSeq.get() == seq && !isResumed) {
+                        stopVsync()
+                        if (nativeHandle != 0L) {
+                            nativeSetActive(nativeHandle, false)
+                        }
+                    }
+                }
+            }
+        } else {
+            screenStateSeq.incrementAndGet()
+            screenOffLocking.set(false)
+            sendTouchCancel()
+            dismissAndroidKeyguardIfShowing()
+            setScreen(true)
+            if (isResumed) {
+                if (nativeHandle != 0L) {
+                    nativeSetActive(nativeHandle, true)
+                }
+                setFocus(true)
+                scheduleVsyncIfNeeded()
+            }
+        }
+    }
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    val seq = screenStateSeq.incrementAndGet()
-                    sendTouchCancel()
-                    screenOffLocking.set(true)
-                    callSupervisor("SetScreen", JSONObject().put("screenOn", false)) { _, _ ->
-                        if (screenStateSeq.get() != seq) return@callSupervisor
-                        screenOffLocking.set(false)
-                        runOnUiThread {
-                            if (screenStateSeq.get() == seq && !isResumed) {
-                                stopVsync()
-                                if (nativeHandle != 0L) {
-                                    nativeSetActive(nativeHandle, false)
-                                }
-                            }
-                        }
-                    }
-                }
-                Intent.ACTION_SCREEN_ON -> {
-                    screenStateSeq.incrementAndGet()
-                    screenOffLocking.set(false)
-                    sendTouchCancel()
-                    dismissAndroidKeyguardIfShowing()
-                    setScreen(true)
-                    if (isResumed) {
-                        if (nativeHandle != 0L) {
-                            nativeSetActive(nativeHandle, true)
-                        }
-                        setFocus(true)
-                        scheduleVsyncIfNeeded()
-                    }
-                }
+                Intent.ACTION_SCREEN_OFF -> handleDefaultDisplayPowerChanged(false)
+                Intent.ACTION_SCREEN_ON -> handleDefaultDisplayPowerChanged(true)
             }
         }
     }
@@ -354,6 +382,22 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         }
         registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
 
+        defaultDisplayOn.set(isDefaultDisplayOn())
+        val dm = getSystemService(DisplayManager::class.java)
+        if (dm != null) {
+            val listener = object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) {}
+                override fun onDisplayRemoved(displayId: Int) {}
+                override fun onDisplayChanged(displayId: Int) {
+                    if (displayId == Display.DEFAULT_DISPLAY) {
+                        handleDefaultDisplayPowerChanged(isDefaultDisplayOn())
+                    }
+                }
+            }
+            dm.registerDisplayListener(listener, mainHandler)
+            defaultDisplayListener = listener
+        }
+
         nativeHandle = nativeCreate(
             WAYLAND_SOCKET_PATH,
             physWidth,
@@ -400,8 +444,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     override fun onPause() {
         isResumed = false
         sendTouchCancel()
-        val pm = getSystemService(PowerManager::class.java)
-        val turningScreenOff = pm != null && !pm.isInteractive
+        val turningScreenOff = !isDefaultDisplayOn()
         if (turningScreenOff) {
             // Keep VSYNC briefly alive while ACTION_SCREEN_OFF lets the session shell commit its
             // ext-session-lock-v1 lockscreen frame before cgroup freeze.
@@ -429,6 +472,10 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         setAndroidStatusBarDisabled(false)
         stopVsync()
         closeAdpfSession()
+        defaultDisplayListener?.let { listener ->
+            runCatching { getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(listener) }
+        }
+        defaultDisplayListener = null
         try {
             unregisterReceiver(screenReceiver)
         } catch (_: IllegalArgumentException) {
