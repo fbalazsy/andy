@@ -338,6 +338,7 @@ class AndyFrameworkService : Service() {
         // Run one-time/idempotent Android provisioning off the main thread (never blocks socket bind).
         executor.execute {
             allowPhantomProcesses()
+            disableDoubleTapPowerCamera()
             allowSessionNetworking()
             grantRuntimePermissions()
             enableNotificationListener()
@@ -426,6 +427,23 @@ class AndyFrameworkService : Service() {
                 .getMethod("setProperty", String::class.java, String::class.java, String::class.java, Boolean::class.javaPrimitiveType)
                 .invoke(null, "activity_manager", "max_phantom_processes", Int.MAX_VALUE.toString(), false)
         }.onFailure { Log.w(TAG, "max_phantom_processes: ${it.message}") }
+    }
+
+    /**
+     * Disables Android's double-tap-power camera shortcut (`SecureCameraActivity`) so rapid
+     * power presses while waking the Linux session never spawn an invisible Android camera
+     * activity behind `SurfaceActivity` or onto an embedded VirtualDisplay.
+     */
+    private fun disableDoubleTapPowerCamera() {
+        for ((key, value) in listOf(
+            "camera_double_tap_power_gesture_disabled" to "1",
+            "double_tap_power_button_gesture_enabled" to "0",
+            "double_tap_power_button_gesture" to "0",
+        )) {
+            runCatching {
+                Settings.Secure.putString(contentResolver, key, value)
+            }.onFailure { Log.w(TAG, "Settings.Secure.$key: ${it.message}") }
+        }
     }
 
     /**

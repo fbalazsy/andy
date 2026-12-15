@@ -924,6 +924,11 @@ object VirtualWindowManager {
             val opts = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
             val launched = launchOnDisplay(launchIntent, opts)
             Log.i(TAG, "Launched $pkg onto VirtualDisplay id=$displayId ok=$launched")
+            housekeepingExecutor.schedule(
+                { if (alive.get()) focusTaskOnDisplay(context, pkg, displayId) },
+                120L,
+                TimeUnit.MILLISECONDS,
+            )
 
             // Guard multi-Activity splash -> main transitions: ensure tasks belonging to `pkg`
             // never escape onto Display 0 (keeping Linux desktop 100% focused on Display 0).
@@ -1050,7 +1055,13 @@ object VirtualWindowManager {
                     }
                     KIND_TOUCH -> {
                         if (a == TOUCH_DOWN) {
+                            val focusChanged = (lastFocusedPackage != pkg)
                             lastFocusedPackage = pkg
+                            if (focusChanged) {
+                                housekeepingExecutor.execute {
+                                    if (alive.get()) focusTaskOnDisplay(context, pkg, displayId)
+                                }
+                            }
                         }
                         if (a == TOUCH_DOWN || a == TOUCH_MOVE) {
                             boostInteraction(pm, 250)
@@ -1156,6 +1167,9 @@ object VirtualWindowManager {
                         val visible = (a != 0)
                         if (visible) {
                             lastFocusedPackage = pkg
+                            housekeepingExecutor.execute {
+                                if (alive.get()) focusTaskOnDisplay(context, pkg, displayId)
+                            }
                         }
                         handler.post {
                             if (!alive.get()) return@post
@@ -1313,6 +1327,7 @@ object VirtualWindowManager {
      * focused Android VirtualDisplay, and keep `AndySurface` on Display 0.
      */
     internal fun reparentEscapedDisplay0Task(context: Context, taskId: Int, topPkg: String) {
+        if (!screenAwake) return
         if (taskId <= 0 || topPkg.isEmpty() || topPkg in DISPLAY0_ALLOWED_PACKAGES) return
         if (activePackages.isEmpty()) return
         val targetDisplayId = activePackages[topPkg]

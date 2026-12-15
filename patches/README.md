@@ -11,6 +11,11 @@ kernels:
   for the local platform-signed `org.andy.framework` `VirtualDevice` (while
   keeping external virtual devices insecure) and suppresses the remote
   app-streaming authentication toast in `VirtualDeviceManagerService`.
+- `aosp/frameworks-base-local-virtualdisplay-ime-focus.patch` — allows trusted
+  secondary displays configured with `DISPLAY_IME_POLICY_LOCAL` to validate IME
+  focus against their own `DisplayContent` when `Display.DEFAULT_DISPLAY` holds
+  top focus (preventing `INVALID_DISPLAY_ID` cancellations during embedded app
+  activity transitions and soft-input requests).
 - `aquamarine/0001-dmabuf-heap-allocator-kgsl.patch` — adds a
   `/dev/dma_heap/system` (`CDMABufHeapAllocator`) backend to Aquamarine so
   Wayland compositors such as Hyprland allocate zero-copy `zwp_linux_dmabuf_v1`

@@ -415,8 +415,9 @@ impl ProjectionHandle {
                 continue;
             }
             // Ongoing Android notifications (foreground services, downloads, media transport)
-            // stay available in org.andy.Notifications without popping overlay toasts over apps.
-            if item.ongoing {
+            // and empty group-summary placeholders (no title and no body) stay available in
+            // org.andy.Notifications without popping blank toasts or ghost unread badges.
+            if item.ongoing || (item.title.trim().is_empty() && item.body.trim().is_empty()) {
                 fwd.insert(item.key, 0);
                 continue;
             }

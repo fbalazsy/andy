@@ -1,0 +1,65 @@
+From: andy <andy@localhost>
+Subject: [PATCH] WindowManagerService: allow local-IME trusted secondary displays to pass IME client focus check
+
+When a fullscreen Wayland compositor host runs on Display.DEFAULT_DISPLAY,
+every physical touchscreen interaction initially focuses Display 0 before
+being forwarded into an embedded trusted VirtualDisplay configured with
+DISPLAY_IME_POLICY_LOCAL. During activity transitions or soft-input requests
+on that secondary display, WindowManagerService.hasInputMethodClientFocus()
+previously compared against mRoot.getTopFocusedDisplayContent() (Display 0)
+and returned INVALID_DISPLAY_ID, leaving DisplayContent.mImeInputTarget and
+mImeControlTarget null and cancelling InsetsController.show(ime()).
+
+Allow trusted secondary displays with DISPLAY_IME_POLICY_LOCAL to validate
+IME focus against their own DisplayContent when top focus sits on
+Display.DEFAULT_DISPLAY, preserving uid access and window focus checks.
+
+---
+ .../android/server/wm/WindowManagerService.java   | 19 +++++++++++++++----
+ 1 file changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/services/core/java/com/android/server/wm/WindowManagerService.java b/services/core/java/com/android/server/wm/WindowManagerService.java
+index 65a4a62be..3982fdc3a 100644
+--- a/services/core/java/com/android/server/wm/WindowManagerService.java
++++ b/services/core/java/com/android/server/wm/WindowManagerService.java
+@@ -8632,16 +8632,27 @@ public class WindowManagerService extends IWindowManager.Stub
+                 if (target == null) {
+                     return ImeClientFocusResult.NOT_IME_TARGET_WINDOW;
+                 }
+-                final int tokenDisplayId = target.getDisplayContent().getDisplayId();
++                final DisplayContent targetDisplayContent = target.getDisplayContent();
++                final int tokenDisplayId = targetDisplayContent.getDisplayId();
+                 if (tokenDisplayId != displayId) {
+                     Slog.e(TAG, "isInputMethodClientFocus: display ID mismatch."
+                             + " from client: " + displayId
+                             + " from window: " + tokenDisplayId);
+                     return ImeClientFocusResult.DISPLAY_ID_MISMATCH;
+                 }
+-                if (displayContent == null
+-                        || displayContent.getDisplayId() != displayId
+-                        || !displayContent.hasAccess(uid)) {
++                final boolean localImeSecondary =
++                        tokenDisplayId != Display.DEFAULT_DISPLAY
++                                && targetDisplayContent.isTrusted()
++                                && targetDisplayContent.getImePolicy()
++                                        == WindowManager.DISPLAY_IME_POLICY_LOCAL
++                                && (displayContent == null
++                                        || displayContent.getDisplayId()
++                                                == Display.DEFAULT_DISPLAY);
++                final DisplayContent effectiveDisplayContent =
++                        localImeSecondary ? targetDisplayContent : displayContent;
++                if (effectiveDisplayContent == null
++                        || effectiveDisplayContent.getDisplayId() != displayId
++                        || !effectiveDisplayContent.hasAccess(uid)) {
+                     return ImeClientFocusResult.INVALID_DISPLAY_ID;
+                 }
+ 
+@@ -8656,7 +8667,7 @@ public class WindowManagerService extends IWindowManager.Stub
+                 // press home.  Sometimes the IME won't go down.)
+                 // Would be nice to fix this more correctly, but it's
+                 // way at the end of a release, and this should be good enough.
+-                final WindowState currentFocus = displayContent.mCurrentFocus;
++                final WindowState currentFocus = effectiveDisplayContent.mCurrentFocus;
+                 if (currentFocus != null && currentFocus.mSession.mUid == uid
+                         && currentFocus.mSession.mPid == pid) {
+                     return currentFocus.canBeImeLayeringTarget()
