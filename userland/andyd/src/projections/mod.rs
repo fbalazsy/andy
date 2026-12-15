@@ -35,8 +35,19 @@ use std::time::{Duration, Instant};
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 use zbus::fdo::ObjectManager;
+use zbus::message::Type as MessageType;
 use zbus::zvariant::OwnedObjectPath;
-use zbus::Connection;
+use zbus::{Connection, MatchRule, MessageStream};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ForwardedNotif {
+    nid: u32,
+    app: String,
+    title: String,
+    body: String,
+    posted_usec: i64,
+    action_ids: Vec<String>,
+}
 
 pub struct ProjectionHandle {
     pub connection: Connection,
@@ -46,7 +57,8 @@ pub struct ProjectionHandle {
     registered_bt_paths: Mutex<HashSet<String>>,
     registered_ap_count: Mutex<usize>,
     registered_settings_count: Mutex<usize>,
-    forwarded_android_notifs: Mutex<HashMap<String, u32>>,
+    forwarded_android_notifs: Mutex<HashMap<String, ForwardedNotif>>,
+    applications_dir: Mutex<Option<PathBuf>>,
     seeded_initial_notifs: AtomicBool,
 }
 
@@ -151,6 +163,7 @@ impl ProjectionHandle {
             registered_ap_count: Mutex::new(init_ap_len),
             registered_settings_count: Mutex::new(0),
             forwarded_android_notifs: Mutex::new(HashMap::new()),
+            applications_dir: Mutex::new(None),
             seeded_initial_notifs: AtomicBool::new(false),
         };
         handle.sync_bluetooth_devices().await;
@@ -389,20 +402,31 @@ impl ProjectionHandle {
             Ok(p) => p,
             Err(_) => return,
         };
+        let apps_dir = self.applications_dir.lock().await.clone();
         let mut fwd = self.forwarded_android_notifs.lock().await;
         // Seed already-existing notifications on initial daemon startup so old Android
-        // notifications remain visible in the notification shade without flooding the
-        // active screen with stacked popup toasts on boot/reconnect.
+        // notifications do not flood the screen with stacked popup toasts on boot/reconnect,
+        // while keeping their fingerprint so subsequent in-place updates still notify.
         if !self.seeded_initial_notifs.swap(true, Ordering::AcqRel) {
             for item in &items {
-                fwd.insert(item.key.clone(), 0);
+                fwd.insert(
+                    item.key.clone(),
+                    ForwardedNotif {
+                        nid: 0,
+                        app: item.app.clone(),
+                        title: item.title.clone(),
+                        body: item.body.clone(),
+                        posted_usec: item.posted_usec,
+                        action_ids: item.actions.iter().map(|a| a.key.clone()).collect(),
+                    },
+                );
             }
             return;
         }
         let stale: Vec<(String, u32)> = fwd
             .iter()
             .filter(|(k, _)| !active_keys.contains(*k))
-            .map(|(k, &v)| (k.clone(), v))
+            .map(|(k, v)| (k.clone(), v.nid))
             .collect();
         for (k, id) in stale {
             if id != 0 {
@@ -411,23 +435,70 @@ impl ProjectionHandle {
             fwd.remove(&k);
         }
         for item in items {
-            if fwd.contains_key(&item.key) || item.app.starts_with(SESSION_APP) {
+            if item.app.starts_with(SESSION_APP) {
                 continue;
             }
+            let action_ids: Vec<String> = item.actions.iter().map(|a| a.key.clone()).collect();
             // Ongoing Android notifications (foreground services, downloads, media transport)
             // and empty group-summary placeholders (no title and no body) stay available in
             // org.andy.Notifications without popping blank toasts or ghost unread badges.
             if item.ongoing || (item.title.trim().is_empty() && item.body.trim().is_empty()) {
-                fwd.insert(item.key, 0);
+                fwd.insert(
+                    item.key.clone(),
+                    ForwardedNotif {
+                        nid: 0,
+                        app: item.app,
+                        title: item.title,
+                        body: item.body,
+                        posted_usec: item.posted_usec,
+                        action_ids,
+                    },
+                );
                 continue;
             }
+            let replaces_id = match fwd.get(&item.key) {
+                Some(prev)
+                    if prev.title == item.title
+                        && prev.body == item.body
+                        && prev.posted_usec == item.posted_usec
+                        && prev.action_ids == action_ids =>
+                {
+                    continue;
+                }
+                Some(prev) => prev.nid,
+                None => 0u32,
+            };
             let app_name = if item.app_name.is_empty() {
                 item.app.clone()
             } else {
                 item.app_name.clone()
             };
-            let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
-            let actions: Vec<&str> = Vec::new();
+            let app_icon = resolve_notification_icon(apps_dir.as_deref(), &item.app);
+            let mut actions: Vec<String> = vec!["default".to_string(), "Open".to_string()];
+            for act in &item.actions {
+                let id = act.key.trim();
+                let label = act.label.trim();
+                if !id.is_empty() && !label.is_empty() && id != "default" {
+                    actions.push(id.to_string());
+                    actions.push(label.to_string());
+                }
+            }
+            let action_refs: Vec<&str> = actions.iter().map(String::as_str).collect();
+            let urgency_byte: u8 = match item.urgency {
+                vnotif::NotificationUrgency::Low => 0,
+                vnotif::NotificationUrgency::Normal => 1,
+                vnotif::NotificationUrgency::Critical => 2,
+            };
+            let mut hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+            hints.insert("urgency", zbus::zvariant::Value::U8(urgency_byte));
+            let desktop_entry = if is_valid_package_name(&item.app) {
+                Some(format!("{MANAGED_PREFIX}{}", item.app))
+            } else {
+                None
+            };
+            if let Some(ref de) = desktop_entry {
+                hints.insert("desktop-entry", zbus::zvariant::Value::from(de.as_str()));
+            }
             let expire_ms: i32 = match item.urgency {
                 vnotif::NotificationUrgency::Critical => 0,
                 _ => 5000,
@@ -437,18 +508,91 @@ impl ProjectionHandle {
                     "Notify",
                     &(
                         app_name.as_str(),
-                        0u32,
-                        "",
+                        replaces_id,
+                        app_icon.as_str(),
                         item.title.as_str(),
                         item.body.as_str(),
-                        actions,
+                        action_refs,
                         hints,
                         expire_ms,
                     ),
                 )
                 .await
             {
-                fwd.insert(item.key, nid);
+                fwd.insert(
+                    item.key,
+                    ForwardedNotif {
+                        nid,
+                        app: item.app,
+                        title: item.title,
+                        body: item.body,
+                        posted_usec: item.posted_usec,
+                        action_ids,
+                    },
+                );
+            }
+        }
+    }
+
+    async fn handle_session_notification_action(&self, nid: u32, action_key: &str) {
+        if nid == 0 {
+            return;
+        }
+        let target = {
+            let fwd = self.forwarded_android_notifs.lock().await;
+            fwd.iter()
+                .find(|(_, v)| v.nid == nid)
+                .map(|(k, v)| (k.clone(), v.app.clone()))
+        };
+        let Some((key, app)) = target else {
+            return;
+        };
+        if action_key == "default" {
+            let launch_pkg = match app.as_str() {
+                "android" | "com.android.systemui" => "com.android.settings",
+                other => other,
+            };
+            if is_valid_package_name(launch_pkg) {
+                spawn_android_app_window(launch_pkg);
+            }
+            if let Ok(mut conn) = self.fw.connect().await {
+                let _ = vnotif::Notifications::new(&mut conn)
+                    .activate(vnotif::ActivateParams { key })
+                    .await;
+            }
+        } else if let Ok(mut conn) = self.fw.connect().await {
+            let _ = vnotif::Notifications::new(&mut conn)
+                .invoke_action(vnotif::InvokeActionParams {
+                    key,
+                    action: action_key.to_string(),
+                })
+                .await;
+        }
+    }
+
+    async fn handle_session_notification_closed(&self, nid: u32, reason: u32) {
+        if nid == 0 || reason != 2 {
+            // Only reason 2 ("dismissed by user") propagates back to Android.
+            // Reason 1 (expired into history) keeps the Android notification alive;
+            // reason 3 (closed by CloseNotification) originated from Android removal.
+            return;
+        }
+        let key = {
+            let mut fwd = self.forwarded_android_notifs.lock().await;
+            let found = fwd
+                .iter()
+                .find(|(_, v)| v.nid == nid)
+                .map(|(k, _)| k.clone());
+            if let Some(ref k) = found {
+                fwd.remove(k);
+            }
+            found
+        };
+        if let Some(key) = key {
+            if let Ok(mut conn) = self.fw.connect().await {
+                let _ = vnotif::Notifications::new(&mut conn)
+                    .dismiss(vnotif::DismissParams { key })
+                    .await;
             }
         }
     }
@@ -677,6 +821,94 @@ async fn push_dns_to_supervisor(socket: &PathBuf, servers: Vec<String>) {
     }
 }
 
+fn resolve_notification_icon(applications_dir: Option<&std::path::Path>, pkg: &str) -> String {
+    if let Some(dir) = applications_dir {
+        if is_valid_package_name(pkg) {
+            let png = android_icons_dir(dir).join(format!("{MANAGED_PREFIX}{pkg}.png"));
+            if png.is_file() {
+                return png.to_string_lossy().into_owned();
+            }
+        }
+    }
+    if is_valid_package_name(pkg) {
+        fallback_xdg_icon_for_android_package(pkg).to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn spawn_android_app_window(pkg: &str) {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return;
+    }
+    for bin in ["/usr/local/bin/andy-app-window", "/system_ext/bin/andy-app-window"] {
+        if std::path::Path::new(bin).is_file() {
+            let _ = std::process::Command::new(bin)
+                .arg(pkg)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            return;
+        }
+    }
+}
+
+async fn run_notification_feedback_listener(
+    handle: Arc<ProjectionHandle>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let Ok(rule) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .interface("org.freedesktop.Notifications")
+        .and_then(|b| b.path("/org/freedesktop/Notifications"))
+        .map(|b| b.build())
+    else {
+        return;
+    };
+    let Ok(mut stream) = MessageStream::for_match_rule(rule, &handle.connection, None).await else {
+        return;
+    };
+    loop {
+        let next_msg = std::future::poll_fn(|cx| {
+            use zbus::export::futures_core::Stream;
+            std::pin::Pin::new(&mut stream).poll_next(cx)
+        });
+        tokio::select! {
+            _ = shutdown.changed() => {
+                if *shutdown.borrow() {
+                    break;
+                }
+            }
+            item = next_msg => {
+                let Some(Ok(msg)) = item else {
+                    break;
+                };
+                let member = msg.header().member().map(|m| m.as_str().to_string());
+                match member.as_deref() {
+                    Some("ActionInvoked") => {
+                        if let Ok((nid, action_key)) = msg.body().deserialize::<(u32, String)>() {
+                            let h = handle.clone();
+                            tokio::spawn(async move {
+                                h.handle_session_notification_action(nid, &action_key).await;
+                            });
+                        }
+                    }
+                    Some("NotificationClosed") => {
+                        if let Ok((nid, reason)) = msg.body().deserialize::<(u32, u32)>() {
+                            let h = handle.clone();
+                            tokio::spawn(async move {
+                                h.handle_session_notification_closed(nid, reason).await;
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 /// Spawns one Varlink `Monitor` task per `org.andy.*` interface and awaits
 /// them all until `shutdown` turns true.
 pub async fn run_monitors(
@@ -685,8 +917,17 @@ pub async fn run_monitors(
     handle: Arc<ProjectionHandle>,
     shutdown: watch::Receiver<bool>,
 ) {
+    *handle.applications_dir.lock().await = cfg.applications_dir.clone();
     let fw = Framework::new(cfg.framework_socket.clone());
     let mut tasks: Vec<JoinHandle<()>> = Vec::new();
+
+    // 0. Session org.freedesktop.Notifications ActionInvoked / NotificationClosed listener
+    {
+        let (h, sd) = (handle.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            run_notification_feedback_listener(h, sd).await;
+        }));
+    }
 
     // 1. org.andy.Power.Monitor
     {

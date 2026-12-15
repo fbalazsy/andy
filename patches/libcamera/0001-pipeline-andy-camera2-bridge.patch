@@ -24,10 +24,10 @@ index 20baacc..38299b5 100644
              'ipu3',
 diff --git i/src/libcamera/pipeline/andy/andy.cpp w/src/libcamera/pipeline/andy/andy.cpp
 new file mode 100644
-index 0000000..9e31ccc
+index 0000000..9f466d2
 --- /dev/null
 +++ w/src/libcamera/pipeline/andy/andy.cpp
-@@ -0,0 +1,1329 @@
+@@ -0,0 +1,1366 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * PipelineHandlerAndy — mobile-agnostic Android Camera2 -> libcamera bridge
@@ -99,6 +99,12 @@ index 0000000..9e31ccc
 +
 +constexpr uint32_t kAcamFrameMagic = 0x4D414341u; /* 'A','C','A','M' LE (JPEG) */
 +constexpr uint32_t kAcdmFrameMagic = 0x4D444341u; /* 'A','C','D','M' LE (HardwareBuffer DMA-BUF) */
++constexpr uint32_t kAcdm2FrameMagic = 0x32444341u; /* 'A','C','D','2' LE (DMA-BUF + explicit YUV offsets) */
++
++struct Acdm2ExtHeader {
++	uint32_t uvOffset;
++	uint32_t flags; /* bits 16..31: uvRowStride (0 = same as yRowStride), bit 0: isNv21 */
++};
 +
 +struct MiniJson {
 +	enum class Type { Null, Bool, Number, String, Array, Object };
@@ -702,7 +708,7 @@ index 0000000..9e31ccc
 +			cfg.bufferCount = bufCount;
 +			cfg.colorSpace = ColorSpace::Srgb;
 +			config->addConfiguration(cfg);
-+			/* One processed stream per configuration (matches simple ISP contract). */
++			/* One processed stream per configuration (standard simple pipeline contract). */
 +			break;
 +		}
 +
@@ -929,7 +935,7 @@ index 0000000..9e31ccc
 +				}
 +			}
 +
-+			/* Populate standard libcamera properties for libcamera clients & pipewire-libcamera. */
++			/* Populate standard libcamera properties for camera clients & pipewire-libcamera. */
 +			data->properties_.set(properties::Model, data->model_);
 +			int32_t loc = properties::CameraLocationBack;
 +			if (data->facing_ == "front")
@@ -1173,6 +1179,7 @@ index 0000000..9e31ccc
 +	}
 +
 +	bool copyDmabufIntoBuffer(int dmabufFd, uint32_t srcW, uint32_t srcH, uint32_t srcStride,
++				  uint32_t uvOffset, uint32_t uvStride, bool isNv21,
 +				  const Size &targetSize, const PixelFormat &fmt,
 +				  unsigned int dstStride, FrameBuffer *buffer)
 +	{
@@ -1180,8 +1187,11 @@ index 0000000..9e31ccc
 +			return false;
 +		if (srcStride < srcW)
 +			srcStride = srcW;
-+		const size_t yBytes = static_cast<size_t>(srcStride) * srcH;
-+		const size_t totalBytes = yBytes + (static_cast<size_t>(srcStride) * ((srcH + 1) / 2));
++		if (uvStride < srcW)
++			uvStride = srcStride;
++		const size_t yBytes = uvOffset > 0 ? static_cast<size_t>(uvOffset)
++						   : static_cast<size_t>(srcStride) * srcH;
++		const size_t totalBytes = yBytes + (static_cast<size_t>(uvStride) * ((srcH + 1) / 2));
 +
 +		struct dma_buf_sync syncStart{ DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
 +		(void)::ioctl(dmabufFd, DMA_BUF_IOCTL_SYNC, &syncStart);
@@ -1202,9 +1212,20 @@ index 0000000..9e31ccc
 +				for (uint32_t y = 0; y < h; ++y)
 +					std::memcpy(dstY + static_cast<size_t>(y) * dstStride,
 +						    srcY + static_cast<size_t>(y) * srcStride, w);
-+				for (uint32_t y = 0; y < h / 2; ++y)
-+					std::memcpy(dstUV + static_cast<size_t>(y) * dstStride,
-+						    srcUV + static_cast<size_t>(y) * srcStride, w);
++				if (!isNv21) {
++					for (uint32_t y = 0; y < h / 2; ++y)
++						std::memcpy(dstUV + static_cast<size_t>(y) * dstStride,
++							    srcUV + static_cast<size_t>(y) * uvStride, w);
++				} else {
++					for (uint32_t y = 0; y < h / 2; ++y) {
++						const uint8_t *s = srcUV + static_cast<size_t>(y) * uvStride;
++						uint8_t *d = dstUV + static_cast<size_t>(y) * dstStride;
++						for (uint32_t x = 0; x + 1 < w; x += 2) {
++							d[x] = s[x + 1];
++							d[x + 1] = s[x];
++						}
++					}
++				}
 +				ok = true;
 +			} else {
 +				uint8_t *dst = mapped.planes()[0].data();
@@ -1214,12 +1235,13 @@ index 0000000..9e31ccc
 +				const unsigned int bpp = (isBgrx || isRgbx) ? 4 : 3;
 +				for (uint32_t y = 0; y < h; ++y) {
 +					const uint8_t *yRow = srcY + static_cast<size_t>(y) * srcStride;
-+					const uint8_t *uvRow = srcUV + static_cast<size_t>(y / 2) * srcStride;
++					const uint8_t *uvRow = srcUV + static_cast<size_t>(y / 2) * uvStride;
 +					uint8_t *outRow = dst + static_cast<size_t>(y) * dstStride;
 +					for (uint32_t x = 0; x < w; ++x) {
 +						int yy = static_cast<int>(yRow[x]) - 16;
-+						int uu = static_cast<int>(uvRow[(x & ~1u)]) - 128;
-+						int vv = static_cast<int>(uvRow[(x & ~1u) + 1]) - 128;
++						const uint32_t uvIdx = x & ~1u;
++						int uu = static_cast<int>(uvRow[isNv21 ? (uvIdx + 1) : uvIdx]) - 128;
++						int vv = static_cast<int>(uvRow[isNv21 ? uvIdx : (uvIdx + 1)]) - 128;
 +						int c = yy < 0 ? 0 : yy;
 +						int r = std::clamp((298 * c + 409 * vv + 128) >> 8, 0, 255);
 +						int g = std::clamp((298 * c - 100 * uu - 208 * vv + 128) >> 8, 0, 255);
@@ -1266,7 +1288,21 @@ index 0000000..9e31ccc
 +			int dmabufFd = -1;
 +			if (!readExactWithFd(data->streamFd_, &hdr, sizeof(hdr), dmabufFd))
 +				break;
-+			bool isDmabuf = (hdr.magic == kAcdmFrameMagic && dmabufFd >= 0);
++			bool isDmabufV2 = (hdr.magic == kAcdm2FrameMagic && dmabufFd >= 0);
++			bool isDmabuf = isDmabufV2 || (hdr.magic == kAcdmFrameMagic && dmabufFd >= 0);
++			uint32_t dmabufUvOffset = 0;
++			uint32_t dmabufUvStride = 0;
++			bool dmabufIsNv21 = false;
++			if (isDmabufV2) {
++				Acdm2ExtHeader ext{};
++				if (!readExact(data->streamFd_, &ext, sizeof(ext))) {
++					::close(dmabufFd);
++					break;
++				}
++				dmabufUvOffset = ext.uvOffset;
++				dmabufUvStride = (ext.flags >> 16) & 0xFFFFu;
++				dmabufIsNv21 = (ext.flags & 1u) != 0;
++			}
 +			if (!isDmabuf) {
 +				if (dmabufFd >= 0) {
 +					::close(dmabufFd);
@@ -1297,6 +1333,7 @@ index 0000000..9e31ccc
 +			if (buffer) {
 +				if (isDmabuf) {
 +					ok = copyDmabufIntoBuffer(dmabufFd, hdr.width, hdr.height, hdr.jpegBytes,
++								  dmabufUvOffset, dmabufUvStride, dmabufIsNv21,
 +								  data->configuredSize_,
 +								  data->configuredFormat_,
 +								  data->configuredStride_,

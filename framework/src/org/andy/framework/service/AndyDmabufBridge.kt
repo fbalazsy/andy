@@ -23,6 +23,13 @@ object AndyDmabufBridge {
         val ahbFormat: Int,
     )
 
+    data class YuvLayout(
+        val yRowStride: Int,
+        val uvOffsetBytes: Int,
+        val uvRowStride: Int,
+        val isNv21: Boolean,
+    )
+
     @Volatile
     private var loaded: Boolean = false
 
@@ -57,6 +64,21 @@ object AndyDmabufBridge {
         )
     }
 
+    fun queryYuvLayout(hb: HardwareBuffer): YuvLayout? {
+        if (!loaded) return null
+        val raw = runCatching { nativeQueryYuvLayout(hb) }.getOrNull() ?: return null
+        if (raw.size < 4 || raw[0] <= 0 || raw[1] <= 0 || raw[2] <= 0) return null
+        return YuvLayout(
+            yRowStride = raw[0],
+            uvOffsetBytes = raw[1],
+            uvRowStride = raw[2],
+            isNv21 = raw[3] != 0,
+        )
+    }
+
     @JvmStatic
     private external fun nativeExtractDmabuf(hardwareBuffer: HardwareBuffer): IntArray?
+
+    @JvmStatic
+    private external fun nativeQueryYuvLayout(hardwareBuffer: HardwareBuffer): IntArray?
 }

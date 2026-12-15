@@ -4,10 +4,15 @@ package org.andy.framework.impl
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.andy.framework.service.AndyFrameworkService
+import org.andy.framework.service.VirtualWindowManager
 import org.andy.framework.varlink.CallContext
 import org.andy.framework.varlink.ClipboardIdl
 import org.andy.framework.varlink.ClipboardService
@@ -15,6 +20,41 @@ import org.andy.framework.varlink.VarlinkError
 
 class ClipboardServiceImpl(private val svc: AndyFrameworkService) : ClipboardService {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val cachedManager = AtomicReference<Pair<Int, ClipboardManager>?>(null)
+
+    private fun clipboardManager(): ClipboardManager? {
+        val devId = VirtualWindowManager.getSharedVirtualDeviceId(svc) ?: 0
+        cachedManager.get()?.let { (cachedDevId, cm) ->
+            if (cachedDevId == devId) return cm
+        }
+        val ref = AtomicReference<ClipboardManager?>(null)
+        val latch = CountDownLatch(1)
+        val resolve = {
+            val ctx: Context = if (devId > 0) {
+                runCatching {
+                    Context::class.java
+                        .getMethod("createDeviceContext", Int::class.javaPrimitiveType)
+                        .invoke(svc, devId) as? Context
+                }.getOrNull() ?: svc
+            } else {
+                svc
+            }
+            val cm = runCatching { ctx.getSystemService(ClipboardManager::class.java) }.getOrNull()
+                ?: svc.getSystemService(ClipboardManager::class.java)
+            if (cm != null) {
+                cachedManager.set(devId to cm)
+            }
+            ref.set(cm)
+            latch.countDown()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            resolve()
+        } else {
+            mainHandler.post(resolve)
+            latch.await(2, TimeUnit.SECONDS)
+        }
+        return ref.get() ?: svc.getSystemService(ClipboardManager::class.java)
+    }
 
     private fun readCurrent(cm: ClipboardManager): Pair<String?, String?>? {
         val clip = cm.primaryClip ?: return null to null
@@ -29,7 +69,7 @@ class ClipboardServiceImpl(private val svc: AndyFrameworkService) : ClipboardSer
     }
 
     override fun get(params: ClipboardIdl.GetParams, call: CallContext): ClipboardIdl.GetReply {
-        val cm = svc.getSystemService(ClipboardManager::class.java)
+        val cm = clipboardManager()
             ?: throw VarlinkError.unavailable("clipboard")
         val cur = readCurrent(cm)
             ?: throw VarlinkError.permissionDenied("clipboard item is marked sensitive")
@@ -37,7 +77,7 @@ class ClipboardServiceImpl(private val svc: AndyFrameworkService) : ClipboardSer
     }
 
     override fun set(params: ClipboardIdl.SetParams, call: CallContext): ClipboardIdl.SetReply {
-        val cm = svc.getSystemService(ClipboardManager::class.java)
+        val cm = clipboardManager()
             ?: throw VarlinkError.unavailable("clipboard")
         val mime = params.mimeType?.trim()?.ifEmpty { null }
         val clip = when (mime) {
@@ -54,7 +94,7 @@ class ClipboardServiceImpl(private val svc: AndyFrameworkService) : ClipboardSer
         call: CallContext,
         emit: (ClipboardIdl.MonitorReply) -> Boolean,
     ) {
-        val cm = svc.getSystemService(ClipboardManager::class.java)
+        val cm = clipboardManager()
             ?: throw VarlinkError.unavailable("clipboard")
         val queue = LinkedBlockingQueue<Pair<String?, String?>>(8)
         val listener = ClipboardManager.OnPrimaryClipChangedListener {

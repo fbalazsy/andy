@@ -207,6 +207,26 @@ object VirtualWindowManager {
     private val virtualDeviceLock = Any()
     @Volatile
     private var sharedVirtualDevice: Any? = null
+    @Volatile
+    private var sharedVirtualDeviceId: Int? = null
+
+    /**
+     * Returns the deviceId of the shared local [VirtualDevice] (creating it lazily if needed).
+     * Because the local VirtualDevice is configured with `LOCK_STATE_ALWAYS_UNLOCKED` and
+     * `POLICY_TYPE_CLIPBOARD = DEVICE_POLICY_CUSTOM` (share host default clipboard), contexts
+     * created with `Context.createDeviceContext(deviceId)` share the unified Android clipboard
+     * with both Display 0 and embedded VirtualDisplay apps.
+     */
+    fun getSharedVirtualDeviceId(context: Context): Int? {
+        sharedVirtualDeviceId?.let { return it }
+        val vdev = ensureVirtualDevice(context) ?: return null
+        val id = runCatching { vdev.javaClass.getMethod("getDeviceId").invoke(vdev) as? Int }.getOrNull()
+        if (id != null && id > 0) {
+            sharedVirtualDeviceId = id
+            return id
+        }
+        return null
+    }
 
     private fun ensureVirtualDevice(context: Context): Any? {
         sharedVirtualDevice?.let { return it }
@@ -229,11 +249,25 @@ object VirtualWindowManager {
                 }
                 val paramsBuilderCls = Class.forName("android.companion.virtual.VirtualDeviceParams\$Builder")
                 val paramsCls = Class.forName("android.companion.virtual.VirtualDeviceParams")
-                fun buildParams(alwaysUnlocked: Boolean): Any {
+                fun buildParams(alwaysUnlocked: Boolean, sharedClipboard: Boolean): Any {
                     val paramsBuilder = paramsBuilderCls.getConstructor().newInstance()
                     runCatching {
                         paramsBuilderCls.getMethod("setName", String::class.java)
                             .invoke(paramsBuilder, "andy-embedded")
+                    }
+                    if (sharedClipboard) {
+                        // In AOSP ClipboardService, POLICY_TYPE_CLIPBOARD = DEVICE_POLICY_CUSTOM
+                        // opts the VirtualDevice into sharing the default device clipboard instead
+                        // of siloing it per virtual device.
+                        runCatching {
+                            val policyClipboard = paramsCls.getField("POLICY_TYPE_CLIPBOARD").getInt(null)
+                            val policyCustom = paramsCls.getField("DEVICE_POLICY_CUSTOM").getInt(null)
+                            paramsBuilderCls.getMethod(
+                                "setDevicePolicy",
+                                Int::class.javaPrimitiveType,
+                                Int::class.javaPrimitiveType,
+                            ).invoke(paramsBuilder, policyClipboard, policyCustom)
+                        }
                     }
                     if (alwaysUnlocked) {
                         runCatching {
@@ -250,13 +284,18 @@ object VirtualWindowManager {
                     paramsCls,
                 )
                 val vdev = runCatching {
-                    createVdevMethod.invoke(vdm, assoc.id, buildParams(alwaysUnlocked = true))
+                    createVdevMethod.invoke(vdm, assoc.id, buildParams(alwaysUnlocked = true, sharedClipboard = true))
+                }.recoverCatching { err ->
+                    Log.w(TAG, "createVirtualDevice(alwaysUnlocked+sharedClipboard) failed (${err.cause?.message ?: err.message}); retrying without custom clipboard policy")
+                    createVdevMethod.invoke(vdm, assoc.id, buildParams(alwaysUnlocked = true, sharedClipboard = false))
                 }.recoverCatching { err ->
                     Log.w(TAG, "createVirtualDevice(LOCK_STATE_ALWAYS_UNLOCKED) failed (${err.cause?.message ?: err.message}); retrying with default lock state")
-                    createVdevMethod.invoke(vdm, assoc.id, buildParams(alwaysUnlocked = false))
+                    createVdevMethod.invoke(vdm, assoc.id, buildParams(alwaysUnlocked = false, sharedClipboard = false))
                 }.getOrThrow()
                 sharedVirtualDevice = vdev
-                Log.i(TAG, "Created shared VirtualDevice (assocId=${assoc.id}) for kernel uinput VirtualTouchscreen")
+                runCatching { vdev.javaClass.getMethod("getDeviceId").invoke(vdev) as? Int }
+                    .getOrNull()?.takeIf { it > 0 }?.let { sharedVirtualDeviceId = it }
+                Log.i(TAG, "Created shared VirtualDevice (assocId=${assoc.id}, deviceId=${sharedVirtualDeviceId}) for kernel uinput VirtualTouchscreen & shared clipboard")
                 vdev
             }.onFailure {
                 Log.w(TAG, "createVirtualDevice failed (${it.cause?.message ?: it.message}); falling back to injectInputEvent")
@@ -1192,15 +1231,26 @@ object VirtualWindowManager {
             sessionScreenListener?.let { activeScreenListeners.remove(pkg, it) }
             if (removedOwnSession) {
                 OrientationTracker.activeInstance?.notifySessionClosed(pkg)
-                // Remove only the tasks on this VirtualDisplay BEFORE releasing it so
-                // WindowManager never reparents them to Display 0, while keeping background
-                // services, push listeners, media playback, and downloads alive.
-                sessionDisplayId?.let { removeTasksOnDisplay(context, it) }
+                // Stop producing frames immediately, then remove tasks on this VirtualDisplay
+                // BEFORE releasing it so WindowManager never reparents them to Display 0 and
+                // any attached IME cleanly finishes its InputConnection while the display &
+                // virtual touchscreen are still intact.
+                handler.post {
+                    runCatching { vd?.surface = null }
+                }
+                val dispId = sessionDisplayId
+                if (dispId != null) {
+                    removeTasksOnDisplay(context, dispId)
+                    val waitDeadline = SystemClock.uptimeMillis() + 200L
+                    while (SystemClock.uptimeMillis() < waitDeadline && hasLiveTaskOnDisplay(context, dispId)) {
+                        runCatching { Thread.sleep(25L) }
+                    }
+                    runCatching { Thread.sleep(60L) }
+                }
             }
-            synchronized(vTouchLock) {
-                closeVirtualTouchscreen(vTouchRef)
-                vTouchRef = null
-            }
+            // Release the VirtualDisplay BEFORE closing the VirtualTouchscreen: closing uinput
+            // first emits a CONFIG_TOUCHSCREEN (-touch) configuration change onto a dying display,
+            // which causes active IMEs (e.g. LatinIME) to re-inflate on a removed display and crash.
             val teardownLatch = CountDownLatch(1)
             val posted = handler.post {
                 runCatching { vd?.release() }
@@ -1220,6 +1270,10 @@ object VirtualWindowManager {
                 runCatching { vd?.release() }
                 releaseRetainedDmabuf(0)
                 runCatching { reader?.close() }
+            }
+            synchronized(vTouchLock) {
+                closeVirtualTouchscreen(vTouchRef)
+                vTouchRef = null
             }
             runCatching { handlerThread.quitSafely() }
             runCatching { shmRaf?.close() }
@@ -1405,6 +1459,24 @@ object VirtualWindowManager {
                 runCatching { context.startActivity(home) }
             }
         }
+    }
+
+    /**
+     * Returns true if at least one live Activity task is still attached to [targetDisplayId].
+     */
+    private fun hasLiveTaskOnDisplay(context: Context, targetDisplayId: Int): Boolean {
+        if (targetDisplayId <= 0) return false
+        return runCatching {
+            val am = context.getSystemService(ActivityManager::class.java) ?: return false
+            @Suppress("DEPRECATION")
+            val tasks = am.getRunningTasks(64) ?: return false
+            for (t in tasks) {
+                if (t.numActivities <= 0 || t.topActivity == null) continue
+                val curDisp = runCatching { t.javaClass.getField("displayId").getInt(t) }.getOrDefault(-1)
+                if (curDisp == targetDisplayId) return true
+            }
+            false
+        }.getOrDefault(false)
     }
 
     /**

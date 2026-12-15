@@ -59,6 +59,7 @@ object Camera2StreamBridge {
     private const val TAG = "Camera2StreamBridge"
     private const val FRAME_MAGIC_LE = 0x4D414341 // 'A', 'C', 'A', 'M' in little-endian (JPEG)
     private const val FRAME_DMABUF_MAGIC_LE = 0x4D444341 // 'A', 'C', 'D', 'M' in little-endian (zero-copy HardwareBuffer DMA-BUF)
+    private const val FRAME_DMABUF_V2_MAGIC_LE = 0x32444341 // 'A', 'C', 'D', '2' in little-endian (DMA-BUF with explicit YUV plane offsets)
 
     private data class LatestMeta(
         val exposureUs: Int = 10_000,
@@ -441,7 +442,9 @@ object Camera2StreamBridge {
         val liveControls = AtomicReference(LiveControls())
         var nv21Scratch = ByteArray(0)
         val jpegBaos = ByteArrayOutputStream(262_144)
-        val headerBuf = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN)
+        val headerBuf = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN)
+        var cachedYuvLayout: AndyDmabufBridge.YuvLayout? = null
+        var queriedYuvLayout = false
 
         var openedCam: CameraDevice? = null
         var reader: ImageReader? = null
@@ -598,27 +601,62 @@ object Camera2StreamBridge {
                     val h = img.height
                     val meta = latestMeta.get()
                     if (useDmabuf && sock != null) {
-                        val dmabuf = img.hardwareBuffer?.use { hb -> AndyDmabufBridge.extract(hb) }
+                        val dmabuf = img.hardwareBuffer?.use { hb ->
+                            if (!queriedYuvLayout) {
+                                queriedYuvLayout = true
+                                cachedYuvLayout = AndyDmabufBridge.queryYuvLayout(hb)
+                                cachedYuvLayout?.let { lay ->
+                                    Log.i(
+                                        TAG,
+                                        "Camera $camId DMA-BUF YUV layout: yStride=${lay.yRowStride} uvOffset=${lay.uvOffsetBytes} uvStride=${lay.uvRowStride} nv21=${lay.isNv21}",
+                                    )
+                                }
+                            }
+                            AndyDmabufBridge.extract(hb)
+                        }
                         if (dmabuf != null) {
+                            val layout = cachedYuvLayout
                             dmabuf.pfd.use { pfd ->
                                 synchronized(writeLock) {
                                     out.flush()
                                     headerBuf.clear()
-                                    headerBuf.putInt(FRAME_DMABUF_MAGIC_LE)
-                                    headerBuf.putInt(dmabuf.stridePixels)
-                                    headerBuf.putInt(dmabuf.width)
-                                    headerBuf.putInt(dmabuf.height)
-                                    headerBuf.putLong(tsNs)
-                                    headerBuf.putInt(meta.exposureUs)
-                                    headerBuf.putFloat(meta.analogueGain)
-                                    headerBuf.putInt(meta.afState)
-                                    headerBuf.putInt(meta.aeState)
-                                    sock.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor))
-                                    try {
-                                        rawOut.write(headerBuf.array(), 0, 40)
-                                        rawOut.flush()
-                                    } finally {
-                                        runCatching { sock.setFileDescriptorsForSend(null) }
+                                    if (layout != null) {
+                                        headerBuf.putInt(FRAME_DMABUF_V2_MAGIC_LE)
+                                        headerBuf.putInt(layout.yRowStride)
+                                        headerBuf.putInt(dmabuf.width)
+                                        headerBuf.putInt(dmabuf.height)
+                                        headerBuf.putLong(tsNs)
+                                        headerBuf.putInt(meta.exposureUs)
+                                        headerBuf.putFloat(meta.analogueGain)
+                                        headerBuf.putInt(meta.afState)
+                                        headerBuf.putInt(meta.aeState)
+                                        headerBuf.putInt(layout.uvOffsetBytes)
+                                        val flags = ((layout.uvRowStride and 0xFFFF) shl 16) or (if (layout.isNv21) 1 else 0)
+                                        headerBuf.putInt(flags)
+                                        sock.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor))
+                                        try {
+                                            rawOut.write(headerBuf.array(), 0, 48)
+                                            rawOut.flush()
+                                        } finally {
+                                            runCatching { sock.setFileDescriptorsForSend(null) }
+                                        }
+                                    } else {
+                                        headerBuf.putInt(FRAME_DMABUF_MAGIC_LE)
+                                        headerBuf.putInt(dmabuf.stridePixels)
+                                        headerBuf.putInt(dmabuf.width)
+                                        headerBuf.putInt(dmabuf.height)
+                                        headerBuf.putLong(tsNs)
+                                        headerBuf.putInt(meta.exposureUs)
+                                        headerBuf.putFloat(meta.analogueGain)
+                                        headerBuf.putInt(meta.afState)
+                                        headerBuf.putInt(meta.aeState)
+                                        sock.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor))
+                                        try {
+                                            rawOut.write(headerBuf.array(), 0, 40)
+                                            rawOut.flush()
+                                        } finally {
+                                            runCatching { sock.setFileDescriptorsForSend(null) }
+                                        }
                                     }
                                 }
                             }
