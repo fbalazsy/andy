@@ -715,12 +715,22 @@ pub mod bluetooth {
         pub address: String,
         #[serde(rename = "name")]
         pub name: String,
+        #[serde(rename = "alias", default, skip_serializing_if = "Option::is_none")]
+        pub alias: Option<String>,
         #[serde(rename = "paired")]
         pub paired: bool,
         #[serde(rename = "connected")]
         pub connected: bool,
         #[serde(rename = "batteryPercent", default, skip_serializing_if = "Option::is_none")]
         pub battery_percent: Option<i64>,
+        #[serde(rename = "rssi", default, skip_serializing_if = "Option::is_none")]
+        pub rssi: Option<i64>,
+        #[serde(rename = "deviceClass", default, skip_serializing_if = "Option::is_none")]
+        pub device_class: Option<i64>,
+        #[serde(rename = "appearance", default, skip_serializing_if = "Option::is_none")]
+        pub appearance: Option<i64>,
+        #[serde(rename = "uuids", default, skip_serializing_if = "Option::is_none")]
+        pub uuids: Option<Vec<String>>,
     }
 
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -733,14 +743,44 @@ pub mod bluetooth {
         pub address: String,
         #[serde(rename = "discovering")]
         pub discovering: bool,
+        #[serde(rename = "discoverable", default, skip_serializing_if = "Option::is_none")]
+        pub discoverable: Option<bool>,
         #[serde(rename = "devices", default)]
         pub devices: Vec<Device>,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    pub enum PairingVariant {
+        #[serde(rename = "pin")]
+        Pin,
+        #[serde(rename = "passkey")]
+        Passkey,
+        #[serde(rename = "confirm")]
+        Confirm,
+        #[serde(rename = "consent")]
+        Consent,
+        #[serde(rename = "display_passkey")]
+        DisplayPasskey,
+        #[serde(rename = "display_pin")]
+        DisplayPin,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct PairingRequest {
+        #[serde(rename = "address")]
+        pub address: String,
+        #[serde(rename = "variant")]
+        pub variant: PairingVariant,
+        #[serde(rename = "passkey", default, skip_serializing_if = "Option::is_none")]
+        pub passkey: Option<i64>,
     }
 
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     pub struct Event {
         #[serde(rename = "state")]
         pub state: State,
+        #[serde(rename = "pairingRequest", default, skip_serializing_if = "Option::is_none")]
+        pub pairing_request: Option<PairingRequest>,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -759,6 +799,12 @@ pub mod bluetooth {
 
     /// Error names of this interface.
     pub mod errors {
+        pub const NOT_READY: &str = "org.andy.Bluetooth.NotReady";
+        pub const ALREADY_PAIRED: &str = "org.andy.Bluetooth.AlreadyPaired";
+        pub const AUTHENTICATION_CANCELED: &str = "org.andy.Bluetooth.AuthenticationCanceled";
+        pub const AUTHENTICATION_TIMEOUT: &str = "org.andy.Bluetooth.AuthenticationTimeout";
+        pub const PAIR_FAILED: &str = "org.andy.Bluetooth.PairFailed";
+        pub const CONNECTION_FAILED: &str = "org.andy.Bluetooth.ConnectionFailed";
     }
 
     /// Method names of this interface.
@@ -773,6 +819,9 @@ pub mod bluetooth {
         pub const CONNECT: &str = "org.andy.Bluetooth.Connect";
         pub const DISCONNECT: &str = "org.andy.Bluetooth.Disconnect";
         pub const SET_ALIAS: &str = "org.andy.Bluetooth.SetAlias";
+        pub const SET_DEVICE_ALIAS: &str = "org.andy.Bluetooth.SetDeviceAlias";
+        pub const SET_AGENT_ACTIVE: &str = "org.andy.Bluetooth.SetAgentActive";
+        pub const REPLY_PAIRING: &str = "org.andy.Bluetooth.ReplyPairing";
     }
 
     /// Parameters of `org.andy.Bluetooth.SetPowered`.
@@ -901,6 +950,50 @@ pub mod bluetooth {
     pub struct SetAliasReply {
     }
 
+    /// Parameters of `org.andy.Bluetooth.SetDeviceAlias`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct SetDeviceAliasParams {
+        #[serde(rename = "address")]
+        pub address: String,
+        #[serde(rename = "alias")]
+        pub alias: String,
+    }
+
+    /// Reply of `org.andy.Bluetooth.SetDeviceAlias`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct SetDeviceAliasReply {
+    }
+
+    /// Parameters of `org.andy.Bluetooth.SetAgentActive`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct SetAgentActiveParams {
+        #[serde(rename = "active")]
+        pub active: bool,
+    }
+
+    /// Reply of `org.andy.Bluetooth.SetAgentActive`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct SetAgentActiveReply {
+    }
+
+    /// Parameters of `org.andy.Bluetooth.ReplyPairing`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct ReplyPairingParams {
+        #[serde(rename = "address")]
+        pub address: String,
+        #[serde(rename = "accept")]
+        pub accept: bool,
+        #[serde(rename = "pin", default, skip_serializing_if = "Option::is_none")]
+        pub pin: Option<String>,
+        #[serde(rename = "passkey", default, skip_serializing_if = "Option::is_none")]
+        pub passkey: Option<i64>,
+    }
+
+    /// Reply of `org.andy.Bluetooth.ReplyPairing`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct ReplyPairingReply {
+    }
+
     /// Client for `org.andy.Bluetooth`.
     pub struct Bluetooth<'a> {
         conn: &'a mut Connection,
@@ -934,7 +1027,7 @@ pub mod bluetooth {
             Ok(r.parameters)
         }
 
-        /// Initiates bonding with a remote Bluetooth device.
+        /// Initiates bonding with a remote Bluetooth device and waits for completion.
         pub async fn pair(&mut self, params: PairParams) -> Result<PairReply, Error> {
             let r: Reply<PairReply> = self.conn.call("org.andy.Bluetooth.Pair", &params).await?;
             Ok(r.parameters)
@@ -967,6 +1060,24 @@ pub mod bluetooth {
         /// Sets the user-visible adapter alias name.
         pub async fn set_alias(&mut self, params: SetAliasParams) -> Result<SetAliasReply, Error> {
             let r: Reply<SetAliasReply> = self.conn.call("org.andy.Bluetooth.SetAlias", &params).await?;
+            Ok(r.parameters)
+        }
+
+        /// Sets the user-visible alias name of a remote Bluetooth device.
+        pub async fn set_device_alias(&mut self, params: SetDeviceAliasParams) -> Result<SetDeviceAliasReply, Error> {
+            let r: Reply<SetDeviceAliasReply> = self.conn.call("org.andy.Bluetooth.SetDeviceAlias", &params).await?;
+            Ok(r.parameters)
+        }
+
+        /// Informs the framework whether a Linux pairing agent is registered to handle interactive pairing prompts.
+        pub async fn set_agent_active(&mut self, params: SetAgentActiveParams) -> Result<SetAgentActiveReply, Error> {
+            let r: Reply<SetAgentActiveReply> = self.conn.call("org.andy.Bluetooth.SetAgentActive", &params).await?;
+            Ok(r.parameters)
+        }
+
+        /// Responds to an interactive pairing request emitted on Monitor.
+        pub async fn reply_pairing(&mut self, params: ReplyPairingParams) -> Result<ReplyPairingReply, Error> {
+            let r: Reply<ReplyPairingReply> = self.conn.call("org.andy.Bluetooth.ReplyPairing", &params).await?;
             Ok(r.parameters)
         }
 

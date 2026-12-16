@@ -6,11 +6,15 @@
 # Pairing and profiles stay in Android; Linux sees adapter and device state.
 interface org.andy.Bluetooth
 
-type Device (address: string, name: string, paired: bool, connected: bool, batteryPercent: ?int)
+type Device (address: string, name: string, alias: ?string, paired: bool, connected: bool, batteryPercent: ?int, rssi: ?int, deviceClass: ?int, appearance: ?int, uuids: ?[]string)
 
-type State (powered: bool, name: string, address: string, discovering: bool, devices: []Device)
+type State (powered: bool, name: string, address: string, discovering: bool, discoverable: ?bool, devices: []Device)
 
-type Event (state: State)
+type PairingVariant (pin, passkey, confirm, consent, display_passkey, display_pin)
+
+type PairingRequest (address: string, variant: PairingVariant, passkey: ?int)
+
+type Event (state: State, pairingRequest: ?PairingRequest)
 
 type BtProfile (a2dp, hfp, hid, pan, le_audio)
 
@@ -27,7 +31,7 @@ method SetDiscovery(active: bool) -> ()
 # Controls adapter discoverability with an optional timeout in seconds.
 method SetDiscoverable(discoverable: bool, timeoutSec: ?int) -> ()
 
-# Initiates bonding with a remote Bluetooth device.
+# Initiates bonding with a remote Bluetooth device and waits for completion.
 method Pair(address: string) -> ()
 
 # Cancels an in-progress bonding attempt.
@@ -44,3 +48,30 @@ method Disconnect(address: string, profile: ?BtProfile) -> ()
 
 # Sets the user-visible adapter alias name.
 method SetAlias(alias: string) -> ()
+
+# Sets the user-visible alias name of a remote Bluetooth device.
+method SetDeviceAlias(address: string, alias: string) -> ()
+
+# Informs the framework whether a Linux pairing agent is registered to handle interactive pairing prompts.
+method SetAgentActive(active: bool) -> ()
+
+# Responds to an interactive pairing request emitted on Monitor.
+method ReplyPairing(address: string, accept: bool, pin: ?string, passkey: ?int) -> ()
+
+# The Bluetooth adapter is powered off or unavailable.
+error NotReady ()
+
+# The remote device is already bonded.
+error AlreadyPaired ()
+
+# Pairing was canceled before bonding completed.
+error AuthenticationCanceled ()
+
+# Pairing timed out before bonding completed.
+error AuthenticationTimeout ()
+
+# Bonding with the remote device failed.
+error PairFailed (reason: string)
+
+# Connecting to the remote device failed.
+error ConnectionFailed (reason: string)

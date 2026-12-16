@@ -14,25 +14,40 @@ object BluetoothIdl {
     data class Device(
         val address: String,
         val name: String,
+        val alias: String? = null,
         val paired: Boolean,
         val connected: Boolean,
         val batteryPercent: Long? = null,
+        val rssi: Long? = null,
+        val deviceClass: Long? = null,
+        val appearance: Long? = null,
+        val uuids: List<String>? = null,
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("address", address)
             put("name", name)
+            alias?.let { put("alias", it) }
             put("paired", paired)
             put("connected", connected)
             batteryPercent?.let { put("batteryPercent", it) }
+            rssi?.let { put("rssi", it) }
+            deviceClass?.let { put("deviceClass", it) }
+            appearance?.let { put("appearance", it) }
+            uuids?.let { put("uuids", JSONArray().apply { it.forEach { put(it) } }) }
         }
 
         companion object {
             fun fromJson(o: JSONObject): Device = Device(
                 address = o.getString("address"),
                 name = o.getString("name"),
+                alias = if (o.has("alias") && !o.isNull("alias")) o.getString("alias") else null,
                 paired = o.getBoolean("paired"),
                 connected = o.getBoolean("connected"),
                 batteryPercent = if (o.has("batteryPercent") && !o.isNull("batteryPercent")) o.getLong("batteryPercent") else null,
+                rssi = if (o.has("rssi") && !o.isNull("rssi")) o.getLong("rssi") else null,
+                deviceClass = if (o.has("deviceClass") && !o.isNull("deviceClass")) o.getLong("deviceClass") else null,
+                appearance = if (o.has("appearance") && !o.isNull("appearance")) o.getLong("appearance") else null,
+                uuids = if (o.has("uuids") && !o.isNull("uuids")) o.getJSONArray("uuids").let { a -> List(a.length()) { i -> a.getString(i) } } else null,
             )
         }
     }
@@ -42,6 +57,7 @@ object BluetoothIdl {
         val name: String,
         val address: String,
         val discovering: Boolean,
+        val discoverable: Boolean? = null,
         val devices: List<Device>,
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
@@ -49,6 +65,7 @@ object BluetoothIdl {
             put("name", name)
             put("address", address)
             put("discovering", discovering)
+            discoverable?.let { put("discoverable", it) }
             put("devices", JSONArray().apply { devices.forEach { put(it.toJson()) } })
         }
 
@@ -58,21 +75,59 @@ object BluetoothIdl {
                 name = o.getString("name"),
                 address = o.getString("address"),
                 discovering = o.getBoolean("discovering"),
+                discoverable = if (o.has("discoverable") && !o.isNull("discoverable")) o.getBoolean("discoverable") else null,
                 devices = if (o.has("devices")) o.getJSONArray("devices").let { a -> List(a.length()) { i -> Device.fromJson(a.getJSONObject(i)) } } else emptyList(),
+            )
+        }
+    }
+
+    enum class PairingVariant(val wire: String) {
+        PIN("pin"),
+        PASSKEY("passkey"),
+        CONFIRM("confirm"),
+        CONSENT("consent"),
+        DISPLAY_PASSKEY("display_passkey"),
+        DISPLAY_PIN("display_pin");
+
+        companion object {
+            fun of(wire: String): PairingVariant = entries.firstOrNull { it.wire == wire }
+                ?: throw VarlinkError("org.varlink.service.InvalidParameter", JSONObject().put("parameter", wire))
+        }
+    }
+
+    data class PairingRequest(
+        val address: String,
+        val variant: PairingVariant,
+        val passkey: Long? = null,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("address", address)
+            put("variant", variant.wire)
+            passkey?.let { put("passkey", it) }
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): PairingRequest = PairingRequest(
+                address = o.getString("address"),
+                variant = PairingVariant.of(o.getString("variant")),
+                passkey = if (o.has("passkey") && !o.isNull("passkey")) o.getLong("passkey") else null,
             )
         }
     }
 
     data class Event(
         val state: State,
+        val pairingRequest: PairingRequest? = null,
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("state", state.toJson())
+            pairingRequest?.let { put("pairingRequest", it.toJson()) }
         }
 
         companion object {
             fun fromJson(o: JSONObject): Event = Event(
                 state = State.fromJson(o.getJSONObject("state")),
+                pairingRequest = if (o.has("pairingRequest") && !o.isNull("pairingRequest")) PairingRequest.fromJson(o.getJSONObject("pairingRequest")) else null,
             )
         }
     }
@@ -319,6 +374,90 @@ object BluetoothIdl {
         }
     }
 
+    data class SetDeviceAliasParams(
+        val address: String,
+        val alias: String,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("address", address)
+            put("alias", alias)
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): SetDeviceAliasParams = SetDeviceAliasParams(
+                address = o.getString("address"),
+                alias = o.getString("alias"),
+            )
+        }
+    }
+
+    class SetDeviceAliasReply {
+        fun toJson(): JSONObject = JSONObject()
+
+        companion object {
+            fun fromJson(o: JSONObject): SetDeviceAliasReply = SetDeviceAliasReply()
+        }
+    }
+
+    data class SetAgentActiveParams(
+        val active: Boolean,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("active", active)
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): SetAgentActiveParams = SetAgentActiveParams(
+                active = o.getBoolean("active"),
+            )
+        }
+    }
+
+    class SetAgentActiveReply {
+        fun toJson(): JSONObject = JSONObject()
+
+        companion object {
+            fun fromJson(o: JSONObject): SetAgentActiveReply = SetAgentActiveReply()
+        }
+    }
+
+    data class ReplyPairingParams(
+        val address: String,
+        val accept: Boolean,
+        val pin: String? = null,
+        val passkey: Long? = null,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("address", address)
+            put("accept", accept)
+            pin?.let { put("pin", it) }
+            passkey?.let { put("passkey", it) }
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): ReplyPairingParams = ReplyPairingParams(
+                address = o.getString("address"),
+                accept = o.getBoolean("accept"),
+                pin = if (o.has("pin") && !o.isNull("pin")) o.getString("pin") else null,
+                passkey = if (o.has("passkey") && !o.isNull("passkey")) o.getLong("passkey") else null,
+            )
+        }
+    }
+
+    class ReplyPairingReply {
+        fun toJson(): JSONObject = JSONObject()
+
+        companion object {
+            fun fromJson(o: JSONObject): ReplyPairingReply = ReplyPairingReply()
+        }
+    }
+
+    const val ERROR_NOT_READY = "org.andy.Bluetooth.NotReady"
+    const val ERROR_ALREADY_PAIRED = "org.andy.Bluetooth.AlreadyPaired"
+    const val ERROR_AUTHENTICATION_CANCELED = "org.andy.Bluetooth.AuthenticationCanceled"
+    const val ERROR_AUTHENTICATION_TIMEOUT = "org.andy.Bluetooth.AuthenticationTimeout"
+    const val ERROR_PAIR_FAILED = "org.andy.Bluetooth.PairFailed"
+    const val ERROR_CONNECTION_FAILED = "org.andy.Bluetooth.ConnectionFailed"
 }
 
 /** Implemented by the framework component; one method per `org.andy.Bluetooth` method. */
@@ -331,7 +470,7 @@ interface BluetoothService {
     fun setDiscovery(params: BluetoothIdl.SetDiscoveryParams, call: CallContext): BluetoothIdl.SetDiscoveryReply
     /** Controls adapter discoverability with an optional timeout in seconds. */
     fun setDiscoverable(params: BluetoothIdl.SetDiscoverableParams, call: CallContext): BluetoothIdl.SetDiscoverableReply
-    /** Initiates bonding with a remote Bluetooth device. */
+    /** Initiates bonding with a remote Bluetooth device and waits for completion. */
     fun pair(params: BluetoothIdl.PairParams, call: CallContext): BluetoothIdl.PairReply
     /** Cancels an in-progress bonding attempt. */
     fun cancelPairing(params: BluetoothIdl.CancelPairingParams, call: CallContext): BluetoothIdl.CancelPairingReply
@@ -343,12 +482,18 @@ interface BluetoothService {
     fun disconnect(params: BluetoothIdl.DisconnectParams, call: CallContext): BluetoothIdl.DisconnectReply
     /** Sets the user-visible adapter alias name. */
     fun setAlias(params: BluetoothIdl.SetAliasParams, call: CallContext): BluetoothIdl.SetAliasReply
+    /** Sets the user-visible alias name of a remote Bluetooth device. */
+    fun setDeviceAlias(params: BluetoothIdl.SetDeviceAliasParams, call: CallContext): BluetoothIdl.SetDeviceAliasReply
+    /** Informs the framework whether a Linux pairing agent is registered to handle interactive pairing prompts. */
+    fun setAgentActive(params: BluetoothIdl.SetAgentActiveParams, call: CallContext): BluetoothIdl.SetAgentActiveReply
+    /** Responds to an interactive pairing request emitted on Monitor. */
+    fun replyPairing(params: BluetoothIdl.ReplyPairingParams, call: CallContext): BluetoothIdl.ReplyPairingReply
 }
 
 internal class BluetoothDispatcher(private val impl: BluetoothService) : InterfaceDispatcher {
     override val name = "org.andy.Bluetooth"
     override val version = 1
-    override val methods = mapOf<String, String>("SetPowered" to "implemented", "Monitor" to "implemented", "SetDiscovery" to "implemented", "SetDiscoverable" to "implemented", "Pair" to "implemented", "CancelPairing" to "implemented", "RemoveDevice" to "implemented", "Connect" to "implemented", "Disconnect" to "implemented", "SetAlias" to "implemented")
+    override val methods = mapOf<String, String>("SetPowered" to "implemented", "Monitor" to "implemented", "SetDiscovery" to "implemented", "SetDiscoverable" to "implemented", "Pair" to "implemented", "CancelPairing" to "implemented", "RemoveDevice" to "implemented", "Connect" to "implemented", "Disconnect" to "implemented", "SetAlias" to "implemented", "SetDeviceAlias" to "implemented", "SetAgentActive" to "implemented", "ReplyPairing" to "implemented")
     override val confirm = setOf<String>()
     override val description = BluetoothDescription.TEXT
 
@@ -365,6 +510,9 @@ internal class BluetoothDispatcher(private val impl: BluetoothService) : Interfa
             "Connect" -> reply(impl.connect(BluetoothIdl.ConnectParams.fromJson(params), call).toJson(), false)
             "Disconnect" -> reply(impl.disconnect(BluetoothIdl.DisconnectParams.fromJson(params), call).toJson(), false)
             "SetAlias" -> reply(impl.setAlias(BluetoothIdl.SetAliasParams.fromJson(params), call).toJson(), false)
+            "SetDeviceAlias" -> reply(impl.setDeviceAlias(BluetoothIdl.SetDeviceAliasParams.fromJson(params), call).toJson(), false)
+            "SetAgentActive" -> reply(impl.setAgentActive(BluetoothIdl.SetAgentActiveParams.fromJson(params), call).toJson(), false)
+            "ReplyPairing" -> reply(impl.replyPairing(BluetoothIdl.ReplyPairingParams.fromJson(params), call).toJson(), false)
             else -> throw VarlinkError("org.varlink.service.MethodNotFound", JSONObject().put("method", "$name.$method"))
         }
     }
@@ -379,11 +527,15 @@ internal object BluetoothDescription {
 # Pairing and profiles stay in Android; Linux sees adapter and device state.
 interface org.andy.Bluetooth
 
-type Device (address: string, name: string, paired: bool, connected: bool, batteryPercent: ?int)
+type Device (address: string, name: string, alias: ?string, paired: bool, connected: bool, batteryPercent: ?int, rssi: ?int, deviceClass: ?int, appearance: ?int, uuids: ?[]string)
 
-type State (powered: bool, name: string, address: string, discovering: bool, devices: []Device)
+type State (powered: bool, name: string, address: string, discovering: bool, discoverable: ?bool, devices: []Device)
 
-type Event (state: State)
+type PairingVariant (pin, passkey, confirm, consent, display_passkey, display_pin)
+
+type PairingRequest (address: string, variant: PairingVariant, passkey: ?int)
+
+type Event (state: State, pairingRequest: ?PairingRequest)
 
 type BtProfile (a2dp, hfp, hid, pan, le_audio)
 
@@ -400,7 +552,7 @@ method SetDiscovery(active: bool) -> ()
 # Controls adapter discoverability with an optional timeout in seconds.
 method SetDiscoverable(discoverable: bool, timeoutSec: ?int) -> ()
 
-# Initiates bonding with a remote Bluetooth device.
+# Initiates bonding with a remote Bluetooth device and waits for completion.
 method Pair(address: string) -> ()
 
 # Cancels an in-progress bonding attempt.
@@ -417,5 +569,32 @@ method Disconnect(address: string, profile: ?BtProfile) -> ()
 
 # Sets the user-visible adapter alias name.
 method SetAlias(alias: string) -> ()
+
+# Sets the user-visible alias name of a remote Bluetooth device.
+method SetDeviceAlias(address: string, alias: string) -> ()
+
+# Informs the framework whether a Linux pairing agent is registered to handle interactive pairing prompts.
+method SetAgentActive(active: bool) -> ()
+
+# Responds to an interactive pairing request emitted on Monitor.
+method ReplyPairing(address: string, accept: bool, pin: ?string, passkey: ?int) -> ()
+
+# The Bluetooth adapter is powered off or unavailable.
+error NotReady ()
+
+# The remote device is already bonded.
+error AlreadyPaired ()
+
+# Pairing was canceled before bonding completed.
+error AuthenticationCanceled ()
+
+# Pairing timed out before bonding completed.
+error AuthenticationTimeout ()
+
+# Bonding with the remote device failed.
+error PairFailed (reason: string)
+
+# Connecting to the remote device failed.
+error ConnectionFailed (reason: string)
 """
 }

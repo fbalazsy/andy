@@ -10,6 +10,7 @@ use andyd::dbus_hub::{BUS_NAME_DAEMON, PATH_DAEMON, PATH_MESH, PATH_POCKET_PC, P
 use andyd::framework::Framework;
 use andyd::projections::{
     sync_android_desktop_entries, ProjectionHandle, ProjectionState, PATH_BLUEZ_ADAPTER,
+    PATH_BLUEZ_MANAGER, PATH_BLUEZ_ROOT,
     PATH_CALL_AUDIO, PATH_DISPLAY, PATH_FEEDBACK, PATH_LOGIN1_SESSION, PATH_MM_MODEM, PATH_NM,
     PATH_NM_WIFI_DEV, PATH_NOTIFICATIONS, PATH_POWER_PROFILES, PATH_SENSOR_PROXY, PATH_UPOWER,
     PATH_UPOWER_DISPLAY, SESSION_APP,
@@ -1106,9 +1107,413 @@ fn desktop_sync_and_session_notification_identity() {
             name: String::new(),
             address: String::new(),
             discovering: false,
+            discoverable: None,
             devices: vec![],
         },
         display::Orientation::Normal,
         notifications::NotificationUrgency::Normal,
     );
+}
+
+#[tokio::test]
+async fn e2e_fdo_bluez_agent_manager_discovery_and_pairing_bridge() {
+    use std::collections::HashMap;
+    use zbus::zvariant::OwnedValue;
+
+    let bus = PrivateDbus::start();
+    let dir = tempfile::tempdir().unwrap();
+    let fw_sock = dir.path().join("org.andy.Framework");
+    let fw_calls = Arc::new(Mutex::new(Vec::new()));
+
+    // Custom mock: initial Bluetooth state has 1 paired device (with battery),
+    // 1 discovered named headset (RSSI + Class, NO battery), 1 discovered unnamed beacon,
+    // and streams a second event carrying an interactive confirmation PairingRequest.
+    let bt_monitor_handler = |method: &str, params: &Value| -> Vec<Value> {
+        if method == "org.andy.Bluetooth.Monitor" {
+            return vec![
+                json!({
+                    "parameters": {
+                        "event": {
+                            "state": {
+                                "powered": true,
+                                "name": "andy-phone",
+                                "address": "02:00:00:00:00:10",
+                                "discovering": true,
+                                "discoverable": false,
+                                "devices": [
+                                    {
+                                        "address": "02:00:00:00:00:11",
+                                        "name": "Headset",
+                                        "paired": true,
+                                        "connected": true,
+                                        "batteryPercent": 85,
+                                        "deviceClass": 0x0404
+                                    },
+                                    {
+                                        "address": "02:00:00:00:00:22",
+                                        "name": "AirPods",
+                                        "paired": false,
+                                        "connected": false,
+                                        "rssi": -52,
+                                        "deviceClass": 0x0404
+                                    },
+                                    {
+                                        "address": "02:00:00:00:00:33",
+                                        "name": "",
+                                        "paired": false,
+                                        "connected": false,
+                                        "rssi": -71
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }),
+            ];
+        }
+        default_mock_handler(method, params)
+    };
+    let _fw = spawn_varlink_mock(fw_sock.clone(), fw_calls.clone(), bt_monitor_handler);
+
+    let mut cfg = AndydConfig::default_local("phone-bt-full");
+    cfg.dbus_address = Some(bus.address.clone());
+    cfg.framework_socket = fw_sock.clone();
+    cfg.enable_projections = true;
+
+    let handle = AndydHandle::start(cfg).await.expect("start andyd");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+
+    let client = zbus::connection::Builder::address(bus.address.as_str())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+
+    // 1. Register a real org.bluez.Agent1 on the bus and register it with AgentManager1 at /org/bluez
+    struct TestAgent {
+        confirmed: Arc<Mutex<Vec<(String, u32)>>>,
+    }
+    #[zbus::interface(name = "org.bluez.Agent1")]
+    impl TestAgent {
+        async fn request_confirmation(&self, device: OwnedObjectPath, passkey: u32) -> zbus::fdo::Result<()> {
+            self.confirmed.lock().await.push((device.to_string(), passkey));
+            Ok(())
+        }
+    }
+    let confirmed = Arc::new(Mutex::new(Vec::new()));
+    client
+        .object_server()
+        .at("/org/test/bt/agent", TestAgent { confirmed: confirmed.clone() })
+        .await
+        .unwrap();
+
+    let agent_mgr = Proxy::new(&client, "org.bluez", PATH_BLUEZ_MANAGER, "org.bluez.AgentManager1")
+        .await
+        .unwrap();
+    let agent_path = OwnedObjectPath::try_from("/org/test/bt/agent").unwrap();
+    agent_mgr
+        .call::<_, _, ()>("RegisterAgent", &(agent_path.clone(), "KeyboardDisplay"))
+        .await
+        .unwrap();
+    agent_mgr
+        .call::<_, _, ()>("RequestDefaultAgent", &(agent_path.clone(),))
+        .await
+        .unwrap();
+    assert!(fw_calls.lock().await.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.SetAgentActive" && p == &json!({ "active": true })
+    }));
+
+    // 2. Adapter1 Pairable / PairableTimeout / DiscoverableTimeout / DiscoveryFilters
+    let adapter = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.bluez")
+        .unwrap()
+        .path(PATH_BLUEZ_ADAPTER)
+        .unwrap()
+        .interface("org.bluez.Adapter1")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+    adapter.set_property("PairableTimeout", 120u32).await.unwrap();
+    adapter.set_property("Pairable", true).await.unwrap();
+    assert_eq!(adapter.get_property::<u32>("PairableTimeout").await.unwrap(), 120u32);
+    assert!(adapter.get_property::<bool>("Pairable").await.unwrap());
+    adapter.set_property("DiscoverableTimeout", 120u32).await.unwrap();
+    adapter.set_property("Discoverable", true).await.unwrap();
+    assert!(fw_calls.lock().await.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.SetDiscoverable"
+            && p == &json!({ "discoverable": true, "timeoutSec": 120 })
+    }));
+    let filters: Vec<String> = adapter.call("GetDiscoveryFilters", &()).await.unwrap();
+    assert!(filters.iter().any(|f| f == "RSSI"));
+    let empty_filter: HashMap<String, OwnedValue> = HashMap::new();
+    adapter.call::<_, _, ()>("SetDiscoveryFilter", &(empty_filter,)).await.unwrap();
+
+    // 3. ObjectManager.GetManagedObjects: check conditional Battery1, RSSI, Class, Icon, unnamed device
+    let om = Proxy::new(&client, "org.bluez", PATH_BLUEZ_ROOT, "org.freedesktop.DBus.ObjectManager")
+        .await
+        .unwrap();
+    let managed: HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>> =
+        om.call("GetManagedObjects", &()).await.unwrap();
+
+    let paired_path = OwnedObjectPath::try_from("/org/bluez/hci0/dev_02_00_00_00_00_11").unwrap();
+    let paired_ifaces = managed.get(&paired_path).expect("paired device present");
+    assert!(paired_ifaces.contains_key("org.bluez.Battery1"), "battery device must expose Battery1");
+    let paired_dev = paired_ifaces.get("org.bluez.Device1").unwrap();
+    assert_eq!(bool::try_from(paired_dev["Paired"].try_clone().unwrap()).unwrap(), true);
+    assert_eq!(bool::try_from(paired_dev["Bonded"].try_clone().unwrap()).unwrap(), true);
+    assert_eq!(bool::try_from(paired_dev["Connected"].try_clone().unwrap()).unwrap(), true);
+    assert_eq!(bool::try_from(paired_dev["Trusted"].try_clone().unwrap()).unwrap(), true);
+    assert_eq!(bool::try_from(paired_dev["Blocked"].try_clone().unwrap()).unwrap(), false);
+
+    let avail_path = OwnedObjectPath::try_from("/org/bluez/hci0/dev_02_00_00_00_00_22").unwrap();
+    let avail_ifaces = managed.get(&avail_path).expect("discovered device present");
+    assert!(!avail_ifaces.contains_key("org.bluez.Battery1"), "device without battery must NOT expose Battery1 (no bogus 0%)");
+    let avail_dev = avail_ifaces.get("org.bluez.Device1").unwrap();
+    assert_eq!(bool::try_from(avail_dev["Paired"].try_clone().unwrap()).unwrap(), false);
+    assert_eq!(i16::try_from(avail_dev["RSSI"].try_clone().unwrap()).unwrap(), -52i16);
+    assert_eq!(u32::try_from(avail_dev["Class"].try_clone().unwrap()).unwrap(), 0x0404u32);
+    assert_eq!(String::try_from(avail_dev["Icon"].try_clone().unwrap()).unwrap(), "audio-headset");
+
+    let unnamed_path = OwnedObjectPath::try_from("/org/bluez/hci0/dev_02_00_00_00_00_33").unwrap();
+    let unnamed_dev = managed.get(&unnamed_path).expect("unnamed device present").get("org.bluez.Device1").unwrap();
+    assert!(!unnamed_dev.contains_key("Name"), "unnamed device should omit Name property");
+    assert_eq!(String::try_from(unnamed_dev["Alias"].try_clone().unwrap()).unwrap(), "02-00-00-00-00-33");
+
+    // 4. Device1 Trusted/Blocked/Alias setters and ConnectProfile
+    let dev22 = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.bluez")
+        .unwrap()
+        .path(avail_path.as_str())
+        .unwrap()
+        .interface("org.bluez.Device1")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+    dev22.set_property("Trusted", true).await.unwrap();
+    assert!(dev22.get_property::<bool>("Trusted").await.unwrap());
+    dev22.set_property("Blocked", true).await.unwrap();
+    assert!(dev22.get_property::<bool>("Blocked").await.unwrap());
+    dev22.set_property("Blocked", false).await.unwrap();
+    dev22.set_property("Alias", "My AirPods").await.unwrap();
+    assert_eq!(dev22.get_property::<String>("Alias").await.unwrap(), "My AirPods");
+    assert!(fw_calls.lock().await.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.SetDeviceAlias"
+            && p == &json!({ "address": "02:00:00:00:00:22", "alias": "My AirPods" })
+    }));
+    dev22
+        .call::<_, _, ()>("ConnectProfile", &("0000110b-0000-1000-8000-00805f9b34fb",))
+        .await
+        .unwrap();
+    assert!(fw_calls.lock().await.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.Connect"
+            && p == &json!({ "address": "02:00:00:00:00:22", "profile": "a2dp" })
+    }));
+
+    // 5. UnregisterAgent turns Pairable off and calls SetAgentActive(false)
+    agent_mgr
+        .call::<_, _, ()>("UnregisterAgent", &(agent_path,))
+        .await
+        .unwrap();
+    assert!(!adapter.get_property::<bool>("Pairable").await.unwrap());
+    assert!(fw_calls.lock().await.iter().any(|(m, p)| {
+        m == "org.andy.Bluetooth.SetAgentActive" && p == &json!({ "active": false })
+    }));
+
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn e2e_fdo_bluez_interactive_pairing_request_forwards_to_agent1() {
+    let bus = PrivateDbus::start();
+    let dir = tempfile::tempdir().unwrap();
+    let fw_sock = dir.path().join("org.andy.Framework");
+    let fw_calls = Arc::new(Mutex::new(Vec::new()));
+
+    // Custom streaming Varlink server that sends an initial Bluetooth state and then
+    // emits a PairingRequest once SetAgentActive(true) is called!
+    let agent_active_notify = Arc::new(tokio::sync::Notify::new());
+    let notify_srv = agent_active_notify.clone();
+    let calls_srv = fw_calls.clone();
+    let sock_srv = fw_sock.clone();
+    let _fw = tokio::spawn(async move {
+        let _ = std::fs::remove_file(&sock_srv);
+        let listener = tokio::net::UnixListener::bind(&sock_srv).unwrap();
+        loop {
+            let Ok((stream, _)) = listener.accept().await else { break };
+            let calls = calls_srv.clone();
+            let notify = notify_srv.clone();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+                let (r, mut w) = stream.into_split();
+                let mut br = BufReader::new(r);
+                let mut buf = Vec::new();
+                while br.read_until(0, &mut buf).await.unwrap_or(0) > 0 {
+                    if buf.last() == Some(&0) {
+                        buf.pop();
+                    }
+                    let req: Value = match serde_json::from_slice(&buf) {
+                        Ok(v) => v,
+                        Err(_) => break,
+                    };
+                    buf.clear();
+                    let method = req["method"].as_str().unwrap_or("").to_string();
+                    let params = req.get("parameters").cloned().unwrap_or(json!({}));
+                    let more = req["more"].as_bool().unwrap_or(false);
+                    calls.lock().await.push((method.clone(), params.clone()));
+                    if method == "org.andy.Bluetooth.SetAgentActive" && params["active"] == json!(true) {
+                        notify.notify_waiters();
+                    }
+                    if method == "org.andy.Bluetooth.Monitor" {
+                        let initial = json!({
+                            "continues": true,
+                            "parameters": {
+                                "event": {
+                                    "state": {
+                                        "powered": true,
+                                        "name": "andy-phone",
+                                        "address": "02:00:00:00:00:10",
+                                        "discovering": false,
+                                        "devices": [{
+                                            "address": "02:00:00:00:00:44",
+                                            "name": "Car Audio",
+                                            "paired": false,
+                                            "connected": false
+                                        }]
+                                    }
+                                }
+                            }
+                        });
+                        let mut b = serde_json::to_vec(&initial).unwrap();
+                        b.push(0);
+                        let _ = w.write_all(&b).await;
+                        let _ = w.flush().await;
+
+                        notify.notified().await;
+                        let prompt = json!({
+                            "continues": true,
+                            "parameters": {
+                                "event": {
+                                    "state": {
+                                        "powered": true,
+                                        "name": "andy-phone",
+                                        "address": "02:00:00:00:00:10",
+                                        "discovering": false,
+                                        "devices": [{
+                                            "address": "02:00:00:00:00:44",
+                                            "name": "Car Audio",
+                                            "paired": false,
+                                            "connected": false
+                                        }]
+                                    },
+                                    "pairingRequest": {
+                                        "address": "02:00:00:00:00:44",
+                                        "variant": "confirm",
+                                        "passkey": 654321
+                                    }
+                                }
+                            }
+                        });
+                        let mut b2 = serde_json::to_vec(&prompt).unwrap();
+                        b2.push(0);
+                        let _ = w.write_all(&b2).await;
+                        let _ = w.flush().await;
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        break;
+                    }
+                    let mut replies = default_mock_handler(&method, &params);
+                    if replies.is_empty() {
+                        replies.push(json!({ "parameters": {} }));
+                    }
+                    for mut rep in replies {
+                        if more {
+                            rep["continues"] = json!(true);
+                        }
+                        let mut b = serde_json::to_vec(&rep).unwrap();
+                        b.push(0);
+                        let _ = w.write_all(&b).await;
+                    }
+                    let _ = w.flush().await;
+                    if more {
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let mut cfg = AndydConfig::default_local("phone-bt-pair");
+    cfg.dbus_address = Some(bus.address.clone());
+    cfg.framework_socket = fw_sock;
+    cfg.enable_projections = true;
+
+    let handle = AndydHandle::start(cfg).await.expect("start andyd");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let client = zbus::connection::Builder::address(bus.address.as_str())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+
+    struct ConfirmAgent {
+        seen: Arc<Mutex<Vec<(String, u32)>>>,
+    }
+    #[zbus::interface(name = "org.bluez.Agent1")]
+    impl ConfirmAgent {
+        async fn request_confirmation(&self, device: OwnedObjectPath, passkey: u32) -> zbus::fdo::Result<()> {
+            self.seen.lock().await.push((device.to_string(), passkey));
+            Ok(())
+        }
+    }
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    client
+        .object_server()
+        .at("/org/test/bluetooth/agent", ConfirmAgent { seen: seen.clone() })
+        .await
+        .unwrap();
+
+    let agent_mgr = Proxy::new(&client, "org.bluez", PATH_BLUEZ_MANAGER, "org.bluez.AgentManager1")
+        .await
+        .unwrap();
+    let agent_path = OwnedObjectPath::try_from("/org/test/bluetooth/agent").unwrap();
+    agent_mgr
+        .call::<_, _, ()>("RegisterAgent", &(agent_path.clone(), "KeyboardDisplay"))
+        .await
+        .unwrap();
+    agent_mgr
+        .call::<_, _, ()>("RequestDefaultAgent", &(agent_path,))
+        .await
+        .unwrap();
+
+    // Wait for PairingRequest -> Agent1.RequestConfirmation -> ReplyPairing round-trip
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let has_reply = fw_calls.lock().await.iter().any(|(m, p)| {
+            m == "org.andy.Bluetooth.ReplyPairing"
+                && p == &json!({ "address": "02:00:00:00:00:44", "accept": true })
+        });
+        if has_reply {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for ReplyPairing; seen={:?}, calls={:?}",
+            seen.lock().await,
+            fw_calls.lock().await
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    assert_eq!(
+        *seen.lock().await,
+        vec![("/org/bluez/hci0/dev_02_00_00_00_00_44".to_string(), 654321u32)]
+    );
+
+    handle.stop().await;
 }

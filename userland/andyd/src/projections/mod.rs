@@ -55,6 +55,7 @@ pub struct ProjectionHandle {
     state: SharedState,
     fw: Framework,
     registered_bt_paths: Mutex<HashSet<String>>,
+    registered_bt_battery_paths: Mutex<HashSet<String>>,
     registered_ap_count: Mutex<usize>,
     registered_settings_count: Mutex<usize>,
     forwarded_android_notifs: Mutex<HashMap<String, ForwardedNotif>>,
@@ -109,6 +110,15 @@ impl ProjectionHandle {
                 .map_err(|e| e.to_string())?;
         }
 
+        obj.at(
+            PATH_BLUEZ_MANAGER,
+            BluezAgentManager {
+                state: state.clone(),
+                fw: fw.clone(),
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
         obj.at(PATH_BLUEZ_ADAPTER, BluezAdapter { state: state.clone(), fw: fw.clone() }).await.map_err(|e| e.to_string())?;
         obj.at(
             PATH_NOTIFICATIONS,
@@ -160,13 +170,14 @@ impl ProjectionHandle {
             state,
             fw,
             registered_bt_paths: Mutex::new(HashSet::new()),
+            registered_bt_battery_paths: Mutex::new(HashSet::new()),
             registered_ap_count: Mutex::new(init_ap_len),
             registered_settings_count: Mutex::new(0),
             forwarded_android_notifs: Mutex::new(HashMap::new()),
             applications_dir: Mutex::new(None),
             seeded_initial_notifs: AtomicBool::new(false),
         };
-        handle.sync_bluetooth_devices().await;
+        handle.sync_bluetooth_devices(None).await;
         handle.sync_wifi_access_points().await;
         handle.sync_nm_saved_connections().await;
         Ok(handle)
@@ -258,25 +269,49 @@ impl ProjectionHandle {
         }
     }
 
-    pub async fn sync_bluetooth_devices(&self) {
+    pub async fn sync_bluetooth_devices(&self, prev: Option<&bluetooth::State>) {
         let devices = self.state.read().await.bluetooth.devices.clone();
         let mut reg = self.registered_bt_paths.lock().await;
+        let mut reg_batt = self.registered_bt_battery_paths.lock().await;
         let obj = self.connection.object_server();
         let mut want = HashSet::new();
+        let mut want_batt = HashSet::new();
+
         for d in &devices {
-            if let Some(path) = bluez_device_object_path(&d.address) {
-                want.insert(path.clone());
-                if reg.insert(path.clone()) {
-                    let _ = obj
-                        .at(
-                            path.as_str(),
-                            BluezDevice {
-                                address: d.address.clone(),
-                                state: self.state.clone(),
-                                fw: self.fw.clone(),
-                            },
-                        )
-                        .await;
+            let Some(path) = bluez_device_object_path(&d.address) else {
+                continue;
+            };
+            want.insert(path.clone());
+            let already_on_bus = obj.interface::<_, BluezDevice>(path.as_str()).await.is_ok();
+            let newly_added = if !already_on_bus {
+                reg.insert(path.clone());
+                let _ = obj
+                    .at(
+                        path.as_str(),
+                        BluezDevice {
+                            address: d.address.clone(),
+                            state: self.state.clone(),
+                            fw: self.fw.clone(),
+                        },
+                    )
+                    .await;
+                true
+            } else {
+                reg.insert(path.clone());
+                false
+            };
+
+            let prev_dev = prev.and_then(|p| {
+                p.devices
+                    .iter()
+                    .find(|o| o.address.eq_ignore_ascii_case(&d.address))
+            });
+
+            if d.battery_percent.is_some() {
+                want_batt.insert(path.clone());
+                let batt_on_bus = obj.interface::<_, BluezBattery>(path.as_str()).await.is_ok();
+                if !batt_on_bus {
+                    reg_batt.insert(path.clone());
                     let _ = obj
                         .at(
                             path.as_str(),
@@ -286,14 +321,111 @@ impl ProjectionHandle {
                             },
                         )
                         .await;
+                } else {
+                    reg_batt.insert(path.clone());
+                    let prev_pct = prev_dev.and_then(|o| o.battery_percent);
+                    if prev_pct != d.battery_percent {
+                        if let Ok(iface) = obj.interface::<_, BluezBattery>(path.as_str()).await {
+                            let _ = iface.get().await.percentage_changed(iface.signal_emitter()).await;
+                        }
+                    }
+                }
+            }
+
+            if !newly_added {
+                if let Ok(iface) = obj.interface::<_, BluezDevice>(path.as_str()).await {
+                    let em = iface.signal_emitter();
+                    let dev = iface.get().await;
+                    let name_changed = prev_dev.map(|o| o.name != d.name).unwrap_or(true);
+                    let alias_changed = prev_dev
+                        .map(|o| o.alias != d.alias || o.name != d.name)
+                        .unwrap_or(true);
+                    let paired_changed = prev_dev.map(|o| o.paired != d.paired).unwrap_or(true);
+                    let connected_changed = prev_dev.map(|o| o.connected != d.connected).unwrap_or(true);
+                    let rssi_changed = prev_dev.map(|o| o.rssi != d.rssi).unwrap_or(true);
+                    let class_changed = prev_dev.map(|o| o.device_class != d.device_class).unwrap_or(true);
+                    let appearance_changed = prev_dev.map(|o| o.appearance != d.appearance).unwrap_or(true);
+                    let uuids_changed = prev_dev.map(|o| o.uuids != d.uuids).unwrap_or(true);
+
+                    let mut invalidated: Vec<&str> = Vec::new();
+                    if name_changed {
+                        if !d.name.trim().is_empty() {
+                            let _ = dev.name_changed(em).await;
+                        } else {
+                            invalidated.push("Name");
+                        }
+                    }
+                    if alias_changed {
+                        let _ = dev.alias_changed(em).await;
+                    }
+                    if paired_changed {
+                        let _ = dev.paired_changed(em).await;
+                        let _ = dev.bonded_changed(em).await;
+                        let _ = dev.trusted_changed(em).await;
+                        let _ = dev.services_resolved_changed(em).await;
+                    }
+                    if connected_changed {
+                        let _ = dev.connected_changed(em).await;
+                        if !paired_changed {
+                            let _ = dev.services_resolved_changed(em).await;
+                        }
+                    }
+                    if rssi_changed {
+                        if d.rssi.is_some() {
+                            let _ = dev.r_s_s_i_changed(em).await;
+                        } else {
+                            invalidated.push("RSSI");
+                        }
+                    }
+                    if class_changed {
+                        if d.device_class.filter(|&c| c > 0).is_some() {
+                            let _ = dev.class_changed(em).await;
+                        } else {
+                            invalidated.push("Class");
+                        }
+                    }
+                    if appearance_changed {
+                        if d.appearance.filter(|&a| a > 0).is_some() {
+                            let _ = dev.appearance_changed(em).await;
+                        } else {
+                            invalidated.push("Appearance");
+                        }
+                    }
+                    if class_changed || appearance_changed {
+                        if bluez_icon_for_device(d).is_some() {
+                            let _ = dev.icon_changed(em).await;
+                        } else {
+                            invalidated.push("Icon");
+                        }
+                    }
+                    if uuids_changed {
+                        let _ = dev.u_u_i_ds_changed(em).await;
+                    }
+                    if !invalidated.is_empty() {
+                        let _ = zbus::fdo::Properties::properties_changed(
+                            em,
+                            zbus::names::InterfaceName::from_static_str_unchecked("org.bluez.Device1"),
+                            HashMap::new(),
+                            std::borrow::Cow::Owned(invalidated),
+                        )
+                        .await;
+                    }
                 }
             }
         }
+
+        let stale_batt: Vec<String> = reg_batt.difference(&want_batt).cloned().collect();
+        for p in stale_batt {
+            let _ = obj.remove::<BluezBattery, _>(p.as_str()).await;
+            reg_batt.remove(&p);
+        }
+
         let stale: Vec<String> = reg.difference(&want).cloned().collect();
         for p in stale {
             let _ = obj.remove::<BluezDevice, _>(p.as_str()).await;
             let _ = obj.remove::<BluezBattery, _>(p.as_str()).await;
             reg.remove(&p);
+            reg_batt.remove(&p);
         }
     }
 
@@ -338,14 +470,26 @@ impl ProjectionHandle {
         }
     }
 
-    pub async fn emit_bluetooth(&self) {
-        self.sync_bluetooth_devices().await;
+    pub async fn emit_bluetooth(&self, prev: Option<&bluetooth::State>) {
+        self.sync_bluetooth_devices(prev).await;
+        let cur = self.state.read().await.bluetooth.clone();
         let obj = self.connection.object_server();
         if let Ok(iface) = obj.interface::<_, BluezAdapter>(PATH_BLUEZ_ADAPTER).await {
             let em = iface.signal_emitter();
             let a = iface.get().await;
-            let _ = a.powered_changed(em).await;
-            let _ = a.discovering_changed(em).await;
+            if prev.map(|p| p.powered != cur.powered).unwrap_or(true) {
+                let _ = a.powered_changed(em).await;
+            }
+            if prev.map(|p| p.discovering != cur.discovering).unwrap_or(true) {
+                let _ = a.discovering_changed(em).await;
+            }
+            if prev.map(|p| p.discoverable != cur.discoverable).unwrap_or(true) {
+                let _ = a.discoverable_changed(em).await;
+            }
+            if prev.map(|p| p.name != cur.name).unwrap_or(true) {
+                let _ = a.name_changed(em).await;
+                let _ = a.alias_changed(em).await;
+            }
         }
     }
 
@@ -909,6 +1053,172 @@ async fn run_notification_feedback_listener(
     }
 }
 
+async fn run_bluez_agent_owner_watcher(
+    handle: Arc<ProjectionHandle>,
+    fw: Framework,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let Ok(rule) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .interface("org.freedesktop.DBus")
+        .and_then(|b| b.member("NameOwnerChanged"))
+        .map(|b| b.build())
+    else {
+        return;
+    };
+    let Ok(mut stream) = MessageStream::for_match_rule(rule, &handle.connection, None).await else {
+        return;
+    };
+    loop {
+        let next_msg = std::future::poll_fn(|cx| {
+            use zbus::export::futures_core::Stream;
+            std::pin::Pin::new(&mut stream).poll_next(cx)
+        });
+        tokio::select! {
+            _ = shutdown.changed() => {
+                if *shutdown.borrow() {
+                    break;
+                }
+            }
+            item = next_msg => {
+                let Some(Ok(msg)) = item else {
+                    break;
+                };
+                if let Ok((name, _old_owner, new_owner)) = msg.body().deserialize::<(String, String, String)>() {
+                    if !new_owner.is_empty() {
+                        continue;
+                    }
+                    let cleared = {
+                        let mut g = handle.state.write().await;
+                        let matches = g
+                            .bluetooth_agent
+                            .as_ref()
+                            .map(|a| a.sender == name)
+                            .unwrap_or(false);
+                        if matches {
+                            g.bluetooth_agent = None;
+                            g.bluetooth_pairable = false;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if cleared {
+                        let obj = handle.connection.object_server();
+                        if let Ok(iface) = obj.interface::<_, BluezAdapter>(PATH_BLUEZ_ADAPTER).await {
+                            let _ = iface.get().await.pairable_changed(iface.signal_emitter()).await;
+                        }
+                        if let Ok(mut conn) = fw.connect().await {
+                            let _ = bluetooth::Bluetooth::new(&mut conn)
+                                .set_agent_active(bluetooth::SetAgentActiveParams { active: false })
+                                .await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn forward_bluez_pairing_request(
+    connection: Connection,
+    state: SharedState,
+    fw: Framework,
+    req: bluetooth::PairingRequest,
+) {
+    let Some(agent) = state.read().await.bluetooth_agent.clone() else {
+        return;
+    };
+    let Some(dev_path_str) = bluez_device_object_path(&req.address) else {
+        return;
+    };
+    let Ok(dev_path) = OwnedObjectPath::try_from(dev_path_str.as_str()) else {
+        return;
+    };
+    let Ok(proxy) = zbus::Proxy::new(
+        &connection,
+        agent.sender.as_str(),
+        agent.path.as_str(),
+        "org.bluez.Agent1",
+    )
+    .await
+    else {
+        return;
+    };
+
+    let reply_params = match req.variant {
+        bluetooth::PairingVariant::Confirm => {
+            let passkey = req.passkey.unwrap_or(0).clamp(0, 999_999) as u32;
+            let res: zbus::Result<()> = proxy.call("RequestConfirmation", &(dev_path, passkey)).await;
+            Some(bluetooth::ReplyPairingParams {
+                address: req.address.clone(),
+                accept: res.is_ok(),
+                pin: None,
+                passkey: None,
+            })
+        }
+        bluetooth::PairingVariant::Consent => {
+            let res: zbus::Result<()> = proxy.call("RequestAuthorization", &(dev_path,)).await;
+            Some(bluetooth::ReplyPairingParams {
+                address: req.address.clone(),
+                accept: res.is_ok(),
+                pin: None,
+                passkey: None,
+            })
+        }
+        bluetooth::PairingVariant::Pin => {
+            let res: zbus::Result<String> = proxy.call("RequestPinCode", &(dev_path,)).await;
+            Some(match res {
+                Ok(pin) => bluetooth::ReplyPairingParams {
+                    address: req.address.clone(),
+                    accept: true,
+                    pin: Some(pin),
+                    passkey: None,
+                },
+                Err(_) => bluetooth::ReplyPairingParams {
+                    address: req.address.clone(),
+                    accept: false,
+                    pin: None,
+                    passkey: None,
+                },
+            })
+        }
+        bluetooth::PairingVariant::Passkey => {
+            let res: zbus::Result<u32> = proxy.call("RequestPasskey", &(dev_path,)).await;
+            Some(match res {
+                Ok(pk) => bluetooth::ReplyPairingParams {
+                    address: req.address.clone(),
+                    accept: true,
+                    pin: None,
+                    passkey: Some(i64::from(pk)),
+                },
+                Err(_) => bluetooth::ReplyPairingParams {
+                    address: req.address.clone(),
+                    accept: false,
+                    pin: None,
+                    passkey: None,
+                },
+            })
+        }
+        bluetooth::PairingVariant::DisplayPasskey => {
+            let passkey = req.passkey.unwrap_or(0).clamp(0, 999_999) as u32;
+            let _: zbus::Result<()> = proxy.call("DisplayPasskey", &(dev_path, passkey, 0u16)).await;
+            None
+        }
+        bluetooth::PairingVariant::DisplayPin => {
+            let pin = format!("{:06}", req.passkey.unwrap_or(0).clamp(0, 999_999));
+            let _: zbus::Result<()> = proxy.call("DisplayPinCode", &(dev_path, pin)).await;
+            None
+        }
+    };
+
+    if let Some(params) = reply_params {
+        if let Ok(mut conn) = fw.connect().await {
+            let _ = bluetooth::Bluetooth::new(&mut conn).reply_pairing(params).await;
+        }
+    }
+}
+
 /// Spawns one Varlink `Monitor` task per `org.andy.*` interface and awaits
 /// them all until `shutdown` turns true.
 pub async fn run_monitors(
@@ -926,6 +1236,14 @@ pub async fn run_monitors(
         let (h, sd) = (handle.clone(), shutdown.clone());
         tasks.push(tokio::spawn(async move {
             run_notification_feedback_listener(h, sd).await;
+        }));
+    }
+
+    // 0b. Watch NameOwnerChanged so a crashed/killed BlueZ Agent1 client is cleaned up immediately.
+    {
+        let (h, fw_agent, sd) = (handle.clone(), fw.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            run_bluez_agent_owner_watcher(h, fw_agent, sd).await;
         }));
     }
 
@@ -987,11 +1305,26 @@ pub async fn run_monitors(
     {
         let (fw, st, h, sd) = (fw.clone(), state.clone(), handle.clone(), shutdown.clone());
         tasks.push(tokio::spawn(async move {
+            let fw_pair = fw.clone();
             monitor::<bluetooth::MonitorReply, _>(fw, bluetooth::methods::MONITOR, sd, move |reply: bluetooth::MonitorReply| {
-                let (st, h) = (st.clone(), h.clone());
+                let (st, h, fw_pair) = (st.clone(), h.clone(), fw_pair.clone());
                 async move {
-                    st.write().await.bluetooth = reply.event.state;
-                    h.emit_bluetooth().await;
+                    let prev = {
+                        let mut g = st.write().await;
+                        let prev = g.bluetooth.clone();
+                        if let Some(disc) = reply.event.state.discoverable {
+                            g.bluetooth_discoverable = disc;
+                        }
+                        g.bluetooth = reply.event.state;
+                        prev
+                    };
+                    h.emit_bluetooth(Some(&prev)).await;
+                    if let Some(req) = reply.event.pairing_request {
+                        let (conn, st_p, fw_p) = (h.connection.clone(), st.clone(), fw_pair.clone());
+                        tokio::spawn(async move {
+                            forward_bluez_pairing_request(conn, st_p, fw_p, req).await;
+                        });
+                    }
                 }
             })
             .await;

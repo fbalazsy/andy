@@ -7,8 +7,12 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -192,11 +196,21 @@ class AndyFrameworkService : Service() {
         }
     }
 
+    internal fun postDelayedEvent(delayMs: Long, task: () -> Unit) {
+        if (!running) return
+        if (::eventHandler.isInitialized) {
+            eventHandler.postDelayed({
+                if (running) runCatching(task).onFailure { Log.w(TAG, "Delayed event error: ${it.message}") }
+            }, delayMs)
+        }
+    }
+
     @Volatile private var running = false
     private var listener: LocalServerSocket? = null
     private var audioBridge: AudioFifoBridge? = null
     internal var orientationBridge: OrientationTracker? = null
     private var stateReceiver: BroadcastReceiver? = null
+    private var btPairingReceiver: BroadcastReceiver? = null
     private var packageReceiver: BroadcastReceiver? = null
     private var brightnessObserver: ContentObserver? = null
     private var mobileDataObserver: ContentObserver? = null
@@ -543,6 +557,7 @@ class AndyFrameworkService : Service() {
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.BLUETOOTH_CONNECT,
             Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_ADVERTISE,
             Manifest.permission.POST_NOTIFICATIONS,
             Manifest.permission.READ_CONTACTS,
         )
@@ -735,12 +750,72 @@ class AndyFrameworkService : Service() {
                             telephony.modemChanged()
                             network.wifiChanged()
                         }
-                        BluetoothAdapter.ACTION_STATE_CHANGED,
+                        BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                            val st = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                            bluetooth.onAdapterStateChanged(st)
+                        }
                         BluetoothAdapter.ACTION_DISCOVERY_STARTED,
                         BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
-                        BluetoothDevice.ACTION_BOND_STATE_CHANGED,
-                        BluetoothDevice.ACTION_ACL_CONNECTED,
-                        BluetoothDevice.ACTION_ACL_DISCONNECTED -> bluetooth.changed()
+                        BluetoothAdapter.ACTION_SCAN_MODE_CHANGED,
+                        BT_ACTION_BATTERY_LEVEL_CHANGED,
+                        BT_ACTION_ALIAS_CHANGED -> bluetooth.changed()
+                        BluetoothDevice.ACTION_FOUND -> {
+                            val dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                            if (dev != null) {
+                                val rssi = if (intent.hasExtra(BluetoothDevice.EXTRA_RSSI)) {
+                                    intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE)
+                                } else {
+                                    null
+                                }
+                                val name = intent.getStringExtra(BluetoothDevice.EXTRA_NAME)
+                                val cls = intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS, BluetoothClass::class.java)
+                                bluetooth.onDeviceFound(dev, rssi, name, cls)
+                            }
+                        }
+                        BluetoothDevice.ACTION_NAME_CHANGED -> {
+                            val dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                            if (dev != null) {
+                                bluetooth.onDeviceNameChanged(dev, intent.getStringExtra(BluetoothDevice.EXTRA_NAME))
+                            }
+                        }
+                        BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                            val dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                            if (dev != null) {
+                                val st = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
+                                val prev = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.BOND_NONE)
+                                bluetooth.onBondStateChanged(dev, st, prev)
+                            } else {
+                                bluetooth.changed()
+                            }
+                        }
+                        BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                            val dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                            bluetooth.onConnectionChanged(dev, connected = true)
+                        }
+                        BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                            val dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                            bluetooth.onConnectionChanged(dev, connected = false)
+                        }
+                        BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED -> {
+                            val dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                            val st = intent.getIntExtra(BluetoothAdapter.EXTRA_CONNECTION_STATE, BluetoothAdapter.STATE_DISCONNECTED)
+                            when (st) {
+                                BluetoothAdapter.STATE_CONNECTED -> bluetooth.onConnectionChanged(dev, connected = true)
+                                BluetoothAdapter.STATE_DISCONNECTED -> bluetooth.onConnectionChanged(dev, connected = false)
+                                else -> bluetooth.changed()
+                            }
+                        }
+                        BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
+                        BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED,
+                        BT_ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED -> {
+                            val dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                            val st = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED)
+                            when (st) {
+                                BluetoothProfile.STATE_CONNECTED -> bluetooth.onConnectionChanged(dev, connected = true)
+                                BluetoothProfile.STATE_DISCONNECTED -> bluetooth.onConnectionChanged(dev, connected = false)
+                                else -> bluetooth.changed()
+                            }
+                        }
                         TelephonyManager.ACTION_PHONE_STATE_CHANGED -> {
                             @Suppress("DEPRECATION")
                             intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)?.let { lastIncomingNumber = it }
@@ -776,12 +851,34 @@ class AndyFrameworkService : Service() {
                 WifiManager.WIFI_STATE_CHANGED_ACTION, WifiManager.NETWORK_STATE_CHANGED_ACTION, WifiManager.RSSI_CHANGED_ACTION,
                 WifiManager.SCAN_RESULTS_AVAILABLE_ACTION, WIFI_AP_STATE_CHANGED, Intent.ACTION_AIRPLANE_MODE_CHANGED,
                 BluetoothAdapter.ACTION_STATE_CHANGED, BluetoothAdapter.ACTION_DISCOVERY_STARTED, BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
+                BluetoothAdapter.ACTION_SCAN_MODE_CHANGED, BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED,
+                BluetoothDevice.ACTION_FOUND, BluetoothDevice.ACTION_NAME_CHANGED,
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
+                BT_ACTION_BATTERY_LEVEL_CHANGED, BT_ACTION_ALIAS_CHANGED,
+                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED,
+                BT_ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED,
                 TelephonyManager.ACTION_PHONE_STATE_CHANGED, SIM_STATE_CHANGED, DEFAULT_DATA_SUBSCRIPTION_CHANGED,
                 SubscriptionManager.ACTION_DEFAULT_SUBSCRIPTION_CHANGED, Telephony.Sms.Intents.SMS_RECEIVED_ACTION,
             )) addAction(a)
         }
         runCatching { registerReceiver(sysReceiver, sysFilter, RECEIVER_EXPORTED) }.onSuccess { stateReceiver = sysReceiver }
+
+        val pairingReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != BluetoothDevice.ACTION_PAIRING_REQUEST) return
+                if (!bluetooth.isAgentActive()) return
+                val dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
+                val variant = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1)
+                val passkey = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_KEY, -1)
+                runCatching { abortBroadcast() }
+                postEvent { bluetooth.onPairingRequest(dev, variant, passkey) }
+            }
+        }
+        val pairingFilter = IntentFilter(BluetoothDevice.ACTION_PAIRING_REQUEST).apply {
+            priority = 1000
+        }
+        runCatching { registerReceiver(pairingReceiver, pairingFilter, RECEIVER_EXPORTED) }
+            .onSuccess { btPairingReceiver = pairingReceiver }
 
         // Watch Display 0 power state directly because OWN_DISPLAY_GROUP VirtualDisplays keep
         // global PowerManager wakefulness Awake and suppress ACTION_SCREEN_OFF/ON broadcasts.
@@ -1002,6 +1099,7 @@ class AndyFrameworkService : Service() {
 
     private fun unregisterObservers() {
         stateReceiver?.let { runCatching { unregisterReceiver(it) } }
+        btPairingReceiver?.let { runCatching { unregisterReceiver(it) } }
         packageReceiver?.let { runCatching { unregisterReceiver(it) } }
         brightnessObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
         mobileDataObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
@@ -1013,6 +1111,7 @@ class AndyFrameworkService : Service() {
         torchCallback?.let { runCatching { getSystemService(CameraManager::class.java)?.unregisterTorchCallback(it) } }
         defaultDisplayListener?.let { runCatching { getSystemService(android.hardware.display.DisplayManager::class.java)?.unregisterDisplayListener(it) } }
         stateReceiver = null
+        btPairingReceiver = null
         packageReceiver = null
         brightnessObserver = null
         mobileDataObserver = null
@@ -1029,3 +1128,6 @@ class AndyFrameworkService : Service() {
 private const val WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
 private const val SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
 private const val DEFAULT_DATA_SUBSCRIPTION_CHANGED = "android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED"
+private const val BT_ACTION_BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
+private const val BT_ACTION_ALIAS_CHANGED = "android.bluetooth.device.action.ALIAS_CHANGED"
+private const val BT_ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED = "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED"

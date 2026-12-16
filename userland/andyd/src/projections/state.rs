@@ -18,6 +18,7 @@ pub const PATH_NM_WIFI_DEV: &str = "/org/freedesktop/NetworkManager/Devices/0";
 pub const PATH_NM_ACTIVE_CONN: &str = "/org/freedesktop/NetworkManager/ActiveConnection/0";
 pub const PATH_NM_ACTIVE_AP: &str = "/org/freedesktop/NetworkManager/AccessPoint/0";
 pub const PATH_BLUEZ_ROOT: &str = "/";
+pub const PATH_BLUEZ_MANAGER: &str = "/org/bluez";
 pub const PATH_BLUEZ_ADAPTER: &str = "/org/bluez/hci0";
 pub const PATH_NOTIFICATIONS: &str = "/org/freedesktop/Notifications";
 pub const PATH_DISPLAY: &str = "/org/andy/Display";
@@ -64,6 +65,14 @@ pub struct MmSmsRecord {
     pub timestamp: String,
 }
 
+/// Registered `org.bluez.Agent1` client tracked by `org.bluez.AgentManager1`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BluezAgentRecord {
+    pub sender: String,
+    pub path: String,
+    pub capability: String,
+}
+
 #[derive(Debug)]
 pub struct ProjectionState {
     pub battery: power::Battery,
@@ -73,6 +82,12 @@ pub struct ProjectionState {
     pub dns_servers: Vec<String>,
     pub bluetooth: bluetooth::State,
     pub bluetooth_discoverable: bool,
+    pub bluetooth_discoverable_timeout: Option<u32>,
+    pub bluetooth_pairable: bool,
+    pub bluetooth_pairable_timeout: u32,
+    pub bluetooth_agent: Option<BluezAgentRecord>,
+    pub bluetooth_trusted: HashMap<String, bool>,
+    pub bluetooth_blocked: HashMap<String, bool>,
     pub brightness: display::Brightness,
     pub orientation: display::Orientation,
     pub readings: sensors::Readings,
@@ -131,9 +146,16 @@ impl Default for ProjectionState {
                 name: String::new(),
                 address: "00:00:00:00:00:00".into(),
                 discovering: false,
+                discoverable: None,
                 devices: Vec::new(),
             },
             bluetooth_discoverable: false,
+            bluetooth_discoverable_timeout: None,
+            bluetooth_pairable: false,
+            bluetooth_pairable_timeout: 0,
+            bluetooth_agent: None,
+            bluetooth_trusted: HashMap::new(),
+            bluetooth_blocked: HashMap::new(),
             brightness: display::Brightness { percent: 0, current: 0, max: 255 },
             orientation: display::Orientation::Undefined,
             readings: sensors::Readings {

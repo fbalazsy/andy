@@ -10,13 +10,37 @@ description: |
 interface: org.bluez.Device1
 standard: BlueZ 5.83
 members:
-  CancelPairing: {kind: method, status: planned, review: derived}
-  Connect: {kind: method, status: planned, review: derived}
-  ConnectProfile: {kind: method, status: planned, review: derived}
-  Disconnect: {kind: method, status: planned, review: derived}
-  DisconnectProfile: {kind: method, status: planned, review: derived}
+  CancelPairing:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.CancelPairing]
+    review: curated
+  Connect:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.Connect]
+    review: curated
+  ConnectProfile:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.Connect]
+    review: curated
+  Disconnect:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.Disconnect]
+    review: curated
+  DisconnectProfile:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.Disconnect]
+    review: curated
   GetServiceRecords: {kind: method, status: planned, review: derived}
-  Pair: {kind: method, status: planned, review: derived}
+  Pair:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.Pair]
+    review: curated
   Adapter:
     kind: property
     status: implemented
@@ -27,24 +51,52 @@ members:
     status: implemented
     via: [org.andy.Bluetooth.Monitor]
     review: derived
-  AddressType: {kind: property, status: planned, review: derived}
-  Alias:
+  AddressType:
     kind: property
     status: implemented
     via: [org.andy.Bluetooth.Monitor]
-    review: derived
-  Appearance: {kind: property, status: planned, review: derived}
-  Blocked: {kind: property, status: planned, review: derived}
-  Bonded: {kind: property, status: planned, review: derived}
+    review: curated
+  Alias:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.SetDeviceAlias, org.andy.Bluetooth.Monitor]
+    review: curated
+  Appearance:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
+  Blocked:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Disconnect]
+    review: curated
+  Bonded:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
   CablePairing: {kind: property, status: planned, review: derived}
-  Class: {kind: property, status: planned, review: derived}
+  Class:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
   Connected:
     kind: property
     status: implemented
     via: [org.andy.Bluetooth.Monitor]
     review: derived
-  Icon: {kind: property, status: planned, review: derived}
-  LegacyPairing: {kind: property, status: planned, review: derived}
+  Icon:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
+  LegacyPairing:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
   ManufacturerData: {kind: property, status: planned, review: derived}
   Modalias: {kind: property, status: planned, review: derived}
   Name:
@@ -57,10 +109,26 @@ members:
     status: implemented
     via: [org.andy.Bluetooth.Monitor]
     review: derived
-  RSSI: {kind: property, status: planned, review: derived}
+  RSSI:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
   ServiceData: {kind: property, status: planned, review: derived}
-  Trusted: {kind: property, status: planned, review: derived}
+  Trusted:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
   TxPower: {kind: property, status: planned, review: derived}
-  UUIDs: {kind: property, status: planned, review: derived}
-  WakeAllowed: {kind: property, status: planned, review: derived}
+  UUIDs:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
+  WakeAllowed:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
   Disconnected: {kind: signal, status: planned, review: derived}

@@ -177,7 +177,7 @@ Linux: ``org.bluez`` (BlueZ 5.83)
    * - ``Pair(address: string) -> ()``
      - implemented
      - none
-     - Initiates bonding with a remote Bluetooth device.
+     - Initiates bonding with a remote Bluetooth device and waits for completion.
    * - ``CancelPairing(address: string) -> ()``
      - implemented
      - none
@@ -198,6 +198,18 @@ Linux: ``org.bluez`` (BlueZ 5.83)
      - implemented
      - none
      - Sets the user-visible adapter alias name.
+   * - ``SetDeviceAlias(address: string, alias: string) -> ()``
+     - implemented
+     - none
+     - Sets the user-visible alias name of a remote Bluetooth device.
+   * - ``SetAgentActive(active: bool) -> ()``
+     - implemented
+     - none
+     - Informs the framework whether a Linux pairing agent is registered to handle interactive pairing prompts.
+   * - ``ReplyPairing(address: string, accept: bool, pin: ?string, passkey: ?int) -> ()``
+     - implemented
+     - none
+     - Responds to an interactive pairing request emitted on Monitor.
 
 org.andy.Calendar
 -----------------

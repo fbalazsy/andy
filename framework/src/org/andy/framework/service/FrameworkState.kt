@@ -2,7 +2,6 @@
 package org.andy.framework.service
 
 import android.app.NotificationManager
-import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
@@ -261,29 +260,8 @@ private fun AndyFrameworkService.defaultLinkProperties(lp: LinkProperties?): Lin
     cm?.getLinkProperties(cm.activeNetwork)
 }.getOrNull()
 
-internal fun AndyFrameworkService.bluetoothState(): BluetoothIdl.State {
-    val adapter = runCatching { getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
-    val name = runCatching { adapter?.name }.getOrNull() ?: "andy"
-    val devices = runCatching { adapter?.bondedDevices ?: emptySet() }.getOrDefault(emptySet()).map { dev ->
-        BluetoothIdl.Device(
-            address = dev.address ?: "",
-            name = runCatching { dev.name }.getOrNull() ?: dev.address ?: "",
-            paired = true,
-            connected = false,
-            batteryPercent = null,
-        )
-    }
-    return BluetoothIdl.State(
-        powered = runCatching { adapter?.isEnabled == true }.getOrDefault(false),
-        name = name,
-        address = BLUETOOTH_PUBLIC_ADDRESS,
-        discovering = runCatching { adapter?.isDiscovering == true }.getOrDefault(false),
-        devices = devices,
-    )
-}
-
-/** Locally administered placeholder; the adapter address is not exposed to the session. */
-private const val BLUETOOTH_PUBLIC_ADDRESS = "02:00:00:00:00:01"
+internal fun AndyFrameworkService.bluetoothState(): BluetoothIdl.State =
+    bluetooth.snapshotState()
 
 internal fun AndyFrameworkService.brightness(): DisplayIdl.Brightness {
     val raw = runCatching { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 191) }

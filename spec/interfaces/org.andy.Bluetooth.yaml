@@ -15,13 +15,53 @@ linux:
   - {kind: dbus, name: org.bluez, standard: BlueZ 5.83}
 types:
   Device:
-    fields: {address: string, name: string, paired: bool, connected: bool, batteryPercent: '?int'}
+    fields:
+      address: string
+      name: string
+      alias: '?string'
+      paired: bool
+      connected: bool
+      batteryPercent: '?int'
+      rssi: '?int'
+      deviceClass: '?int'
+      appearance: '?int'
+      uuids: '?[]string'
   State:
-    fields: {powered: bool, name: string, address: string, discovering: bool, devices: '[]Device'}
+    fields:
+      powered: bool
+      name: string
+      address: string
+      discovering: bool
+      discoverable: '?bool'
+      devices: '[]Device'
+  PairingVariant:
+    enum: [pin, passkey, confirm, consent, display_passkey, display_pin]
+  PairingRequest:
+    fields:
+      address: string
+      variant: PairingVariant
+      passkey: '?int'
   Event:
-    fields: {state: State}
+    fields:
+      state: State
+      pairingRequest: '?PairingRequest'
   BtProfile:
     enum: [a2dp, hfp, hid, pan, le_audio]
+errors:
+  NotReady:
+    description: The Bluetooth adapter is powered off or unavailable.
+  AlreadyPaired:
+    description: The remote device is already bonded.
+  AuthenticationCanceled:
+    description: Pairing was canceled before bonding completed.
+  AuthenticationTimeout:
+    description: Pairing timed out before bonding completed.
+  PairFailed:
+    description: Bonding with the remote device failed.
+    fields: {reason: string}
+  ConnectionFailed:
+    description: Connecting to the remote device failed.
+    fields: {reason: string}
 methods:
   SetPowered:
     description: Turns the adapter on or off.
@@ -57,8 +97,9 @@ methods:
     authorization: none
     status: implemented
   Pair:
-    description: Initiates bonding with a remote Bluetooth device.
+    description: Initiates bonding with a remote Bluetooth device and waits for completion.
     parameters: {address: string}
+    errors: [NotReady, AlreadyPaired, AuthenticationCanceled, AuthenticationTimeout, PairFailed]
     android:
       api: [android.bluetooth.BluetoothDevice#createBond]
       permission: [android.permission.BLUETOOTH_CONNECT]
@@ -83,6 +124,7 @@ methods:
   Connect:
     description: Connects to a bonded device (optionally restricted to one profile).
     parameters: {address: string, profile: '?BtProfile'}
+    errors: [NotReady, ConnectionFailed]
     android:
       api: [android.bluetooth.BluetoothAdapter#connectAllEnabledProfiles]
       permission: [android.permission.BLUETOOTH_PRIVILEGED]
@@ -102,5 +144,28 @@ methods:
     android:
       api: [android.bluetooth.BluetoothAdapter#setName]
       permission: [android.permission.BLUETOOTH_CONNECT]
+    authorization: none
+    status: implemented
+  SetDeviceAlias:
+    description: Sets the user-visible alias name of a remote Bluetooth device.
+    parameters: {address: string, alias: string}
+    android:
+      api: [android.bluetooth.BluetoothDevice#setAlias]
+      permission: [android.permission.BLUETOOTH_CONNECT]
+    authorization: none
+    status: implemented
+  SetAgentActive:
+    description: Informs the framework whether a Linux pairing agent is registered to handle interactive pairing prompts.
+    parameters: {active: bool}
+    android:
+      api: [android.bluetooth.BluetoothDevice#ACTION_PAIRING_REQUEST]
+    authorization: none
+    status: implemented
+  ReplyPairing:
+    description: Responds to an interactive pairing request emitted on Monitor.
+    parameters: {address: string, accept: bool, pin: '?string', passkey: '?int'}
+    android:
+      api: [android.bluetooth.BluetoothDevice#setPairingConfirmation, android.bluetooth.BluetoothDevice#setPin]
+      permission: [android.permission.BLUETOOTH_PRIVILEGED]
     authorization: none
     status: implemented

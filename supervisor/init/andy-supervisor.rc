@@ -90,6 +90,7 @@ on andy-provision
     exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.ACCESS_FINE_LOCATION
     exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.BLUETOOTH_CONNECT
     exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.BLUETOOTH_SCAN
+    exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.BLUETOOTH_ADVERTISE
     exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.POST_NOTIFICATIONS
     exec - system system -- /system/bin/cmd package grant org.andy.framework android.permission.READ_CONTACTS
     exec - system system -- /system/bin/cmd appops set org.andy.framework WRITE_SMS allow
@@ -99,6 +100,7 @@ on andy-provision
     exec - system system -- /system/bin/cmd appops set org.andy.framework RECORD_AUDIO allow
     exec - system system -- /system/bin/cmd appops set org.andy.framework BLUETOOTH_CONNECT allow
     exec - system system -- /system/bin/cmd appops set org.andy.framework BLUETOOTH_SCAN allow
+    exec - system system -- /system/bin/cmd appops set org.andy.framework BLUETOOTH_ADVERTISE allow
     exec - system system -- /system/bin/cmd appops set org.andy.framework NEARBY_WIFI_DEVICES allow
     # Bind headless NotificationListener and VirtualDevice roles.
     exec - system system -- /system/bin/cmd notification allow_listener org.andy.framework/org.andy.framework.service.AndyNotificationListenerService

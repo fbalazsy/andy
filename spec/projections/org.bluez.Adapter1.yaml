@@ -11,23 +11,51 @@ interface: org.bluez.Adapter1
 standard: BlueZ 5.83
 members:
   ConnectDevice: {kind: method, status: planned, review: derived}
-  GetDiscoveryFilters: {kind: method, status: planned, review: derived}
-  RemoveDevice: {kind: method, status: planned, review: derived}
-  SetDiscoveryFilter: {kind: method, status: planned, review: derived}
-  StartDiscovery: {kind: method, status: planned, review: derived}
-  StopDiscovery: {kind: method, status: planned, review: derived}
+  GetDiscoveryFilters:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.SetDiscovery]
+    review: curated
+  RemoveDevice:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.RemoveDevice]
+    review: curated
+  SetDiscoveryFilter:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.SetDiscovery]
+    review: curated
+  StartDiscovery:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.SetDiscovery]
+    review: curated
+  StopDiscovery:
+    kind: method
+    status: implemented
+    via: [org.andy.Bluetooth.SetDiscovery]
+    review: curated
   Address:
     kind: property
     status: implemented
     via: [org.andy.Bluetooth.Monitor]
     review: derived
-  AddressType: {kind: property, status: planned, review: derived}
-  Alias:
+  AddressType:
     kind: property
     status: implemented
     via: [org.andy.Bluetooth.Monitor]
-    review: derived
-  Class: {kind: property, status: planned, review: derived}
+    review: curated
+  Alias:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.SetAlias, org.andy.Bluetooth.Monitor]
+    review: curated
+  Class:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
   Connectable: {kind: property, status: planned, review: derived}
   Discovering:
     kind: property
@@ -36,7 +64,11 @@ members:
     review: derived
   ExperimentalFeatures: {kind: property, status: planned, review: derived}
   Manufacturer: {kind: property, status: planned, review: derived}
-  Modalias: {kind: property, status: planned, review: derived}
+  Modalias:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
   Name:
     kind: property
     status: implemented
@@ -48,6 +80,14 @@ members:
     status: implemented
     via: [org.andy.Bluetooth.SetPowered, org.andy.Bluetooth.Monitor]
     review: derived
-  Roles: {kind: property, status: planned, review: derived}
-  UUIDs: {kind: property, status: planned, review: derived}
+  Roles:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
+  UUIDs:
+    kind: property
+    status: implemented
+    via: [org.andy.Bluetooth.Monitor]
+    review: curated
   Version: {kind: property, status: planned, review: derived}

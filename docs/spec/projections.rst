@@ -90,40 +90,40 @@ Standard: BlueZ 5.83
      - -
    * - ``GetDiscoveryFilters``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.SetDiscovery``
    * - ``RemoveDevice``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.RemoveDevice``
    * - ``SetDiscoveryFilter``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.SetDiscovery``
    * - ``StartDiscovery``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.SetDiscovery``
    * - ``StopDiscovery``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.SetDiscovery``
    * - ``Address``
      - property
      - implemented
      - ``org.andy.Bluetooth.Monitor``
    * - ``AddressType``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``Alias``
      - property
      - implemented
-     - ``org.andy.Bluetooth.Monitor``
+     - ``org.andy.Bluetooth.SetAlias``, ``org.andy.Bluetooth.Monitor``
    * - ``Class``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``Connectable``
      - property
      - planned
@@ -142,8 +142,8 @@ Standard: BlueZ 5.83
      - -
    * - ``Modalias``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``Name``
      - property
      - implemented
@@ -158,12 +158,12 @@ Standard: BlueZ 5.83
      - ``org.andy.Bluetooth.SetPowered``, ``org.andy.Bluetooth.Monitor``
    * - ``Roles``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``UUIDs``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``Version``
      - property
      - planned
@@ -204,32 +204,32 @@ Standard: BlueZ 5.83
      - Backed by
    * - ``CancelPairing``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.CancelPairing``
    * - ``Connect``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Connect``
    * - ``ConnectProfile``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Connect``
    * - ``Disconnect``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Disconnect``
    * - ``DisconnectProfile``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Disconnect``
    * - ``GetServiceRecords``
      - method
      - planned
      - -
    * - ``Pair``
      - method
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Pair``
    * - ``Adapter``
      - property
      - implemented
@@ -240,44 +240,44 @@ Standard: BlueZ 5.83
      - ``org.andy.Bluetooth.Monitor``
    * - ``AddressType``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``Alias``
      - property
      - implemented
-     - ``org.andy.Bluetooth.Monitor``
+     - ``org.andy.Bluetooth.SetDeviceAlias``, ``org.andy.Bluetooth.Monitor``
    * - ``Appearance``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``Blocked``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Disconnect``
    * - ``Bonded``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``CablePairing``
      - property
      - planned
      - -
    * - ``Class``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``Connected``
      - property
      - implemented
      - ``org.andy.Bluetooth.Monitor``
    * - ``Icon``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``LegacyPairing``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``ManufacturerData``
      - property
      - planned
@@ -296,28 +296,28 @@ Standard: BlueZ 5.83
      - ``org.andy.Bluetooth.Monitor``
    * - ``RSSI``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``ServiceData``
      - property
      - planned
      - -
    * - ``Trusted``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``TxPower``
      - property
      - planned
      - -
    * - ``UUIDs``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``WakeAllowed``
      - property
-     - planned
-     - -
+     - implemented
+     - ``org.andy.Bluetooth.Monitor``
    * - ``Disconnected``
      - signal
      - planned
