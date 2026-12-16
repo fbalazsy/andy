@@ -424,6 +424,34 @@ object AudioIdl {
         }
     }
 
+    data class SetRingingParams(
+        val active: Boolean,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("active", active)
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): SetRingingParams = SetRingingParams(
+                active = o.getBoolean("active"),
+            )
+        }
+    }
+
+    data class SetRingingReply(
+        val playing: Boolean,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("playing", playing)
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): SetRingingReply = SetRingingReply(
+                playing = o.getBoolean("playing"),
+            )
+        }
+    }
+
     class MonitorParams {
         fun toJson(): JSONObject = JSONObject()
 
@@ -470,6 +498,8 @@ interface AudioService {
     fun requestFocus(params: AudioIdl.RequestFocusParams, call: CallContext): AudioIdl.RequestFocusReply
     /** Releases previously requested Android AudioFocus. */
     fun abandonFocus(params: AudioIdl.AbandonFocusParams, call: CallContext): AudioIdl.AbandonFocusReply
+    /** Starts or stops the system incoming-call ringtone and repeating ring vibration according to ringer policy. */
+    fun setRinging(params: AudioIdl.SetRingingParams, call: CallContext): AudioIdl.SetRingingReply
     /** Streams volume, ringer, DND, mic-mute and active route changes. */
     fun monitor(params: AudioIdl.MonitorParams, call: CallContext, emit: (AudioIdl.MonitorReply) -> Boolean): Unit
 }
@@ -477,7 +507,7 @@ interface AudioService {
 internal class AudioDispatcher(private val impl: AudioService) : InterfaceDispatcher {
     override val name = "org.andy.Audio"
     override val version = 1
-    override val methods = mapOf<String, String>("GetVolume" to "implemented", "SetVolume" to "implemented", "GetRinger" to "implemented", "SetRinger" to "implemented", "SendMediaKey" to "implemented", "ListDevices" to "implemented", "SetOutputRoute" to "implemented", "SetMicMuted" to "implemented", "RequestFocus" to "implemented", "AbandonFocus" to "implemented", "Monitor" to "implemented")
+    override val methods = mapOf<String, String>("GetVolume" to "implemented", "SetVolume" to "implemented", "GetRinger" to "implemented", "SetRinger" to "implemented", "SendMediaKey" to "implemented", "ListDevices" to "implemented", "SetOutputRoute" to "implemented", "SetMicMuted" to "implemented", "RequestFocus" to "implemented", "AbandonFocus" to "implemented", "SetRinging" to "implemented", "Monitor" to "implemented")
     override val confirm = setOf<String>()
     override val description = AudioDescription.TEXT
 
@@ -494,6 +524,7 @@ internal class AudioDispatcher(private val impl: AudioService) : InterfaceDispat
             "SetMicMuted" -> reply(impl.setMicMuted(AudioIdl.SetMicMutedParams.fromJson(params), call).toJson(), false)
             "RequestFocus" -> reply(impl.requestFocus(AudioIdl.RequestFocusParams.fromJson(params), call).toJson(), false)
             "AbandonFocus" -> reply(impl.abandonFocus(AudioIdl.AbandonFocusParams.fromJson(params), call).toJson(), false)
+            "SetRinging" -> reply(impl.setRinging(AudioIdl.SetRingingParams.fromJson(params), call).toJson(), false)
             "Monitor" -> impl.monitor(AudioIdl.MonitorParams.fromJson(params), call) { r -> reply(r.toJson(), true) }
             else -> throw VarlinkError("org.varlink.service.MethodNotFound", JSONObject().put("method", "$name.$method"))
         }
@@ -554,6 +585,9 @@ method RequestFocus(usage: Stream, duckable: bool) -> (granted: bool)
 
 # Releases previously requested Android AudioFocus.
 method AbandonFocus() -> ()
+
+# Starts or stops the system incoming-call ringtone and repeating ring vibration according to ringer policy.
+method SetRinging(active: bool) -> (playing: bool)
 
 # Streams volume, ringer, DND, mic-mute and active route changes.
 # Call with more=true.

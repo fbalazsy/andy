@@ -306,6 +306,10 @@ fn default_mock_handler(method: &str, params: &Value) -> Vec<Value> {
                 }
             }
         })],
+        "org.andy.Audio.SetRinging" => {
+            let active = params.get("active").and_then(Value::as_bool).unwrap_or(false);
+            vec![json!({ "parameters": { "playing": active } })]
+        }
         _ => vec![json!({ "parameters": {} })],
     }
 }
@@ -1034,7 +1038,10 @@ async fn e2e_fdo_feedback_and_power_profiles() {
         m == "org.andy.Haptics.PlayEffect" && p == &json!({ "effect": "double_click" })
     }));
     assert!(calls.iter().any(|(m, p)| {
-        m == "org.andy.Haptics.PlayEffect" && p == &json!({ "effect": "heavy_click" })
+        m == "org.andy.Audio.SetRinging" && p == &json!({ "active": true })
+    }));
+    assert!(calls.iter().any(|(m, p)| {
+        m == "org.andy.Audio.SetRinging" && p == &json!({ "active": false })
     }));
     assert!(calls.iter().any(|(m, p)| {
         m == "org.andy.Haptics.PlayEffect" && p == &json!({ "effect": "tick" })
@@ -1514,6 +1521,281 @@ async fn e2e_fdo_bluez_interactive_pairing_request_forwards_to_agent1() {
         *seen.lock().await,
         vec![("/org/bluez/hci0/dev_02_00_00_00_00_44".to_string(), 654321u32)]
     );
+
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn e2e_fdo_incoming_call_caller_id_ringtone_and_termination_lifecycle() {
+    async fn next_item<S: zbus::export::futures_core::Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
+        std::future::poll_fn(|cx| std::pin::Pin::new(&mut *stream).poll_next(cx)).await
+    }
+
+    let bus = PrivateDbus::start();
+    let dir = tempfile::tempdir().unwrap();
+    let fw_sock = dir.path().join("org.andy.Framework");
+    let fw_calls = Arc::new(Mutex::new(Vec::new()));
+    let (tel_tx, tel_rx) = tokio::sync::watch::channel::<Vec<Value>>(Vec::new());
+
+    let calls_srv = fw_calls.clone();
+    let sock_srv = fw_sock.clone();
+    let _fw = tokio::spawn(async move {
+        let _ = std::fs::remove_file(&sock_srv);
+        let listener = tokio::net::UnixListener::bind(&sock_srv).unwrap();
+        loop {
+            let Ok((stream, _)) = listener.accept().await else { break };
+            let calls = calls_srv.clone();
+            let mut rx = tel_rx.clone();
+            tokio::spawn(async move {
+                let (r, mut w) = stream.into_split();
+                let mut br = BufReader::new(r);
+                let mut buf = Vec::new();
+                while br.read_until(0, &mut buf).await.unwrap_or(0) > 0 {
+                    if buf.last() == Some(&0) {
+                        buf.pop();
+                    }
+                    let req: Value = match serde_json::from_slice(&buf) {
+                        Ok(v) => v,
+                        Err(_) => break,
+                    };
+                    buf.clear();
+                    let method = req["method"].as_str().unwrap_or("").to_string();
+                    let params = req.get("parameters").cloned().unwrap_or(json!({}));
+                    let more = req["more"].as_bool().unwrap_or(false);
+                    calls.lock().await.push((method.clone(), params.clone()));
+                    if method == "org.andy.Telephony.Monitor" {
+                        async fn send_modem(w: &mut tokio::net::unix::OwnedWriteHalf, call_list: Vec<Value>) {
+                            let msg = json!({
+                                "continues": true,
+                                "parameters": {
+                                    "event": {
+                                        "modem": {
+                                            "present": true,
+                                            "simReady": true,
+                                            "operatorName": "TestTel",
+                                            "operatorCode": "23101",
+                                            "registration": "home",
+                                            "accessTechnology": "lte",
+                                            "signalQuality": 85,
+                                            "mobileData": true,
+                                            "dataRoaming": false,
+                                            "airplaneMode": false,
+                                            "ownNumber": "+421900111222",
+                                            "calls": call_list
+                                        }
+                                    }
+                                }
+                            });
+                            let mut bytes = serde_json::to_vec(&msg).unwrap();
+                            bytes.push(0);
+                            let _ = w.write_all(&bytes).await;
+                            let _ = w.flush().await;
+                        }
+                        let initial = rx.borrow_and_update().clone();
+                        send_modem(&mut w, initial).await;
+                        while rx.changed().await.is_ok() {
+                            let next_calls = rx.borrow_and_update().clone();
+                            send_modem(&mut w, next_calls).await;
+                        }
+                        break;
+                    }
+                    let mut replies = default_mock_handler(&method, &params);
+                    if replies.is_empty() {
+                        replies.push(json!({ "parameters": {} }));
+                    }
+                    for mut rep in replies {
+                        if more {
+                            rep["continues"] = json!(true);
+                        }
+                        let mut b = serde_json::to_vec(&rep).unwrap();
+                        b.push(0);
+                        let _ = w.write_all(&b).await;
+                    }
+                    let _ = w.flush().await;
+                    if more {
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let mut cfg = AndydConfig::default_local("phone-calls-reg");
+    cfg.dbus_address = Some(bus.address.clone());
+    cfg.framework_socket = fw_sock;
+    cfg.enable_projections = true;
+
+    let handle = AndydHandle::start(cfg).await.expect("start andyd");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let client = zbus::connection::Builder::address(bus.address.as_str())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+
+    let voice = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.freedesktop.ModemManager1")
+        .unwrap()
+        .path(PATH_MM_MODEM)
+        .unwrap()
+        .interface("org.freedesktop.ModemManager1.Modem.Voice")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+    let mut call_added_stream = voice.receive_signal("CallAdded").await.unwrap();
+
+    let fb = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.sigxcpu.Feedback")
+        .unwrap()
+        .path(PATH_FEEDBACK)
+        .unwrap()
+        .interface("org.sigxcpu.Feedback")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+
+    // 1. Incoming call arrives with caller number -> CallAdded + correct Caller ID/Direction/State/Reason
+    tel_tx
+        .send(vec![json!({
+            "id": 77,
+            "number": "+421901234567",
+            "direction": "incoming",
+            "state": "ringing_in"
+        })])
+        .unwrap();
+
+    let added_msg = tokio::time::timeout(Duration::from_secs(3), next_item(&mut call_added_stream))
+        .await
+        .expect("timed out waiting for Voice.CallAdded")
+        .expect("CallAdded stream ended");
+    let call_path: OwnedObjectPath = added_msg.body().deserialize().unwrap();
+    assert_eq!(call_path.as_str(), "/org/freedesktop/ModemManager1/Call/0");
+
+    let call_proxy = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.freedesktop.ModemManager1")
+        .unwrap()
+        .path(call_path.clone())
+        .unwrap()
+        .interface("org.freedesktop.ModemManager1.Call")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+    let mut state_stream = call_proxy.receive_signal("StateChanged").await.unwrap();
+
+    let number: String = call_proxy.get_property("Number").await.unwrap();
+    let direction: i32 = call_proxy.get_property("Direction").await.unwrap();
+    let state: i32 = call_proxy.get_property("State").await.unwrap();
+    let reason: i32 = call_proxy.get_property("StateReason").await.unwrap();
+    assert_eq!(number, "+421901234567");
+    assert_eq!(direction, 1, "expected MM_CALL_DIRECTION_INCOMING");
+    assert_eq!(state, 3, "expected MM_CALL_STATE_RINGING_IN");
+    assert_eq!(reason, 2, "expected MM_CALL_STATE_REASON_INCOMING_NEW");
+
+    // 2. Feedback phone-incoming-call triggers loudspeaker ringtone (SetRinging true) and EndFeedback stops it
+    let hints: HashMap<&str, ZValue<'_>> = HashMap::new();
+    let ring_id: u32 = fb
+        .call("TriggerFeedback", &("org.example.Phone", "phone-incoming-call", &hints, -1i32))
+        .await
+        .unwrap();
+    assert!(fw_calls.lock().await.iter().any(|(m, p)| {
+        m == "org.andy.Audio.SetRinging" && p == &json!({ "active": true })
+    }));
+
+    // 3. Quiet profile uses repeating ring vibration without loudspeaker ringtone; silent does neither
+    fb.set_property("Profile", "quiet").await.unwrap();
+    let quiet_id: u32 = fb
+        .call("TriggerFeedback", &("org.example.Phone", "phone-incoming-call", &hints, -1i32))
+        .await
+        .unwrap();
+    assert!(fw_calls.lock().await.iter().any(|(m, p)| {
+        m == "org.andy.Haptics.PlayWaveform" && p.get("repeatIndex") == Some(&json!(0))
+    }));
+    fb.call::<_, _, ()>("EndFeedback", &(quiet_id,)).await.unwrap();
+    // ring_id is still active so SetRinging(false) must NOT have fired yet
+    assert!(!fw_calls.lock().await.iter().any(|(m, p)| {
+        m == "org.andy.Audio.SetRinging" && p == &json!({ "active": false })
+    }));
+    fb.call::<_, _, ()>("EndFeedback", &(ring_id,)).await.unwrap();
+    assert!(fw_calls.lock().await.iter().any(|(m, p)| {
+        m == "org.andy.Audio.SetRinging" && p == &json!({ "active": false })
+    }));
+
+    // 4. Missed call termination emits StateChanged(3 -> 7, reason=4) so call loggers record Recents
+    tel_tx.send(vec![]).unwrap();
+    let term_msg = tokio::time::timeout(Duration::from_secs(3), next_item(&mut state_stream))
+        .await
+        .expect("timed out waiting for Call.StateChanged(TERMINATED)")
+        .expect("StateChanged stream ended");
+    let (old_s, new_s, term_reason): (i32, i32, u32) = term_msg.body().deserialize().unwrap();
+    assert_eq!((old_s, new_s, term_reason), (3, 7, 4));
+
+    // 5. Late caller-number enrichment updates MmCall.Number and emits PropertiesChanged
+    tel_tx
+        .send(vec![json!({
+            "id": 78,
+            "number": "",
+            "direction": "incoming",
+            "state": "ringing_in"
+        })])
+        .unwrap();
+    let added2 = tokio::time::timeout(Duration::from_secs(3), next_item(&mut call_added_stream))
+        .await
+        .expect("timed out waiting for second Voice.CallAdded")
+        .expect("CallAdded stream ended");
+    let call2_path: OwnedObjectPath = added2.body().deserialize().unwrap();
+    let call2_proxy = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.freedesktop.ModemManager1")
+        .unwrap()
+        .path(call2_path.clone())
+        .unwrap()
+        .interface("org.freedesktop.ModemManager1.Call")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+    let call2_props = zbus::fdo::PropertiesProxy::builder(&client)
+        .destination("org.freedesktop.ModemManager1")
+        .unwrap()
+        .path(call2_path)
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let mut prop_changes = call2_props.receive_properties_changed().await.unwrap();
+
+    tel_tx
+        .send(vec![json!({
+            "id": 78,
+            "number": "+421905555111",
+            "direction": "incoming",
+            "state": "ringing_in"
+        })])
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let mut saw_number_prop_change = false;
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Some(sig)) = tokio::time::timeout(Duration::from_millis(500), next_item(&mut prop_changes)).await {
+            if let Ok(args) = sig.args() {
+                if args.changed_properties().contains_key("Number") {
+                    saw_number_prop_change = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(saw_number_prop_change, "expected PropertiesChanged for MmCall.Number");
+    let enriched: String = call2_proxy.get_property("Number").await.unwrap();
+    assert_eq!(enriched, "+421905555111");
 
     handle.stop().await;
 }

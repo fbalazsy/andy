@@ -111,6 +111,14 @@ methods:
       api: [android.media.AudioManager#abandonAudioFocusRequest]
     authorization: none
     status: implemented
+  SetRinging:
+    description: Starts or stops the system incoming-call ringtone and repeating ring vibration according to ringer policy.
+    parameters: {active: bool}
+    returns: {playing: bool}
+    android:
+      api: [android.media.RingtoneManager#getRingtone, android.os.Vibrator#vibrate]
+    authorization: none
+    status: implemented
   Monitor:
     description: Streams volume, ringer, DND, mic-mute and active route changes.
     streaming: true

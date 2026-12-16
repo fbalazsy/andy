@@ -220,9 +220,16 @@ if [[ "$ANDY_PROFILE" != "generic" && "$ANDY_PROFILE" != "none" ]]; then
     done
 fi
 
+ANDY_BIN="${ANDY_BIN:-$(command -v andy || echo /usr/local/bin/andy)}"
+if [[ ! -x "$ANDY_BIN" && -x /system_ext/bin/andy ]]; then
+    ANDY_BIN=/system_ext/bin/andy
+fi
+
 # 1. Private D-Bus shared across BOTH session and system bus addresses so
 #    Freedesktop services exported by `andyd` (UPower, NetworkManager, BlueZ,
-#    login1.Session) work unmodified in any desktop shell (Quickshell, KDE Plasma, Phosh, Sway, Waybar).
+#    ModemManager1, login1.Session) work unmodified in any desktop shell (Quickshell, KDE Plasma, Phosh, Sway, Waybar).
+#    Placed in `andy/background` via `org.andy.Supervisor.EnsureSession` so incoming calls,
+#    SMS, and notifications keep flowing while `andy/gui` is frozen during screen-off deep sleep.
 DBUS_SOCK="$XDG_RUNTIME_DIR/bus"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$DBUS_SOCK"
 export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
@@ -231,18 +238,25 @@ if [[ -S "$DBUS_SOCK" ]] && ! dbus-send --session --dest=org.freedesktop.DBus --
 fi
 if [[ ! -S "$DBUS_SOCK" ]]; then
     run rm -f "$XDG_RUNTIME_DIR/pipewire-0" "$XDG_RUNTIME_DIR/pulse/native" 2>/dev/null || true
-    run_bg dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile
+    _dbus_started_bg=0
+    if [[ "$DRY_RUN" -eq 0 && -x "$ANDY_BIN" && -S "$ANDY_RUNTIME_DIR/org.andy.Supervisor" ]]; then
+        _dbus_bin="$(command -v dbus-daemon || echo /usr/bin/dbus-daemon)"
+        if "$ANDY_BIN" call --socket "$ANDY_RUNTIME_DIR/org.andy.Supervisor" \
+            org.andy.Supervisor.EnsureSession \
+            "{\"spec\":{\"program\":\"$_dbus_bin\",\"args\":[\"--session\",\"--address=$DBUS_SESSION_BUS_ADDRESS\",\"--nofork\",\"--nopidfile\"],\"class\":\"background\",\"name\":\"dbus-daemon\",\"env\":{\"HOME\":\"$HOME\",\"USER\":\"$USER\",\"XDG_RUNTIME_DIR\":\"$XDG_RUNTIME_DIR\"}}}" \
+            >/dev/null 2>&1; then
+            _dbus_started_bg=1
+        fi
+    fi
+    if [[ "$_dbus_started_bg" -eq 0 ]]; then
+        run_bg dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile
+    fi
     if [[ "$DRY_RUN" -eq 0 ]]; then
         for _ in $(seq 1 100); do
             [[ -S "$DBUS_SOCK" ]] && break
             sleep 0.02
         done
     fi
-fi
-
-ANDY_BIN="${ANDY_BIN:-$(command -v andy || echo /usr/local/bin/andy)}"
-if [[ ! -x "$ANDY_BIN" && -x /system_ext/bin/andy ]]; then
-    ANDY_BIN=/system_ext/bin/andy
 fi
 
 # 2. PipeWire + WirePlumber + PipeWire-Pulse -> Android AAudio FIFO bridge.
@@ -282,10 +296,28 @@ fi
 
 # 3. andyd: consumes the org.andy Varlink interfaces (/run/andy/org.andy.Framework) and
 #    projects them onto the freedesktop D-Bus interfaces (spec/projections).
+#    Placed in `andy/background` so telephony, SMS, and notifications stay live during screen-off.
 if [[ -x "$ANDY_BIN" ]]; then
-    supervise_bg "$ANDY_BIN" daemon \
-        --bus "$DBUS_SESSION_BUS_ADDRESS" \
-        --applications-dir "$XDG_DATA_HOME/applications"
+    _andyd_started_bg=0
+    if [[ "$DRY_RUN" -eq 0 && -S "$ANDY_RUNTIME_DIR/org.andy.Supervisor" ]]; then
+        if "$ANDY_BIN" call --socket "$ANDY_RUNTIME_DIR/org.andy.Supervisor" \
+            org.andy.Supervisor.EnsureSession \
+            "{\"spec\":{\"program\":\"$ANDY_BIN\",\"args\":[\"daemon\",\"--bus\",\"$DBUS_SESSION_BUS_ADDRESS\",\"--applications-dir\",\"$XDG_DATA_HOME/applications\"],\"class\":\"background\",\"name\":\"andyd\",\"env\":{\"HOME\":\"$HOME\",\"USER\":\"$USER\",\"PATH\":\"$PATH\",\"LANG\":\"$LANG\",\"XDG_RUNTIME_DIR\":\"$XDG_RUNTIME_DIR\",\"XDG_DATA_HOME\":\"$XDG_DATA_HOME\",\"ANDY_RUNTIME_DIR\":\"$ANDY_RUNTIME_DIR\",\"DBUS_SESSION_BUS_ADDRESS\":\"$DBUS_SESSION_BUS_ADDRESS\",\"DBUS_SYSTEM_BUS_ADDRESS\":\"$DBUS_SYSTEM_BUS_ADDRESS\"}}}" \
+            >/dev/null 2>&1; then
+            _andyd_started_bg=1
+        fi
+    fi
+    if [[ "$_andyd_started_bg" -eq 0 ]]; then
+        supervise_bg "$ANDY_BIN" daemon \
+            --bus "$DBUS_SESSION_BUS_ADDRESS" \
+            --applications-dir "$XDG_DATA_HOME/applications"
+    fi
+fi
+
+# 3a. Optional profile post-init hook once D-Bus and andyd are live (for profile-specific
+#     background daemons that must stay unfrozen in `andy/background` across screen-off).
+if declare -F andy_profile_post_init >/dev/null 2>&1; then
+    andy_profile_post_init
 fi
 
 # 3b. Optional `virgl_test_server` fallback (only when explicitly requested via ANDY_ENABLE_VIRGL_GL=1;

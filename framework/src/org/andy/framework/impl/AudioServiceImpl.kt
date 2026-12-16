@@ -6,9 +6,18 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.media.ToneGenerator
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.telecom.TelecomManager
+import android.util.Log
 import android.view.KeyEvent
+import java.util.concurrent.atomic.AtomicBoolean
 import org.andy.framework.service.AndyFrameworkService
 import org.andy.framework.service.ringer
 import org.andy.framework.varlink.AudioIdl
@@ -21,6 +30,12 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
 
     private val focusLock = Any()
     private var heldFocusRequest: AudioFocusRequest? = null
+
+    private val ringLock = Any()
+    private val ringingActive = AtomicBoolean(false)
+    private var activeRingtone: Ringtone? = null
+    private var fallbackTone: ToneGenerator? = null
+    private var ringVibrating: Boolean = false
 
     fun changed() = hub.publish { AudioIdl.MonitorReply(currentEvent()) }
 
@@ -52,13 +67,15 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
                     am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
                 }
                 AudioIdl.SetVolumeParamsStep.LOWER -> {
-                    if (am.mode == AudioManager.MODE_RINGTONE && autoStream) {
+                    if ((am.mode == AudioManager.MODE_RINGTONE || ringingActive.get()) && autoStream) {
+                        setRingingInternal(false)
                         runCatching { svc.getSystemService(TelecomManager::class.java)?.silenceRinger() }
                     }
                     am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
                 }
                 AudioIdl.SetVolumeParamsStep.TOGGLE_MUTE -> {
-                    if (am.mode == AudioManager.MODE_RINGTONE && autoStream) {
+                    if ((am.mode == AudioManager.MODE_RINGTONE || ringingActive.get()) && autoStream) {
+                        setRingingInternal(false)
                         runCatching { svc.getSystemService(TelecomManager::class.java)?.silenceRinger() }
                     }
                     if (stream == AudioManager.STREAM_RING) {
@@ -73,7 +90,8 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
                     }
                 }
                 AudioIdl.SetVolumeParamsStep.MUTE -> {
-                    if (am.mode == AudioManager.MODE_RINGTONE && autoStream) {
+                    if ((am.mode == AudioManager.MODE_RINGTONE || ringingActive.get()) && autoStream) {
+                        setRingingInternal(false)
                         runCatching { svc.getSystemService(TelecomManager::class.java)?.silenceRinger() }
                     }
                     if (stream == AudioManager.STREAM_RING) {
@@ -92,8 +110,20 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
             }
         }
 
-        changed()
         val pct = streamVolumePercent(am, stream)
+        // Mirror single-bar desktop volume adjustments onto STREAM_RING while in normal ringer mode
+        // so raising volume from the session volume key/slider also controls loudspeaker ringtone level.
+        if (autoStream &&
+            stream == AudioManager.STREAM_MUSIC &&
+            !ringingActive.get() &&
+            am.mode == AudioManager.MODE_NORMAL &&
+            am.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
+            pct > 0
+        ) {
+            syncRingStreamVolume(am, pct)
+        }
+
+        changed()
         val muted = pct == 0 || am.isStreamMute(stream)
         return AudioIdl.SetVolumeReply(percent = pct.toLong(), muted = muted)
     }
@@ -234,6 +264,133 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
         return AudioIdl.AbandonFocusReply()
     }
 
+    override fun setRinging(params: AudioIdl.SetRingingParams, call: CallContext): AudioIdl.SetRingingReply =
+        AudioIdl.SetRingingReply(playing = setRingingInternal(params.active))
+
+    /**
+     * Plays or stops the Android system ringtone on the loudspeaker (`USAGE_NOTIFICATION_RINGTONE`)
+     * plus repeating ring vibration according to the current Android ringer mode.
+     */
+    internal fun setRingingInternal(active: Boolean): Boolean {
+        synchronized(ringLock) {
+            if (!active) {
+                stopRingLocked()
+                return false
+            }
+            val am = svc.getSystemService(AudioManager::class.java) ?: return false
+            val mode = am.ringerMode
+            if (mode == AudioManager.RINGER_MODE_SILENT) {
+                stopRingLocked()
+                return false
+            }
+            stopRingLocked()
+            var started = false
+            if (mode == AudioManager.RINGER_MODE_NORMAL) {
+                // Ensure no stale earpiece communication device traps the ringtone away from the speaker.
+                if (am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                    runCatching { am.clearCommunicationDevice() }
+                }
+                if (am.isStreamMute(AudioManager.STREAM_RING)) {
+                    runCatching { am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0) }
+                }
+                if (am.getStreamVolume(AudioManager.STREAM_RING) <= 0) {
+                    val fallbackPct = streamVolumePercent(am, AudioManager.STREAM_MUSIC).takeIf { it > 0 } ?: 70
+                    syncRingStreamVolume(am, fallbackPct)
+                }
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val candidateUris = listOfNotNull(
+                    runCatching { RingtoneManager.getActualDefaultRingtoneUri(svc, RingtoneManager.TYPE_RINGTONE) }.getOrNull(),
+                    runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) }.getOrNull(),
+                    Settings.System.DEFAULT_RINGTONE_URI,
+                    runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) }.getOrNull(),
+                ).distinct()
+                for (uri in candidateUris) {
+                    val rt = runCatching { RingtoneManager.getRingtone(svc, uri) }.getOrNull() ?: continue
+                    val ok = runCatching {
+                        rt.audioAttributes = attrs
+                        rt.isLooping = true
+                        rt.play()
+                        true
+                    }.onFailure {
+                        Log.w(AndyFrameworkService.TAG, "Ringtone play failed for $uri: ${it.message}")
+                    }.getOrDefault(false)
+                    if (ok) {
+                        activeRingtone = rt
+                        started = true
+                        break
+                    }
+                }
+                if (!started) {
+                    // Fallback synthetic ringtone when a minimal system image lacks ringtone assets.
+                    runCatching {
+                        val tg = ToneGenerator(AudioManager.STREAM_RING, 100)
+                        if (tg.startTone(ToneGenerator.TONE_SUP_RINGTONE)) {
+                            fallbackTone = tg
+                            started = true
+                        } else {
+                            tg.release()
+                        }
+                    }.onFailure {
+                        Log.w(AndyFrameworkService.TAG, "Fallback ring ToneGenerator failed: ${it.message}")
+                    }
+                }
+            }
+            if (mode == AudioManager.RINGER_MODE_VIBRATE ||
+                (mode == AudioManager.RINGER_MODE_NORMAL && svc.ringer().vibrateOnRing)
+            ) {
+                val vib = ringVibrator()
+                if (vib != null && vib.hasVibrator()) {
+                    runCatching {
+                        val effect = VibrationEffect.createWaveform(longArrayOf(0L, 800L, 1000L), 0)
+                        val vAttrs = VibrationAttributes.Builder()
+                            .setUsage(VibrationAttributes.USAGE_RINGTONE)
+                            .build()
+                        vib.vibrate(effect, vAttrs)
+                        ringVibrating = true
+                        started = true
+                    }.onFailure {
+                        Log.w(AndyFrameworkService.TAG, "Ring vibration failed: ${it.message}")
+                    }
+                }
+            }
+            ringingActive.set(started)
+            return started
+        }
+    }
+
+    private fun stopRingLocked() {
+        activeRingtone?.let { rt -> runCatching { rt.stop() } }
+        activeRingtone = null
+        fallbackTone?.let { tg ->
+            runCatching { tg.stopTone() }
+            runCatching { tg.release() }
+        }
+        fallbackTone = null
+        if (ringVibrating) {
+            runCatching { ringVibrator()?.cancel() }
+            ringVibrating = false
+        }
+        ringingActive.set(false)
+    }
+
+    private fun ringVibrator(): Vibrator? =
+        svc.getSystemService(VibratorManager::class.java)?.defaultVibrator
+
+    private fun syncRingStreamVolume(am: AudioManager, percent: Int) {
+        val pct = percent.coerceIn(1, 100)
+        val min = runCatching { am.getStreamMinVolume(AudioManager.STREAM_RING) }.getOrDefault(0).coerceAtLeast(0)
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_RING).coerceAtLeast(1)
+        val span = (max - min).coerceAtLeast(1)
+        val target = (min + ((pct * span + 50) / 100)).coerceIn(maxOf(min, 1), max)
+        if (am.isStreamMute(AudioManager.STREAM_RING)) {
+            runCatching { am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0) }
+        }
+        runCatching { am.setStreamVolume(AudioManager.STREAM_RING, target, 0) }
+    }
+
     override fun monitor(
         params: AudioIdl.MonitorParams,
         call: CallContext,
@@ -326,10 +483,10 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
         AudioIdl.Stream.VOICE_CALL -> AudioManager.STREAM_VOICE_CALL
         AudioIdl.Stream.NOTIFICATION -> AudioManager.STREAM_NOTIFICATION
         AudioIdl.Stream.ALARM -> AudioManager.STREAM_ALARM
-        null -> when (am.mode) {
-            AudioManager.MODE_RINGTONE -> AudioManager.STREAM_RING
-            AudioManager.MODE_IN_CALL,
-            AudioManager.MODE_IN_COMMUNICATION -> AudioManager.STREAM_VOICE_CALL
+        null -> when {
+            am.mode == AudioManager.MODE_RINGTONE || ringingActive.get() -> AudioManager.STREAM_RING
+            am.mode == AudioManager.MODE_IN_CALL ||
+                am.mode == AudioManager.MODE_IN_COMMUNICATION -> AudioManager.STREAM_VOICE_CALL
             else -> AudioManager.STREAM_MUSIC
         }
     }

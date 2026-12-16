@@ -105,6 +105,10 @@ Linux: ``module-andy-aaudio`` (PipeWire 1.4), ``org.mpris.MediaPlayer2.Player`` 
      - implemented
      - none
      - Releases previously requested Android AudioFocus.
+   * - ``SetRinging(active: bool) -> (playing: bool)``
+     - implemented
+     - none
+     - Starts or stops the system incoming-call ringtone and repeating ring vibration according to ringer policy.
    * - ``Monitor() -> (event: AudioEvent)``
      - implemented
      - none

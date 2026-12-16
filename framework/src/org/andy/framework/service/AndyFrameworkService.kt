@@ -39,7 +39,9 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.PersistableBundle
+import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.provider.Telephony
 import android.system.Os
@@ -341,6 +343,9 @@ class AndyFrameworkService : Service() {
 
         AndyNotificationListenerService.onChanged = { removedKey -> postEvent { notifications.changed(removedKey) } }
         AndyInCallService.stateChangeListener = { postEvent { telephony.modemChanged() } }
+        AndyInCallService.incomingCallRingingListener = { postEvent { wakeForIncomingCall() } }
+        AndyInCallService.ringingEndedListener = { postEvent { audio.setRingingInternal(false) } }
+        AndyInCallService.fallbackIncomingNumber = { lastIncomingNumber }
         audioBridge = AudioFifoBridge(this).also { it.start() }
         orientationBridge = OrientationTracker(
             context = this,
@@ -547,6 +552,7 @@ class AndyFrameworkService : Service() {
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_CALL_LOG,
             Manifest.permission.SEND_SMS,
             Manifest.permission.RECEIVE_SMS,
             Manifest.permission.READ_SMS,
@@ -706,6 +712,10 @@ class AndyFrameworkService : Service() {
         if (active === this) active = null
         AndyNotificationListenerService.onChanged = null
         AndyInCallService.stateChangeListener = null
+        AndyInCallService.incomingCallRingingListener = null
+        AndyInCallService.ringingEndedListener = null
+        AndyInCallService.fallbackIncomingNumber = null
+        runCatching { audio.setRingingInternal(false) }
         runCatching { audioBridge?.stop() }
         audioBridge = null
         runCatching { orientationBridge?.stop() }
@@ -723,6 +733,38 @@ class AndyFrameworkService : Service() {
         runCatching { if (::eventThread.isInitialized) eventThread.quitSafely() }
         executor.shutdownNow()
         super.onDestroy()
+    }
+
+    /**
+     * Wakes Display 0 and thaws `andy/gui` when an incoming call begins ringing so the session's
+     * incoming-call UI renders immediately over the lockscreen even from deep sleep.
+     */
+    internal fun wakeForIncomingCall() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm != null && !pm.isInteractive) {
+            val woke = runCatching {
+                PowerManager::class.java.getMethod(
+                    "wakeUp",
+                    Long::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    String::class.java,
+                ).invoke(pm, SystemClock.uptimeMillis(), 2 /* WAKE_REASON_APPLICATION */, "andy:incoming-call")
+                true
+            }.getOrDefault(false)
+            if (!woke) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    val wl = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "andy:incoming-call-wake",
+                    )
+                    wl.acquire(3_000L)
+                }
+            }
+        }
+        executor.execute {
+            supervisor.setScreen(true)
+        }
     }
 
     /** Forwards the resolver configuration of the default network to the supervisor when it changed. */
@@ -818,9 +860,16 @@ class AndyFrameworkService : Service() {
                         }
                         TelephonyManager.ACTION_PHONE_STATE_CHANGED -> {
                             @Suppress("DEPRECATION")
-                            intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)?.let { lastIncomingNumber = it }
-                            if (intent.getStringExtra(TelephonyManager.EXTRA_STATE) == TelephonyManager.EXTRA_STATE_IDLE) {
-                                lastIncomingNumber = ""
+                            intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { lastIncomingNumber = it }
+                            when (intent.getStringExtra(TelephonyManager.EXTRA_STATE)) {
+                                TelephonyManager.EXTRA_STATE_RINGING -> wakeForIncomingCall()
+                                TelephonyManager.EXTRA_STATE_IDLE -> {
+                                    lastIncomingNumber = ""
+                                    audio.setRingingInternal(false)
+                                }
+                                TelephonyManager.EXTRA_STATE_OFFHOOK -> audio.setRingingInternal(false)
                             }
                             telephony.modemChanged()
                         }

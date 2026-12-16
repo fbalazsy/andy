@@ -40,6 +40,15 @@ class AndyInCallService : InCallService() {
         @Volatile
         var stateChangeListener: (() -> Unit)? = null
 
+        @Volatile
+        var incomingCallRingingListener: (() -> Unit)? = null
+
+        @Volatile
+        var ringingEndedListener: (() -> Unit)? = null
+
+        @Volatile
+        var fallbackIncomingNumber: (() -> String)? = null
+
         private data class PendingDial(
             val id: Long,
             val number: String,
@@ -105,12 +114,17 @@ class AndyInCallService : InCallService() {
                     else -> TelephonyIdl.CallState.UNKNOWN
                 }
                 val details = c.details
-                val incoming = details?.callDirection == Call.Details.DIRECTION_INCOMING
+                val incoming = details?.callDirection == Call.Details.DIRECTION_INCOMING ||
+                    (state == TelephonyIdl.CallState.RINGING_IN &&
+                        details?.callDirection != Call.Details.DIRECTION_OUTGOING)
                 val connected = details?.connectTimeMillis ?: 0L
+                val rawNumber = details?.handle?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+                    ?: details?.gatewayInfo?.originalAddress?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+                    ?: if (incoming) fallbackIncomingNumber?.invoke()?.takeIf { it.isNotBlank() } ?: "" else ""
                 out.add(
                     TelephonyIdl.Call(
                         id = callIds[c] ?: 0L,
-                        number = details?.handle?.schemeSpecificPart ?: "",
+                        number = rawNumber,
                         direction = if (incoming) TelephonyIdl.CallDirection.INCOMING else TelephonyIdl.CallDirection.OUTGOING,
                         state = state,
                         startedUsec = if (connected > 0) connected * 1000 else null,
@@ -246,6 +260,11 @@ class AndyInCallService : InCallService() {
             } else {
                 disconnectCooldownUntilElapsedMs = 0L
             }
+            if (state == Call.STATE_RINGING) {
+                incomingCallRingingListener?.invoke()
+            } else if (!hasAnyRingingCall()) {
+                ringingEndedListener?.invoke()
+            }
             updateProximityLock()
             stateChangeListener?.invoke()
         }
@@ -282,7 +301,11 @@ class AndyInCallService : InCallService() {
         }
         call.registerCallback(callCallback)
         @Suppress("DEPRECATION")
-        Log.i(TAG, "Tracking call (state=${call.state})")
+        val initialState = call.state
+        Log.i(TAG, "Tracking call (state=$initialState)")
+        if (initialState == Call.STATE_RINGING) {
+            incomingCallRingingListener?.invoke()
+        }
         updateProximityLock()
         stateChangeListener?.invoke()
     }
@@ -292,9 +315,22 @@ class AndyInCallService : InCallService() {
         trackedCalls.remove(call)
         callIds.remove(call)
         markDisconnectCooldownIfNoLiveCalls()
+        if (!hasAnyRingingCall()) {
+            ringingEndedListener?.invoke()
+        }
         updateProximityLock()
         stateChangeListener?.invoke()
         super.onCallRemoved(call)
+    }
+
+    override fun onSilenceRinger() {
+        super.onSilenceRinger()
+        ringingEndedListener?.invoke()
+    }
+
+    private fun hasAnyRingingCall(): Boolean = trackedCalls.any {
+        @Suppress("DEPRECATION")
+        it.state == Call.STATE_RINGING
     }
 
     @Deprecated("Deprecated in Java")

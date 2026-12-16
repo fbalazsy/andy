@@ -339,6 +339,7 @@ pub mod audio {
         pub const SET_MIC_MUTED: &str = "org.andy.Audio.SetMicMuted";
         pub const REQUEST_FOCUS: &str = "org.andy.Audio.RequestFocus";
         pub const ABANDON_FOCUS: &str = "org.andy.Audio.AbandonFocus";
+        pub const SET_RINGING: &str = "org.andy.Audio.SetRinging";
         pub const MONITOR: &str = "org.andy.Audio.Monitor";
     }
 
@@ -482,6 +483,20 @@ pub mod audio {
     pub struct AbandonFocusReply {
     }
 
+    /// Parameters of `org.andy.Audio.SetRinging`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct SetRingingParams {
+        #[serde(rename = "active")]
+        pub active: bool,
+    }
+
+    /// Reply of `org.andy.Audio.SetRinging`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct SetRingingReply {
+        #[serde(rename = "playing")]
+        pub playing: bool,
+    }
+
     /// Parameters of `org.andy.Audio.Monitor`.
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     pub struct MonitorParams {
@@ -561,6 +576,12 @@ pub mod audio {
         /// Releases previously requested Android AudioFocus.
         pub async fn abandon_focus(&mut self, params: AbandonFocusParams) -> Result<AbandonFocusReply, Error> {
             let r: Reply<AbandonFocusReply> = self.conn.call("org.andy.Audio.AbandonFocus", &params).await?;
+            Ok(r.parameters)
+        }
+
+        /// Starts or stops the system incoming-call ringtone and repeating ring vibration according to ringer policy.
+        pub async fn set_ringing(&mut self, params: SetRingingParams) -> Result<SetRingingReply, Error> {
+            let r: Reply<SetRingingReply> = self.conn.call("org.andy.Audio.SetRinging", &params).await?;
             Ok(r.parameters)
         }
 

@@ -92,6 +92,7 @@ impl ProjectionHandle {
                 fw: fw.clone(),
                 next_id: Arc::new(AtomicU32::new(1)),
                 active_events: Mutex::new(HashSet::new()),
+                active_ring_ids: Mutex::new(HashSet::new()),
             },
         )
         .await
@@ -796,25 +797,39 @@ impl ProjectionHandle {
             };
             if let Some((local_id, old_state, path)) = existing {
                 active_ids.insert(local_id);
-                {
+                let reason = mm_call_state_reason(target_state);
+                let number_updated = {
                     let mut g = self.state.write().await;
                     if let Some(rec) = g.mm_calls.get_mut(&local_id) {
                         rec.call_id = Some(c.id);
                         rec.state = target_state;
+                        rec.state_reason = reason;
                         rec.direction = target_dir;
-                        if !c.number.is_empty() {
+                        if !c.number.is_empty() && rec.number != c.number {
                             rec.number = c.number.clone();
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if old_state != target_state || number_updated {
+                    if let Ok(ci) = obj.interface::<_, MmCall>(path.as_str()).await {
+                        let em = ci.signal_emitter();
+                        if number_updated {
+                            let _ = ci.get().await.number_changed(em).await;
+                        }
+                        if old_state != target_state {
+                            let _ = ci.get().await.state_changed(em).await;
+                            let _ = ci.get().await.state_reason_changed(em).await;
+                            let _ = MmCall::state_changed_signal(em, old_state, target_state, reason as u32).await;
                         }
                     }
                 }
-                if old_state != target_state {
-                    if let Ok(ci) = obj.interface::<_, MmCall>(path.as_str()).await {
-                        let em = ci.signal_emitter();
-                        let _ = ci.get().await.state_changed(em).await;
-                        let _ = MmCall::state_changed_signal(em, old_state, target_state, 0).await;
-                    }
-                }
             } else {
+                let reason = mm_call_state_reason(target_state);
                 let (local_id, path) = {
                     let mut g = self.state.write().await;
                     let id = g.next_mm_call_id;
@@ -828,7 +843,7 @@ impl ProjectionHandle {
                             number: c.number.clone(),
                             direction: target_dir,
                             state: target_state,
-                            state_reason: 0,
+                            state_reason: reason,
                             created_at: Instant::now(),
                             terminated_at: None,
                         },
@@ -862,17 +877,20 @@ impl ProjectionHandle {
                 .collect()
         };
         for (local_id, old_state, path) in ended {
+            let reason = mm_call_state_reason(MM_CALL_TERMINATED);
             {
                 let mut g = self.state.write().await;
                 if let Some(rec) = g.mm_calls.get_mut(&local_id) {
                     rec.state = MM_CALL_TERMINATED;
+                    rec.state_reason = reason;
                     rec.terminated_at = Some(Instant::now());
                 }
             }
             if let Ok(ci) = obj.interface::<_, MmCall>(path.as_str()).await {
                 let em = ci.signal_emitter();
                 let _ = ci.get().await.state_changed(em).await;
-                let _ = MmCall::state_changed_signal(em, old_state, MM_CALL_TERMINATED, 0).await;
+                let _ = ci.get().await.state_reason_changed(em).await;
+                let _ = MmCall::state_changed_signal(em, old_state, MM_CALL_TERMINATED, reason as u32).await;
             }
         }
 

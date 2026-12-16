@@ -52,6 +52,9 @@ method RequestFocus(usage: Stream, duckable: bool) -> (granted: bool)
 # Releases previously requested Android AudioFocus.
 method AbandonFocus() -> ()
 
+# Starts or stops the system incoming-call ringtone and repeating ring vibration according to ringer policy.
+method SetRinging(active: bool) -> (playing: bool)
+
 # Streams volume, ringer, DND, mic-mute and active route changes.
 # Call with more=true.
 method Monitor() -> (event: AudioEvent)
