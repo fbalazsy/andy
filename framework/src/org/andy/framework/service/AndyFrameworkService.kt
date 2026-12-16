@@ -21,6 +21,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.LocalServerSocket
@@ -858,6 +859,8 @@ class AndyFrameworkService : Service() {
                                 else -> bluetooth.changed()
                             }
                         }
+                        AudioManager.RINGER_MODE_CHANGED_ACTION,
+                        NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> audio.changed()
                         TelephonyManager.ACTION_PHONE_STATE_CHANGED -> {
                             @Suppress("DEPRECATION")
                             intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
@@ -906,6 +909,8 @@ class AndyFrameworkService : Service() {
                 BT_ACTION_BATTERY_LEVEL_CHANGED, BT_ACTION_ALIAS_CHANGED,
                 BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED,
                 BT_ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED,
+                AudioManager.RINGER_MODE_CHANGED_ACTION,
+                NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED,
                 TelephonyManager.ACTION_PHONE_STATE_CHANGED, SIM_STATE_CHANGED, DEFAULT_DATA_SUBSCRIPTION_CHANGED,
                 SubscriptionManager.ACTION_DEFAULT_SUBSCRIPTION_CHANGED, Telephony.Sms.Intents.SMS_RECEIVED_ACTION,
             )) addAction(a)

@@ -24,8 +24,8 @@ pub(crate) use power_display::*;
 
 use crate::framework::{monitor, Framework};
 use andy_varlink::{
-    apps, bluetooth, camera, display, network as vnet, notifications as vnotif, power, supervisor,
-    telephony, Connection as VarlinkConn,
+    apps, audio, bluetooth, camera, display, network as vnet, notifications as vnotif, power,
+    supervisor, telephony, Connection as VarlinkConn,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -182,6 +182,29 @@ impl ProjectionHandle {
         handle.sync_wifi_access_points().await;
         handle.sync_nm_saved_connections().await;
         Ok(handle)
+    }
+
+    pub async fn sync_feedback_profile(&self, mode: audio::RingerMode) {
+        let next = ringer_mode_to_feedback_profile(mode);
+        let changed = {
+            let mut g = self.state.write().await;
+            if g.feedback_profile == next {
+                false
+            } else {
+                g.feedback_profile = next.to_string();
+                true
+            }
+        };
+        if changed {
+            if let Ok(iface) = self
+                .connection
+                .object_server()
+                .interface::<_, FeedbackDaemon>(PATH_FEEDBACK)
+                .await
+            {
+                let _ = iface.get().await.profile_changed(iface.signal_emitter()).await;
+            }
+        }
     }
 
     pub async fn sync_wifi_access_points(&self) {
@@ -1468,6 +1491,20 @@ pub async fn run_monitors(
                 let st = st.clone();
                 async move {
                     st.write().await.torch = reply.event.torch;
+                }
+            })
+            .await;
+        }));
+    }
+
+    // 8b. org.andy.Audio.Monitor (sync Android ringer mode -> org.sigxcpu.Feedback.Profile)
+    {
+        let (fw, h, sd) = (fw.clone(), handle.clone(), shutdown.clone());
+        tasks.push(tokio::spawn(async move {
+            monitor::<audio::MonitorReply, _>(fw, audio::methods::MONITOR, sd, move |reply: audio::MonitorReply| {
+                let h = h.clone();
+                async move {
+                    h.sync_feedback_profile(reply.event.ringer).await;
                 }
             })
             .await;

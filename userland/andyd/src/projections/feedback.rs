@@ -12,6 +12,23 @@ use tokio::sync::Mutex;
 use zbus::interface;
 use zbus::zvariant::Value as ZValue;
 
+pub(crate) fn ringer_mode_to_feedback_profile(mode: audio::RingerMode) -> &'static str {
+    match mode {
+        audio::RingerMode::Normal => "full",
+        audio::RingerMode::Vibrate => "quiet",
+        audio::RingerMode::Silent => "silent",
+    }
+}
+
+pub(crate) fn feedback_profile_to_ringer_mode(profile: &str) -> Option<audio::RingerMode> {
+    match profile {
+        "full" => Some(audio::RingerMode::Normal),
+        "quiet" => Some(audio::RingerMode::Vibrate),
+        "silent" => Some(audio::RingerMode::Silent),
+        _ => None,
+    }
+}
+
 pub(crate) fn feedback_event_effect(event: &str) -> haptics::Effect {
     match event {
         "button-pressed" => haptics::Effect::Click,
@@ -99,14 +116,20 @@ impl FeedbackDaemon {
 
     #[zbus(property)]
     pub(crate) async fn set_profile(&self, profile: String) -> zbus::fdo::Result<()> {
-        match profile.as_str() {
-            "full" | "quiet" | "silent" => {
-                self.state.write().await.feedback_profile = profile;
-                Ok(())
-            }
-            _ => Err(zbus::fdo::Error::InvalidArgs(format!(
-                "unsupported feedback profile '{profile}'"
-            ))),
-        }
+        let mode = feedback_profile_to_ringer_mode(&profile).ok_or_else(|| {
+            zbus::fdo::Error::InvalidArgs(format!("unsupported feedback profile '{profile}'"))
+        })?;
+        let mut conn = self.fw.connect().await.map_err(dbus_error)?;
+        Audio::new(&mut conn)
+            .set_ringer(audio::SetRingerParams {
+                mode: Some(mode),
+                do_not_disturb: None,
+                vibrate_on_ring: None,
+                haptics: None,
+            })
+            .await
+            .map_err(dbus_error)?;
+        self.state.write().await.feedback_profile = profile;
+        Ok(())
     }
 }

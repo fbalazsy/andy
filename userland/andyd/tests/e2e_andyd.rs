@@ -306,6 +306,18 @@ fn default_mock_handler(method: &str, params: &Value) -> Vec<Value> {
                 }
             }
         })],
+        "org.andy.Audio.Monitor" => vec![json!({
+            "parameters": {
+                "event": {
+                    "ringer": "normal",
+                    "doNotDisturb": false,
+                    "dndFilter": "all",
+                    "micMuted": false,
+                    "activeOutput": "speaker"
+                }
+            }
+        })],
+        "org.andy.Audio.SetRinger" => vec![json!({ "parameters": {} })],
         "org.andy.Audio.SetRinging" => {
             let active = params.get("active").and_then(Value::as_bool).unwrap_or(false);
             vec![json!({ "parameters": { "playing": active } })]
@@ -1796,6 +1808,166 @@ async fn e2e_fdo_incoming_call_caller_id_ringtone_and_termination_lifecycle() {
     assert!(saw_number_prop_change, "expected PropertiesChanged for MmCall.Number");
     let enriched: String = call2_proxy.get_property("Number").await.unwrap();
     assert_eq!(enriched, "+421905555111");
+
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn e2e_fdo_feedback_profile_syncs_bidirectionally_with_android_ringer() {
+    async fn next_item<S: zbus::export::futures_core::Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
+        std::future::poll_fn(|cx| std::pin::Pin::new(&mut *stream).poll_next(cx)).await
+    }
+
+    let bus = PrivateDbus::start();
+    let dir = tempfile::tempdir().unwrap();
+    let fw_sock = dir.path().join("org.andy.Framework");
+    let fw_calls = Arc::new(Mutex::new(Vec::new()));
+    // Start in Android "vibrate" mode to verify andyd does NOT stay stuck advertising "full".
+    let (ringer_tx, ringer_rx) = tokio::sync::watch::channel::<String>("vibrate".into());
+
+    let calls_srv = fw_calls.clone();
+    let sock_srv = fw_sock.clone();
+    let tx_srv = ringer_tx.clone();
+    let _fw = tokio::spawn(async move {
+        let _ = std::fs::remove_file(&sock_srv);
+        let listener = tokio::net::UnixListener::bind(&sock_srv).unwrap();
+        loop {
+            let Ok((stream, _)) = listener.accept().await else { break };
+            let calls = calls_srv.clone();
+            let mut rx = ringer_rx.clone();
+            let tx = tx_srv.clone();
+            tokio::spawn(async move {
+                let (r, mut w) = stream.into_split();
+                let mut br = BufReader::new(r);
+                let mut buf = Vec::new();
+                while br.read_until(0, &mut buf).await.unwrap_or(0) > 0 {
+                    if buf.last() == Some(&0) {
+                        buf.pop();
+                    }
+                    let req: Value = match serde_json::from_slice(&buf) {
+                        Ok(v) => v,
+                        Err(_) => break,
+                    };
+                    buf.clear();
+                    let method = req["method"].as_str().unwrap_or("").to_string();
+                    let params = req.get("parameters").cloned().unwrap_or(json!({}));
+                    let more = req["more"].as_bool().unwrap_or(false);
+                    calls.lock().await.push((method.clone(), params.clone()));
+                    if method == "org.andy.Audio.Monitor" {
+                        async fn send_audio(w: &mut tokio::net::unix::OwnedWriteHalf, mode: &str) {
+                            let msg = json!({
+                                "continues": true,
+                                "parameters": {
+                                    "event": {
+                                        "ringer": mode,
+                                        "doNotDisturb": false,
+                                        "dndFilter": "all",
+                                        "micMuted": false,
+                                        "activeOutput": "speaker"
+                                    }
+                                }
+                            });
+                            let mut bytes = serde_json::to_vec(&msg).unwrap();
+                            bytes.push(0);
+                            let _ = w.write_all(&bytes).await;
+                            let _ = w.flush().await;
+                        }
+                        let initial = rx.borrow_and_update().clone();
+                        send_audio(&mut w, &initial).await;
+                        while rx.changed().await.is_ok() {
+                            let next = rx.borrow_and_update().clone();
+                            send_audio(&mut w, &next).await;
+                        }
+                        break;
+                    }
+                    if method == "org.andy.Audio.SetRinger" {
+                        if let Some(m) = params.get("mode").and_then(Value::as_str) {
+                            let _ = tx.send(m.to_string());
+                        }
+                    }
+                    let mut replies = default_mock_handler(&method, &params);
+                    for mut rep in replies.drain(..) {
+                        if more {
+                            rep["continues"] = json!(true);
+                        }
+                        let mut b = serde_json::to_vec(&rep).unwrap();
+                        b.push(0);
+                        let _ = w.write_all(&b).await;
+                    }
+                    let _ = w.flush().await;
+                    if more {
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    let mut cfg = AndydConfig::default_local("phone-ringer-sync");
+    cfg.dbus_address = Some(bus.address.clone());
+    cfg.framework_socket = fw_sock;
+    cfg.enable_projections = true;
+
+    let handle = AndydHandle::start(cfg).await.expect("start andyd");
+    let client = zbus::connection::Builder::address(bus.address.as_str())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let fb = zbus::proxy::Builder::<Proxy<'_>>::new(&client)
+        .destination("org.sigxcpu.Feedback")
+        .unwrap()
+        .path(PATH_FEEDBACK)
+        .unwrap()
+        .interface("org.sigxcpu.Feedback")
+        .unwrap()
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .unwrap();
+
+    // 1. Initial Android "vibrate" projects to Feedback.Profile = "quiet"
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let p: String = fb.get_property("Profile").await.unwrap();
+        if p == "quiet" {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "expected initial profile quiet, got {p}");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+
+    // 2. Android switching to "normal" emits PropertiesChanged and flips Profile -> "full"
+    let props = zbus::fdo::PropertiesProxy::builder(&client)
+        .destination("org.sigxcpu.Feedback")
+        .unwrap()
+        .path(PATH_FEEDBACK)
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let mut changes = props.receive_properties_changed().await.unwrap();
+    ringer_tx.send("normal".into()).unwrap();
+    let sig = tokio::time::timeout(Duration::from_secs(3), next_item(&mut changes))
+        .await
+        .expect("timed out waiting for Feedback.Profile PropertiesChanged")
+        .expect("PropertiesChanged stream ended");
+    assert!(sig.args().unwrap().changed_properties().contains_key("Profile"));
+    assert_eq!(fb.get_property::<String>("Profile").await.unwrap(), "full");
+
+    // 3. Setting Profile over D-Bus propagates org.andy.Audio.SetRinger
+    fb.set_property("Profile", "silent").await.unwrap();
+    assert_eq!(fb.get_property::<String>("Profile").await.unwrap(), "silent");
+    fb.set_property("Profile", "full").await.unwrap();
+    assert_eq!(fb.get_property::<String>("Profile").await.unwrap(), "full");
+    let recorded = fw_calls.lock().await.clone();
+    let set_modes: Vec<&str> = recorded
+        .iter()
+        .filter(|(m, _)| m == "org.andy.Audio.SetRinger")
+        .filter_map(|(_, p)| p.get("mode").and_then(Value::as_str))
+        .collect();
+    assert_eq!(set_modes, vec!["silent", "normal"]);
 
     handle.stop().await;
 }

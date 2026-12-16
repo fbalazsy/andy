@@ -140,6 +140,11 @@ class AndyInCallService : InCallService() {
             return out
         }
 
+        fun hasAnyRingingCall(): Boolean = trackedCalls.any {
+            @Suppress("DEPRECATION")
+            it.state == Call.STATE_RINGING
+        }
+
         fun answerRinging(): Boolean {
             for (c in trackedCalls) {
                 @Suppress("DEPRECATION")
@@ -328,10 +333,7 @@ class AndyInCallService : InCallService() {
         ringingEndedListener?.invoke()
     }
 
-    private fun hasAnyRingingCall(): Boolean = trackedCalls.any {
-        @Suppress("DEPRECATION")
-        it.state == Call.STATE_RINGING
-    }
+    private fun hasAnyRingingCall(): Boolean = Companion.hasAnyRingingCall()
 
     @Deprecated("Deprecated in Java")
     override fun onCallAudioStateChanged(audioState: CallAudioState?) {

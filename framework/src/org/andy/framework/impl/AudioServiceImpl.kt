@@ -19,6 +19,7 @@ import android.util.Log
 import android.view.KeyEvent
 import java.util.concurrent.atomic.AtomicBoolean
 import org.andy.framework.service.AndyFrameworkService
+import org.andy.framework.service.AndyInCallService
 import org.andy.framework.service.ringer
 import org.andy.framework.varlink.AudioIdl
 import org.andy.framework.varlink.AudioService
@@ -53,11 +54,16 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
         val autoStream = params.stream == null
 
         when {
-            params.percent != null -> setStreamPercent(am, stream, params.percent.toInt())
+            params.percent != null -> {
+                if (autoStream && params.percent > 0 && am.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+                    applyRingerMode(am, AudioManager.RINGER_MODE_NORMAL)
+                }
+                setStreamPercent(am, stream, params.percent.toInt())
+            }
             params.step != null -> when (params.step) {
                 AudioIdl.SetVolumeParamsStep.RAISE -> {
                     if (stream == AudioManager.STREAM_RING ||
-                        (autoStream && am.ringerMode == AudioManager.RINGER_MODE_SILENT)
+                        (autoStream && am.ringerMode != AudioManager.RINGER_MODE_NORMAL)
                     ) {
                         applyRingerMode(am, AudioManager.RINGER_MODE_NORMAL)
                     }
@@ -101,7 +107,9 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
                     }
                 }
                 AudioIdl.SetVolumeParamsStep.UNMUTE -> {
-                    if (stream == AudioManager.STREAM_RING) {
+                    if (stream == AudioManager.STREAM_RING ||
+                        (autoStream && am.ringerMode != AudioManager.RINGER_MODE_NORMAL)
+                    ) {
                         applyRingerMode(am, AudioManager.RINGER_MODE_NORMAL)
                     } else {
                         am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
@@ -275,16 +283,17 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
         synchronized(ringLock) {
             if (!active) {
                 stopRingLocked()
+                Log.i(AndyFrameworkService.TAG, "SetRinging(false)")
                 return false
             }
             val am = svc.getSystemService(AudioManager::class.java) ?: return false
             val mode = am.ringerMode
             if (mode == AudioManager.RINGER_MODE_SILENT) {
                 stopRingLocked()
+                Log.i(AndyFrameworkService.TAG, "SetRinging(true) skipped: ringerMode=SILENT")
                 return false
             }
             stopRingLocked()
-            var started = false
             if (mode == AudioManager.RINGER_MODE_NORMAL) {
                 // Ensure no stale earpiece communication device traps the ringtone away from the speaker.
                 if (am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_IN_COMMUNICATION) {
@@ -297,6 +306,19 @@ class AudioServiceImpl(private val svc: AndyFrameworkService) : AudioService {
                     val fallbackPct = streamVolumePercent(am, AudioManager.STREAM_MUSIC).takeIf { it > 0 } ?: 70
                     syncRingStreamVolume(am, fallbackPct)
                 }
+            }
+            if (AndyInCallService.hasAnyRingingCall()) {
+                // With IN_CALL_SERVICE_RINGING=false, Android Telecom delegates the configured system
+                // ringtone and vibration to SystemUI's RingtonePlayer (which holds media.player access).
+                // Avoid playing a duplicate local tone here.
+                Log.i(
+                    AndyFrameworkService.TAG,
+                    "SetRinging(true): Telecom owns ringtone (mode=$mode, ringVol=${am.getStreamVolume(AudioManager.STREAM_RING)})",
+                )
+                return true
+            }
+            var started = false
+            if (mode == AudioManager.RINGER_MODE_NORMAL) {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
