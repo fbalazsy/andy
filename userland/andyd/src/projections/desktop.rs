@@ -88,7 +88,7 @@ pub(crate) fn android_icons_dir(applications_dir: &Path) -> PathBuf {
         .join("andy-android")
 }
 
-pub const ICON_BADGE_MARKER: &str = ".andy-badge-v2";
+pub const ICON_BADGE_MARKER: &str = ".andy-badge-v3";
 
 /// Stock AOSP helper/picker packages kept enabled inside Android so Android apps have
 /// 100% vanilla intent targets (camera capture, contact/media pickers, WebView browser,
@@ -173,7 +173,7 @@ pub async fn hydrate_android_app_icons(applications_dir: &Path, apps: &[App], fw
     }
     if force_refresh && (refreshed_any || apps.iter().all(|a| !a.launchable)) {
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = fs::write(&badge_marker, b"v2\n");
+            let _ = fs::write(&badge_marker, b"v3\n");
         })
         .await;
     }
