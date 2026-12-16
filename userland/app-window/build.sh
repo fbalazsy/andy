@@ -13,7 +13,8 @@ for proto in \
     "$WP_DIR/stable/xdg-shell/xdg-shell.xml:xdg-shell" \
     "$WP_DIR/stable/viewporter/viewporter.xml:viewporter" \
     "$WP_DIR/stable/linux-dmabuf/linux-dmabuf-v1.xml:linux-dmabuf-v1" \
-    "$WP_DIR/staging/fractional-scale/fractional-scale-v1.xml:fractional-scale-v1"; do
+    "$WP_DIR/staging/fractional-scale/fractional-scale-v1.xml:fractional-scale-v1" \
+    "$WP_DIR/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml:idle-inhibit-unstable-v1"; do
     xml="${proto%%:*}"
     base="${proto##*:}"
     wayland-scanner client-header "$xml" "$TMP_GEN/${base}-client-protocol.h"
@@ -27,6 +28,7 @@ ${CC:-cc} -O2 -Wall -Wextra -Wno-unused-parameter \
     "$TMP_GEN/viewporter-protocol.c" \
     "$TMP_GEN/linux-dmabuf-v1-protocol.c" \
     "$TMP_GEN/fractional-scale-v1-protocol.c" \
+    "$TMP_GEN/idle-inhibit-unstable-v1-protocol.c" \
     -lwayland-client -lxkbcommon -lpthread \
     -o "$OUT"
 

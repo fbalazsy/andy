@@ -33,6 +33,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "fractional-scale-v1-client-protocol.h"
+#include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "linux-dmabuf-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -40,6 +41,8 @@
 #define FRAME_MAGIC_LE        0x46444E41U /* 'A','N','D','F' (framed fallback) */
 #define FRAME_SHM_MAGIC_LE    0x53444E41U /* 'A','N','D','S' (20B header-only SharedMemory slot) */
 #define FRAME_DMABUF_MAGIC_LE 0x44444E41U /* 'A','N','D','D' (20B header + 1 SCM_RIGHTS dma_buf fd) */
+#define FRAME_CTRL_MAGIC_LE   0x43444E41U /* 'A','N','D','C' (20B header-only stream control) */
+#define CTRL_KEEP_SCREEN_ON   1U          /* arg0: 1 = inhibit idle/lock, 0 = release */
 #define INPUT_MAGIC_LE     0x49444E41U /* 'A','N','D','I' */
 
 #define KIND_TOUCH          1
@@ -114,6 +117,9 @@ typedef struct {
     struct wp_viewporter*     viewporter;
     struct wp_fractional_scale_manager_v1* frac_scale_mgr;
     struct wp_fractional_scale_v1*         frac_scale;
+    struct zwp_idle_inhibit_manager_v1*    idle_inhibit_mgr;
+    struct zwp_idle_inhibitor_v1*          idle_inhibitor;
+    _Atomic bool                           want_idle_inhibit;
     struct wl_output*         output;
     struct wl_seat*           seat;
     struct wl_touch*          touch;
@@ -497,6 +503,28 @@ static bool remote_shmbuf_ensure(AppWin* app, int slot, uint32_t w, uint32_t h, 
 }
 
 static bool present_staged_frame(AppWin* app);
+static void write_frame_stat(AppWin* app, bool is_shm, const uint8_t* px, uint32_t w, uint32_t h, uint32_t stride);
+
+static void sync_idle_inhibitor(AppWin* app) {
+    bool want = atomic_load(&app->want_idle_inhibit) && !app->vd_suspended && app->surface != NULL;
+    bool changed = false;
+    if (want && !app->idle_inhibitor && app->idle_inhibit_mgr) {
+        app->idle_inhibitor = zwp_idle_inhibit_manager_v1_create_inhibitor(app->idle_inhibit_mgr, app->surface);
+        if (app->display) wl_display_flush(app->display);
+        changed = (app->idle_inhibitor != NULL);
+    } else if (!want && app->idle_inhibitor) {
+        zwp_idle_inhibitor_v1_destroy(app->idle_inhibitor);
+        app->idle_inhibitor = NULL;
+        if (app->display) wl_display_flush(app->display);
+        changed = true;
+    }
+    if (changed) {
+        const char* stats_env = getenv("ANDY_APP_WIN_STATS");
+        if (stats_env && stats_env[0] == '1') {
+            write_frame_stat(app, false, NULL, 0, 0, 0);
+        }
+    }
+}
 
 static void resume_vd_if_suspended(AppWin* app) {
     app->suspend_deadline_ms = 0;
@@ -506,6 +534,7 @@ static void resume_vd_if_suspended(AppWin* app) {
     }
     if (app->vd_suspended && app->mcp_fd >= 0) {
         app->vd_suspended = false;
+        sync_idle_inhibitor(app);
         send_input(app, KIND_VISIBILITY, 1, 0, 0.0f, 0.0f);
         if (app->frame_cb) {
             wl_callback_destroy(app->frame_cb);
@@ -601,16 +630,17 @@ static void write_frame_stat(AppWin* app, bool is_shm, const uint8_t* px, uint32
     snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", app->stat_path);
     int fd = open(tmp_path, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
     if (fd < 0) return;
-    char buf[320];
+    char buf[352];
     int len = snprintf(
         buf, sizeof(buf),
-        "frames=%llu\nshm=%d\nw=%u\nh=%u\nnon_black=%u\nunique_colors=%u\n",
+        "frames=%llu\nshm=%d\nw=%u\nh=%u\nnon_black=%u\nunique_colors=%u\nidle_inhibit=%d\n",
         (unsigned long long)app->frames_presented,
         is_shm ? 1 : 0,
         app->vd_w,
         app->vd_h,
         non_black,
-        unique_colors);
+        unique_colors,
+        app->idle_inhibitor != NULL ? 1 : 0);
     if (len > 0) {
         (void)write_all(fd, buf, (size_t)len);
     }
@@ -922,6 +952,15 @@ static void* frame_reader_thread(void* arg) {
         if (recv_fd >= 0) {
             close(recv_fd);
             recv_fd = -1;
+        }
+        if (hdr.magic == FRAME_CTRL_MAGIC_LE) {
+            if (hdr.width == CTRL_KEEP_SCREEN_ON) {
+                atomic_store(&app->want_idle_inhibit, hdr.height != 0U);
+                uint64_t one = 1;
+                ssize_t ignored = write(app->frame_efd, &one, sizeof(one));
+                (void)ignored;
+            }
+            continue;
         }
         if (hdr.magic == FRAME_SHM_MAGIC_LE) {
             if (hdr.width == 0 || hdr.height == 0 || hdr.stride == 0 || hdr.len > 1) {
@@ -1522,6 +1561,8 @@ static void registry_global(void* data, struct wl_registry* reg, uint32_t id,
         app->viewporter = wl_registry_bind(reg, id, &wp_viewporter_interface, 1);
     } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
         app->frac_scale_mgr = wl_registry_bind(reg, id, &wp_fractional_scale_manager_v1_interface, 1);
+    } else if (strcmp(iface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
+        app->idle_inhibit_mgr = wl_registry_bind(reg, id, &zwp_idle_inhibit_manager_v1_interface, 1);
     } else if (strcmp(iface, wl_output_interface.name) == 0 && !app->output) {
         app->output = wl_registry_bind(reg, id, &wl_output_interface, version < 3 ? version : 3);
         wl_output_add_listener(app->output, &output_listener, app);
@@ -1614,6 +1655,7 @@ int main(int argc, char** argv) {
     app.vd_w = 1080;
     app.vd_h = 2188;
     atomic_init(&app.running, true);
+    atomic_init(&app.want_idle_inhibit, false);
     app.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     pthread_mutex_init(&app.mcp_write_mu, NULL);
     pthread_mutex_init(&app.stage_mu, NULL);
@@ -1806,6 +1848,7 @@ int main(int argc, char** argv) {
             if (now_ms >= app.suspend_deadline_ms) {
                 app.vd_suspended = true;
                 app.suspend_deadline_ms = 0;
+                sync_idle_inhibitor(&app);
                 send_input(&app, KIND_VISIBILITY, 0, 0, 0.0f, 0.0f);
             } else {
                 uint64_t rem = app.suspend_deadline_ms - now_ms;
@@ -1829,6 +1872,7 @@ int main(int argc, char** argv) {
                 monotonic_ms() >= app.suspend_deadline_ms) {
                 app.vd_suspended = true;
                 app.suspend_deadline_ms = 0;
+                sync_idle_inhibitor(&app);
                 send_input(&app, KIND_VISIBILITY, 0, 0, 0.0f, 0.0f);
             }
             continue;
@@ -1854,6 +1898,7 @@ int main(int argc, char** argv) {
             uint64_t cnt = 0;
             ssize_t ignored = read(app.frame_efd, &cnt, sizeof(cnt));
             (void)ignored;
+            sync_idle_inhibitor(&app);
             present_staged_frame(&app);
         }
     }
@@ -1887,6 +1932,8 @@ int main(int argc, char** argv) {
     if (app.xkb_state) xkb_state_unref(app.xkb_state);
     if (app.xkb_keymap) xkb_keymap_unref(app.xkb_keymap);
     if (app.xkb_ctx) xkb_context_unref(app.xkb_ctx);
+    if (app.idle_inhibitor) zwp_idle_inhibitor_v1_destroy(app.idle_inhibitor);
+    if (app.idle_inhibit_mgr) zwp_idle_inhibit_manager_v1_destroy(app.idle_inhibit_mgr);
     if (app.frac_scale) wp_fractional_scale_v1_destroy(app.frac_scale);
     if (app.frac_scale_mgr) wp_fractional_scale_manager_v1_destroy(app.frac_scale_mgr);
     if (app.output) wl_output_destroy(app.output);

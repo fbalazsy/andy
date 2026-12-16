@@ -3,6 +3,7 @@ package org.andy.framework.service
 import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.companion.CompanionDeviceManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -14,6 +15,9 @@ import android.hardware.input.InputManager
 import android.hardware.input.VirtualTouchEvent
 import android.hardware.input.VirtualTouchscreen
 import android.media.ImageReader
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.net.LocalSocket
 import android.os.Bundle
 import android.os.Handler
@@ -63,6 +67,8 @@ object VirtualWindowManager {
     private const val FRAME_MAGIC_LE = 0x46444E41     // 'A','N','D','F' (fallback raw stream)
     private const val FRAME_SHM_MAGIC_LE = 0x53444E41 // 'A','N','D','S' (20B header-only SharedMemory slot)
     private const val FRAME_DMABUF_MAGIC_LE = 0x44444E41 // 'A','N','D','D' (20B header + 1 SCM_RIGHTS dma_buf fd)
+    private const val FRAME_CTRL_MAGIC_LE = 0x43444E41 // 'A','N','D','C' (20B header-only stream control)
+    private const val CTRL_KEEP_SCREEN_ON = 1         // arg0: 1 = inhibit idle/sleep, 0 = release
     private const val DRM_FORMAT_ABGR8888 = 0x34324241 // 'A','B','2','4' (RGBA8888 little-endian)
     private const val DRM_FORMAT_XBGR8888 = 0x34324258 // 'X','B','2','4' (RGBX8888 little-endian)
     private const val INPUT_MAGIC_LE = 0x49444E41     // 'A','N','D','I'
@@ -556,15 +562,103 @@ object VirtualWindowManager {
         var nextSlot = 0
         var videoWindowStartMs = SystemClock.uptimeMillis()
         var videoFrameCount = 0
-        var lastUserActivityPokeMs = 0L
+        var consecutiveActiveVideoSecs = 0
+        var mediaSessionPlaying = false
+        var sustainedVideoPlaying = false
+        var appliedKeepScreenOn = false
+        var screenWakeLock: PowerManager.WakeLock? = null
+        var mediaSessionManager: MediaSessionManager? = null
+        var activeSessionsListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
+        val attachedControllers = ArrayList<Pair<MediaController, MediaController.Callback>>()
+        val outLock = Any()
+        val bufOut = BufferedOutputStream(rawOut, 64 * 1024)
+        var rowBuf = ByteArray(0)
+        var frameBuf: ByteArray? = null
+        val hdrBuf = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+        val safePkg = pkg.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+        fun sendStreamControl(kind: Int, arg0: Int, arg1: Int = 0) {
+            synchronized(outLock) {
+                if (!alive.get()) return
+                runCatching {
+                    hdrBuf.clear()
+                    hdrBuf.putInt(FRAME_CTRL_MAGIC_LE)
+                    hdrBuf.putInt(kind)
+                    hdrBuf.putInt(arg0)
+                    hdrBuf.putInt(arg1)
+                    hdrBuf.putInt(0)
+                    bufOut.write(hdrBuf.array(), 0, 20)
+                    bufOut.flush()
+                }
+            }
+        }
+
+        fun releaseScreenWakeLock() {
+            runCatching {
+                if (screenWakeLock?.isHeld == true) {
+                    screenWakeLock?.release()
+                }
+            }
+        }
+
+        fun syncKeepScreenOn() {
+            val want = alive.get() && clientVisible && screenAwake && vdSurfaceAttached.get() &&
+                (mediaSessionPlaying || sustainedVideoPlaying)
+            if (want == appliedKeepScreenOn) return
+            appliedKeepScreenOn = want
+            if (want) {
+                if (pm != null) {
+                    @Suppress("DEPRECATION")
+                    val wl = screenWakeLock ?: pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE,
+                        "andy:vd-video-$safePkg",
+                    ).apply {
+                        setReferenceCounted(false)
+                        screenWakeLock = this
+                    }
+                    runCatching {
+                        if (!wl.isHeld) wl.acquire(4 * 60 * 60 * 1000L)
+                    }
+                }
+                pokeUserActivity(context)
+            } else {
+                releaseScreenWakeLock()
+            }
+            sendStreamControl(CTRL_KEEP_SCREEN_ON, if (want) 1 else 0)
+            Log.i(TAG, "KeepScreenOn=$want for $pkg (media=$mediaSessionPlaying, video=$sustainedVideoPlaying)")
+        }
+
+        val videoStopRunnable = Runnable {
+            if (!alive.get()) return@Runnable
+            consecutiveActiveVideoSecs = 0
+            videoFrameCount = 0
+            if (sustainedVideoPlaying) {
+                sustainedVideoPlaying = false
+                syncKeepScreenOn()
+            }
+        }
 
         fun noteActiveVideoFrame() {
             if (!clientVisible || !screenAwake || !vdSurfaceAttached.get()) return
             val now = SystemClock.uptimeMillis()
             if (now - videoWindowStartMs >= 1000L) {
-                if (videoFrameCount >= 8 && now - lastUserActivityPokeMs >= 20_000L) {
-                    lastUserActivityPokeMs = now
-                    pokeUserActivity(context)
+                if (videoFrameCount >= 12) {
+                    consecutiveActiveVideoSecs += 1
+                    if (consecutiveActiveVideoSecs >= 2 && !sustainedVideoPlaying) {
+                        sustainedVideoPlaying = true
+                        syncKeepScreenOn()
+                    }
+                    if (sustainedVideoPlaying) {
+                        handler.removeCallbacks(videoStopRunnable)
+                        handler.postDelayed(videoStopRunnable, 2_500L)
+                    }
+                } else {
+                    consecutiveActiveVideoSecs = 0
+                    if (sustainedVideoPlaying) {
+                        handler.removeCallbacks(videoStopRunnable)
+                        sustainedVideoPlaying = false
+                        syncKeepScreenOn()
+                    }
                 }
                 videoWindowStartMs = now
                 videoFrameCount = 1
@@ -572,11 +666,40 @@ object VirtualWindowManager {
                 videoFrameCount += 1
             }
         }
-        val outLock = Any()
-        val bufOut = BufferedOutputStream(rawOut, 64 * 1024)
-        var rowBuf = ByteArray(0)
-        var frameBuf: ByteArray? = null
-        val hdrBuf = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+
+        fun recomputeMediaSessionPlaying() {
+            val playing = attachedControllers.any { (ctrl, _) ->
+                ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
+            }
+            if (playing != mediaSessionPlaying) {
+                mediaSessionPlaying = playing
+                syncKeepScreenOn()
+            }
+        }
+
+        fun bindMediaControllers(controllers: List<MediaController>?) {
+            for ((ctrl, cb) in attachedControllers) {
+                runCatching { ctrl.unregisterCallback(cb) }
+            }
+            attachedControllers.clear()
+            for (ctrl in controllers.orEmpty()) {
+                if (ctrl.packageName != pkg) continue
+                val cb = object : MediaController.Callback() {
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        if (alive.get()) recomputeMediaSessionPlaying()
+                    }
+
+                    override fun onSessionDestroyed() {
+                        if (alive.get()) recomputeMediaSessionPlaying()
+                    }
+                }
+                runCatching {
+                    ctrl.registerCallback(cb, handler)
+                    attachedControllers.add(ctrl to cb)
+                }
+            }
+            recomputeMediaSessionPlaying()
+        }
 
         // Zero-copy GPU-to-GPU DMA-BUF path: enabled when client advertises zwp_linux_dmabuf_v1
         // and libandy_vd_dmabuf.so is loaded. Automatically degrades to single-memcpy wl_shm if
@@ -596,7 +719,6 @@ object VirtualWindowManager {
         // so `fstat(fd).st_size == SHM_TOTAL_BYTES` for Wayland `wl_shm_create_pool` (unlike `/dev/ashmem`
         // whose `st_size == 0` is rejected by `libwayland-server`) and with zero MLS `SCM_RIGHTS` FD barrier.
         var useShm = false
-        val safePkg = pkg.replace(Regex("[^A-Za-z0-9._-]"), "_")
         if (!useDmabuf.get()) {
             runCatching {
                 val f = File("/data/andy/run/vd-$safePkg.shm")
@@ -630,8 +752,13 @@ object VirtualWindowManager {
                 vdSurfaceAttached.set(true)
                 frameCredits.set(2)
                 pendingDirty.set(false)
+                syncKeepScreenOn()
                 Log.i(TAG, "Resumed VirtualDisplay id=$sessionDisplayId ($pkg)")
             } else if (!wantOn && vdSurfaceAttached.getAndSet(false)) {
+                handler.removeCallbacks(videoStopRunnable)
+                consecutiveActiveVideoSecs = 0
+                sustainedVideoPlaying = false
+                syncKeepScreenOn()
                 runCatching { vd?.surface = null }
                 releaseRetainedDmabuf(0)
                 pendingDirty.set(false)
@@ -772,6 +899,7 @@ object VirtualWindowManager {
                         bufOut.write(hdrBuf.array(), 0, 20)
                         bufOut.flush()
                     }
+                    noteActiveVideoFrame()
                 } else {
                     frameCredits.decrementAndGet()
                     var fb = frameBuf
@@ -1033,6 +1161,25 @@ object VirtualWindowManager {
             if (!screenAwake) {
                 handler.post { syncDisplaySurfaceState() }
             }
+            // Event-driven media session tracking: inhibits both Android Display 0 timeout and
+            // Wayland idle lock (`zwp_idle_inhibit_manager_v1`) while this visible app plays video,
+            // releasing immediately on pause, finish, minimize, or screen-off (zero polling).
+            handler.post {
+                if (!alive.get()) return@post
+                runCatching {
+                    val msm = context.getSystemService(MediaSessionManager::class.java) ?: return@runCatching
+                    val notifComp = ComponentName(context, AndyNotificationListenerService::class.java)
+                    val listener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
+                        if (alive.get()) bindMediaControllers(list)
+                    }
+                    msm.addOnActiveSessionsChangedListener(listener, notifComp, handler)
+                    mediaSessionManager = msm
+                    activeSessionsListener = listener
+                    bindMediaControllers(msm.getActiveSessions(notifComp))
+                }.onFailure {
+                    Log.d(TAG, "MediaSession idle-inhibit listener unavailable for $pkg: ${it.message}")
+                }
+            }
 
             val din = DataInputStream(rawIn)
             val pkt = ByteArray(24)
@@ -1253,6 +1400,17 @@ object VirtualWindowManager {
             // which causes active IMEs (e.g. LatinIME) to re-inflate on a removed display and crash.
             val teardownLatch = CountDownLatch(1)
             val posted = handler.post {
+                handler.removeCallbacks(videoStopRunnable)
+                activeSessionsListener?.let { l ->
+                    runCatching { mediaSessionManager?.removeOnActiveSessionsChangedListener(l) }
+                }
+                activeSessionsListener = null
+                mediaSessionManager = null
+                for ((ctrl, cb) in attachedControllers) {
+                    runCatching { ctrl.unregisterCallback(cb) }
+                }
+                attachedControllers.clear()
+                releaseScreenWakeLock()
                 runCatching { vd?.release() }
                 vd = null
                 releaseRetainedDmabuf(0)
@@ -1267,6 +1425,7 @@ object VirtualWindowManager {
             if (posted) {
                 runCatching { teardownLatch.await(2, TimeUnit.SECONDS) }
             } else {
+                releaseScreenWakeLock()
                 runCatching { vd?.release() }
                 releaseRetainedDmabuf(0)
                 runCatching { reader?.close() }
