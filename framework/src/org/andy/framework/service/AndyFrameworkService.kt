@@ -579,6 +579,13 @@ class AndyFrameworkService : Service() {
                 .getMethod("setUidMode", String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                 .invoke(getSystemService(AppOpsManager::class.java), AppOpsManager.OPSTR_CAMERA, Process.myUid(), AppOpsManager.MODE_ALLOWED)
         }
+        // Applied after user 0 CE unlock (unlike init.rc boot_completed triggers) so Power+VolUp
+        // cannot silently trap STREAM_RING in RINGER_MODE_VIBRATE behind the session UI.
+        runCatching {
+            if (Settings.Secure.getInt(contentResolver, "volume_hush_gesture", 0) != 0) {
+                Settings.Secure.putInt(contentResolver, "volume_hush_gesture", 0)
+            }
+        }
     }
 
     private fun enableNotificationListener() {
