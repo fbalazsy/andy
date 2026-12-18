@@ -28,8 +28,9 @@ pub mod methods {
     pub const BOOTSTRAP: &str = "org.andy.Supervisor.Bootstrap";
     pub const SHUTDOWN: &str = "org.andy.Supervisor.Shutdown";
     pub const EXEC_PRIVILEGED: &str = "org.andy.Supervisor.ExecPrivileged";
+    pub const SET_PROCESS_CLASS: &str = "org.andy.Supervisor.SetProcessClass";
 
-    pub const ALL: [&str; 9] = [
+    pub const ALL: [&str; 10] = [
         GET_STATUS,
         SET_FOCUS,
         SET_SCREEN,
@@ -39,6 +40,7 @@ pub mod methods {
         BOOTSTRAP,
         SHUTDOWN,
         EXEC_PRIVILEGED,
+        SET_PROCESS_CLASS,
     ];
 }
 
@@ -94,6 +96,11 @@ pub struct Process {
 #[derive(Debug, Clone, Deserialize)]
 pub struct SetFocusParams {
     pub focused: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetProcessClassParams {
+    pub class: ProcessClass,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -43,6 +43,7 @@
 #define FRAME_DMABUF_MAGIC_LE 0x44444E41U /* 'A','N','D','D' (20B header + 1 SCM_RIGHTS dma_buf fd) */
 #define FRAME_CTRL_MAGIC_LE   0x43444E41U /* 'A','N','D','C' (20B header-only stream control) */
 #define CTRL_KEEP_SCREEN_ON   1U          /* arg0: 1 = inhibit idle/lock, 0 = release */
+#define CTRL_IME_INSET        2U          /* arg0: IME bottom inset in VD px, arg1: VD height px */
 #define INPUT_MAGIC_LE     0x49444E41U /* 'A','N','D','I' */
 
 #define KIND_TOUCH          1
@@ -55,6 +56,7 @@
 #define KIND_FORWARD        9
 #define KIND_ENTER          10
 #define KIND_VISIBILITY     12
+#define KIND_FOCUS          13
 
 #define MAX_TOUCH_SLOTS 16
 
@@ -216,6 +218,11 @@ typedef struct {
     uint32_t                  resize_req_retries;
     uint64_t                  frames_presented;
     char                      stat_path[512];
+    char                      ime_inset_path[512];
+    _Atomic uint32_t          ime_inset_px;
+    _Atomic uint32_t          ime_vd_h;
+    int32_t                   last_written_ime_inset;
+    bool                      wrote_nonzero_ime_inset;
 } AppWin;
 
 static volatile sig_atomic_t g_stop = 0;
@@ -526,6 +533,47 @@ static void sync_idle_inhibitor(AppWin* app) {
     }
 }
 
+static void sync_ime_inset(AppWin* app, bool force_clear) {
+    if (!app->ime_inset_path[0]) return;
+    int32_t logical = 0;
+    if (!force_clear && app->activated && !app->vd_suspended) {
+        uint32_t px = atomic_load(&app->ime_inset_px);
+        uint32_t vd_h = atomic_load(&app->ime_vd_h);
+        if (px > 0U) {
+            if (vd_h > 0U && app->logical_h > 0) {
+                logical = (int32_t)(((uint64_t)px * (uint64_t)app->logical_h + (uint64_t)(vd_h / 2U)) / (uint64_t)vd_h);
+            } else if (app->scale_120 > 0U) {
+                logical = (int32_t)(((uint64_t)px * 120ULL + (uint64_t)(app->scale_120 / 2U)) / (uint64_t)app->scale_120);
+            } else {
+                logical = (int32_t)px;
+            }
+            if (logical < 0) logical = 0;
+        }
+    }
+    if (logical == 0 && !app->wrote_nonzero_ime_inset) {
+        return;
+    }
+    if (logical == app->last_written_ime_inset) {
+        return;
+    }
+    char tmp_path[560];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", app->ime_inset_path, (long)getpid());
+    int fd = open(tmp_path, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    char buf[32];
+    int len = snprintf(buf, sizeof(buf), "%d\n", logical);
+    if (len > 0) {
+        (void)write_all(fd, buf, (size_t)len);
+    }
+    close(fd);
+    if (rename(tmp_path, app->ime_inset_path) == 0) {
+        app->last_written_ime_inset = logical;
+        app->wrote_nonzero_ime_inset = (logical > 0);
+    } else {
+        unlink(tmp_path);
+    }
+}
+
 static void resume_vd_if_suspended(AppWin* app) {
     app->suspend_deadline_ms = 0;
     if (app->vis_probe_cb) {
@@ -535,6 +583,7 @@ static void resume_vd_if_suspended(AppWin* app) {
     if (app->vd_suspended && app->mcp_fd >= 0) {
         app->vd_suspended = false;
         sync_idle_inhibitor(app);
+        sync_ime_inset(app, false);
         send_input(app, KIND_VISIBILITY, 1, 0, 0.0f, 0.0f);
         if (app->frame_cb) {
             wl_callback_destroy(app->frame_cb);
@@ -956,6 +1005,12 @@ static void* frame_reader_thread(void* arg) {
         if (hdr.magic == FRAME_CTRL_MAGIC_LE) {
             if (hdr.width == CTRL_KEEP_SCREEN_ON) {
                 atomic_store(&app->want_idle_inhibit, hdr.height != 0U);
+                uint64_t one = 1;
+                ssize_t ignored = write(app->frame_efd, &one, sizeof(one));
+                (void)ignored;
+            } else if (hdr.width == CTRL_IME_INSET) {
+                atomic_store(&app->ime_vd_h, hdr.stride);
+                atomic_store(&app->ime_inset_px, hdr.height);
                 uint64_t one = 1;
                 ssize_t ignored = write(app->frame_efd, &one, sizeof(one));
                 (void)ignored;
@@ -1522,6 +1577,13 @@ static void xdg_toplevel_configure(void* data, struct xdg_toplevel* tl, int32_t 
         recompute_vd_size(app, app->mcp_fd >= 0, false);
     }
 
+    if (became_active && app->mcp_fd >= 0) {
+        send_input(app, KIND_FOCUS, 1, 0, 0.0f, 0.0f);
+    } else if (lost_active && app->mcp_fd >= 0) {
+        send_input(app, KIND_FOCUS, 0, 0, 0.0f, 0.0f);
+    }
+    sync_ime_inset(app, false);
+
     if (became_active && app->frame_cb) {
         /* Clear any stale frame callback parked while off-screen (Home) so resume is instantaneous */
         wl_callback_destroy(app->frame_cb);
@@ -1656,6 +1718,10 @@ int main(int argc, char** argv) {
     app.vd_h = 2188;
     atomic_init(&app.running, true);
     atomic_init(&app.want_idle_inhibit, false);
+    atomic_init(&app.ime_inset_px, 0U);
+    atomic_init(&app.ime_vd_h, 0U);
+    app.last_written_ime_inset = -1;
+    app.wrote_nonzero_ime_inset = false;
     app.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     pthread_mutex_init(&app.mcp_write_mu, NULL);
     pthread_mutex_init(&app.stage_mu, NULL);
@@ -1670,6 +1736,7 @@ int main(int argc, char** argv) {
     char lock_path[512];
     snprintf(lock_path, sizeof(lock_path), "%s/andy-win-%s.lock", rdir, app.pkg);
     snprintf(app.stat_path, sizeof(app.stat_path), "%s/andy-win-%s.stat", rdir, app.pkg);
+    snprintf(app.ime_inset_path, sizeof(app.ime_inset_path), "%s/andy-ime-inset", rdir);
     int lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (lock_fd >= 0 && flock(lock_fd, LOCK_EX | LOCK_NB) < 0) {
         const char* focus_cmd = getenv("ANDY_FOCUS_CMD");
@@ -1776,6 +1843,9 @@ int main(int argc, char** argv) {
         if (app.remote_shm_fd >= 0) close(app.remote_shm_fd);
         return 1;
     }
+    if (!app.activated) {
+        send_input(&app, KIND_FOCUS, 0, 0, 0.0f, 0.0f);
+    }
     if (extract_json_string(ack, "label", app.title, sizeof(app.title))) {
         xdg_toplevel_set_title(app.xdg_toplevel, app.title);
     }
@@ -1849,6 +1919,7 @@ int main(int argc, char** argv) {
                 app.vd_suspended = true;
                 app.suspend_deadline_ms = 0;
                 sync_idle_inhibitor(&app);
+                sync_ime_inset(&app, false);
                 send_input(&app, KIND_VISIBILITY, 0, 0, 0.0f, 0.0f);
             } else {
                 uint64_t rem = app.suspend_deadline_ms - now_ms;
@@ -1873,6 +1944,7 @@ int main(int argc, char** argv) {
                 app.vd_suspended = true;
                 app.suspend_deadline_ms = 0;
                 sync_idle_inhibitor(&app);
+                sync_ime_inset(&app, false);
                 send_input(&app, KIND_VISIBILITY, 0, 0, 0.0f, 0.0f);
             }
             continue;
@@ -1899,10 +1971,12 @@ int main(int argc, char** argv) {
             ssize_t ignored = read(app.frame_efd, &cnt, sizeof(cnt));
             (void)ignored;
             sync_idle_inhibitor(&app);
+            sync_ime_inset(&app, false);
             present_staged_frame(&app);
         }
     }
 
+    sync_ime_inset(&app, true);
     send_input(&app, KIND_CLOSE, 0, 0, 0.0f, 0.0f);
     shutdown(app.mcp_fd, SHUT_RDWR);
     pthread_join(reader_tid, NULL);

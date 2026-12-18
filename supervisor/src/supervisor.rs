@@ -157,6 +157,17 @@ impl Supervisor {
         self.cgroup.set_focus(focused, &gui_pids)
     }
 
+    /// Move `pid` (verified via `SO_PEERCRED` by the control server) into `gui` or `background`.
+    pub fn set_process_class(&mut self, pid: u32, class: ProcessClass) -> io::Result<PathBuf> {
+        let cg = self.cgroup.set_process_class(pid, class)?;
+        for entry in &mut self.children {
+            if entry.alive && entry.pid == pid {
+                entry.class = class;
+            }
+        }
+        Ok(cg)
+    }
+
     /// Screen-off deep-sleep freeze/unfreeze of the GUI cgroup.
     /// Before freezing on screen-off (and right after thawing on wake), run `/etc/andy/screen-hook.sh`
     /// if the active Linux profile installed one (e.g. `ext-session-lock-v1` lockscreen), keeping

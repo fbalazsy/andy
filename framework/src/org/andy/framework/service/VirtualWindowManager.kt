@@ -69,6 +69,7 @@ object VirtualWindowManager {
     private const val FRAME_DMABUF_MAGIC_LE = 0x44444E41 // 'A','N','D','D' (20B header + 1 SCM_RIGHTS dma_buf fd)
     private const val FRAME_CTRL_MAGIC_LE = 0x43444E41 // 'A','N','D','C' (20B header-only stream control)
     private const val CTRL_KEEP_SCREEN_ON = 1         // arg0: 1 = inhibit idle/sleep, 0 = release
+    private const val CTRL_IME_INSET = 2              // arg0: IME bottom inset in VD px, arg1: VD height px
     private const val DRM_FORMAT_ABGR8888 = 0x34324241 // 'A','B','2','4' (RGBA8888 little-endian)
     private const val DRM_FORMAT_XBGR8888 = 0x34324258 // 'X','B','2','4' (RGBX8888 little-endian)
     private const val INPUT_MAGIC_LE = 0x49444E41     // 'A','N','D','I'
@@ -104,6 +105,7 @@ object VirtualWindowManager {
     private const val KIND_FORWARD = 9
     private const val KIND_ENTER = 10
     private const val KIND_VISIBILITY = 12
+    private const val KIND_FOCUS = 13
 
     // Touch actions
     private const val TOUCH_DOWN = 0
@@ -125,8 +127,13 @@ object VirtualWindowManager {
     private val windowWaiters = ConcurrentHashMap<String, CopyOnWriteArrayList<CompletableFuture<Int>>>()
     private val activeTaskCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
     private val activeScreenListeners = ConcurrentHashMap<String, (Boolean) -> Unit>()
+    private val imeActivePackages = ConcurrentHashMap.newKeySet<String>()
     @Volatile
     private var screenAwake: Boolean = true
+
+    private fun updateSurfaceFocusableForIme() {
+        AndyFrameworkService.active?.setSurfaceFocusable(imeActivePackages.isEmpty())
+    }
     private val housekeepingExecutor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "andy-vwin-housekeeping").apply { isDaemon = true }
     }
@@ -511,7 +518,12 @@ object VirtualWindowManager {
         val nativeW = if (defaultMetrics.widthPixels in 320..MAX_VD_WIDTH) defaultMetrics.widthPixels else 1080
         val nativeH = if (defaultMetrics.heightPixels in 320..MAX_VD_HEIGHT) defaultMetrics.heightPixels else 2412
         val nativeDpi = if (defaultMetrics.densityDpi in 120..640) defaultMetrics.densityDpi else 420
-        val nativeRefreshHz = defaultDisplay?.refreshRate?.takeIf { it in 30f..240f } ?: 120f
+        val nativeRefreshHz = defaultDisplay?.supportedModes
+            ?.map { it.refreshRate }
+            ?.filter { it in 30f..240f }
+            ?.maxOrNull()
+            ?: defaultDisplay?.refreshRate?.takeIf { it in 30f..240f }
+            ?: 120f
 
         var curW = params.optInt("width", nativeW).coerceIn(320, MAX_VD_WIDTH)
         var curH = params.optInt("height", nativeH).coerceIn(320, MAX_VD_HEIGHT)
@@ -540,9 +552,21 @@ object VirtualWindowManager {
         var sessionTaskCallback: ((Boolean) -> Unit)? = null
         var sessionScreenListener: ((Boolean) -> Unit)? = null
         var clientVisible = true
+        var clientFocused = true
+        var imeVisible = false
+        var imeInsetPx = 0
+        var lastSentImeInsetPx = -1
+        var lastSentImeVdH = -1
+        val mainHandler = Handler(android.os.Looper.getMainLooper())
+        var imeProbeWm: android.view.WindowManager? = null
+        var imeProbeView: android.view.View? = null
         val vdSurfaceAttached = AtomicBoolean(true)
-        if (pm != null) {
-            screenAwake = pm.isInteractive
+        val defaultDisplayState = defaultDisplay?.state
+        screenAwake = if (defaultDisplayState != null) {
+            defaultDisplayState == android.view.Display.STATE_ON ||
+                defaultDisplayState == android.view.Display.STATE_ON_SUSPEND
+        } else {
+            pm?.isInteractive ?: true
         }
         var vdevRef: Any? = null
         var vTouchRef: VirtualTouchscreen? = null
@@ -743,6 +767,36 @@ object VirtualWindowManager {
             }
         }
 
+        fun syncImeState(forceSend: Boolean = false) {
+            val wantImeActive = alive.get() && imeVisible && imeInsetPx > 0 &&
+                clientVisible && clientFocused && screenAwake && vdSurfaceAttached.get()
+            val changed = if (wantImeActive) {
+                imeActivePackages.add(pkg)
+            } else {
+                imeActivePackages.remove(pkg)
+            }
+            if (changed) {
+                updateSurfaceFocusableForIme()
+                val did = sessionDisplayId
+                if (wantImeActive && did != null) {
+                    housekeepingExecutor.execute {
+                        if (alive.get()) focusTaskOnDisplay(context, pkg, did)
+                    }
+                    housekeepingExecutor.schedule(
+                        { if (alive.get()) focusTaskOnDisplay(context, pkg, did) },
+                        80L,
+                        TimeUnit.MILLISECONDS,
+                    )
+                }
+            }
+            val effectiveInset = if (wantImeActive) imeInsetPx else 0
+            if (forceSend || effectiveInset != lastSentImeInsetPx || curH != lastSentImeVdH) {
+                lastSentImeInsetPx = effectiveInset
+                lastSentImeVdH = curH
+                sendStreamControl(CTRL_IME_INSET, effectiveInset, curH)
+            }
+        }
+
         fun syncDisplaySurfaceState() {
             if (!alive.get()) return
             val wantOn = clientVisible && screenAwake
@@ -753,12 +807,14 @@ object VirtualWindowManager {
                 frameCredits.set(2)
                 pendingDirty.set(false)
                 syncKeepScreenOn()
+                syncImeState()
                 Log.i(TAG, "Resumed VirtualDisplay id=$sessionDisplayId ($pkg)")
             } else if (!wantOn && vdSurfaceAttached.getAndSet(false)) {
                 handler.removeCallbacks(videoStopRunnable)
                 consecutiveActiveVideoSecs = 0
                 sustainedVideoPlaying = false
                 syncKeepScreenOn()
+                syncImeState()
                 runCatching { vd?.surface = null }
                 releaseRetainedDmabuf(0)
                 pendingDirty.set(false)
@@ -1060,6 +1116,80 @@ object VirtualWindowManager {
             enableLocalImeOnDisplay(displayId)
             OrientationTracker.activeInstance?.notifySessionStarted(pkg, initRawOrient)
 
+            // Attach a passive 1xMATCH_PARENT invisible overlay on this VirtualDisplay so
+            // WindowInsets.Type.ime() changes are reported without polling:
+            // - keeps Display 0's SurfaceActivity non-focusable while the embedded IME is visible
+            //   so InputDispatcher never steals focus away from the typing app on every key tap;
+            // - forwards CTRL_IME_INSET to `andy-app-window` so session edge-back strips stay
+            //   clear of the IME's outer keys.
+            mainHandler.post {
+                if (!alive.get()) return@post
+                runCatching {
+                    val displayCtx = context.createDisplayContext(created.display)
+                    val wm = displayCtx.getSystemService(android.view.WindowManager::class.java) ?: return@runCatching
+                    var lastLoggedVis = false
+                    var lastLoggedBottom = -1
+                    val probe = android.view.View(displayCtx).apply {
+                        alpha = 0f
+                        setWillNotDraw(true)
+                        setOnApplyWindowInsetsListener { _, insets ->
+                            val vis = insets.isVisible(android.view.WindowInsets.Type.ime())
+                            val bottom = if (vis) {
+                                insets.getInsets(android.view.WindowInsets.Type.ime()).bottom.coerceAtLeast(0)
+                            } else {
+                                0
+                            }
+                            if (vis != lastLoggedVis || bottom != lastLoggedBottom) {
+                                lastLoggedVis = vis
+                                lastLoggedBottom = bottom
+                                Log.i(TAG, "IME inset changed for $pkg (display=$displayId): vis=$vis bottom=$bottom")
+                            }
+                            handler.post {
+                                if (!alive.get()) return@post
+                                imeVisible = vis && bottom > 0
+                                imeInsetPx = bottom
+                                syncImeState()
+                            }
+                            insets
+                        }
+                    }
+                    @Suppress("DEPRECATION")
+                    val lp = android.view.WindowManager.LayoutParams(
+                        1,
+                        android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                        android.view.WindowManager.LayoutParams.TYPE_SYSTEM_OVERLAY,
+                        android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                            android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                            android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        PixelFormat.TRANSLUCENT,
+                    ).apply {
+                        gravity = android.view.Gravity.START or android.view.Gravity.TOP
+                        title = "andy-ime-probe-$displayId"
+                        setFitInsetsTypes(0)
+                        // TYPE_SYSTEM_OVERLAY sits above TYPE_INPUT_METHOD in z-order, so request
+                        // the display's raw insets state to observe IME visibility and height.
+                        runCatching {
+                            android.view.WindowManager.LayoutParams::class.java
+                                .getField("receiveInsetsIgnoringZOrder").setBoolean(this, true)
+                        }.onFailure {
+                            Log.w(TAG, "receiveInsetsIgnoringZOrder unavailable: ${it.message}")
+                        }
+                        runCatching {
+                            val pf = android.view.WindowManager.LayoutParams::class.java.getField("privateFlags")
+                            val trusted = android.view.WindowManager.LayoutParams::class.java
+                                .getField("PRIVATE_FLAG_TRUSTED_OVERLAY").getInt(null)
+                            pf.setInt(this, pf.getInt(this) or trusted)
+                        }
+                    }
+                    wm.addView(probe, lp)
+                    imeProbeWm = wm
+                    imeProbeView = probe
+                }.onFailure {
+                    Log.w(TAG, "IME inset probe unavailable for $pkg (display=$displayId): ${it.message}")
+                }
+            }
+
             // Send handshake ACK (advertising `/run/andy/vd-<pkg>.shm` zero-copy `wl_shm_pool` backing file)
             val _unusedSock = sock
             synchronized(outLock) {
@@ -1329,6 +1459,7 @@ object VirtualWindowManager {
                                     appliedW = targetW
                                     appliedH = targetH
                                 }
+                                syncImeState()
                                 // Keep the existing uinput VirtualTouchscreen intact across resizes:
                                 // closing & recreating it toggles CONFIG_TOUCHSCREEN, which causes
                                 // Activities like WhatsApp RegisterPhone (configChanges=0xfb0) to
@@ -1365,6 +1496,19 @@ object VirtualWindowManager {
                             }
                         }
                     }
+                    KIND_FOCUS -> {
+                        val focused = (a != 0)
+                        if (focused) {
+                            lastFocusedPackage = pkg
+                        }
+                        handler.post {
+                            if (!alive.get()) return@post
+                            if (clientFocused != focused) {
+                                clientFocused = focused
+                                syncImeState()
+                            }
+                        }
+                    }
                     KIND_CLOSE -> {
                         Log.i(TAG, "Client requested close for $pkg (VirtualDisplay id=$displayId)")
                         break
@@ -1373,6 +1517,22 @@ object VirtualWindowManager {
             }
         } finally {
             alive.set(false)
+            if (imeActivePackages.remove(pkg)) {
+                updateSurfaceFocusableForIme()
+            }
+            val probeLatch = CountDownLatch(1)
+            val probePosted = mainHandler.post {
+                runCatching {
+                    val v = imeProbeView
+                    if (v != null) imeProbeWm?.removeViewImmediate(v)
+                }
+                imeProbeView = null
+                imeProbeWm = null
+                probeLatch.countDown()
+            }
+            if (probePosted) {
+                runCatching { probeLatch.await(1, TimeUnit.SECONDS) }
+            }
             val removedOwnSession = sessionDisplayId?.let { activePackages.remove(pkg, it) } ?: false
             sessionTaskCallback?.let { activeTaskCallbacks.remove(pkg, it) }
             sessionScreenListener?.let { activeScreenListeners.remove(pkg, it) }

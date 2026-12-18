@@ -15,7 +15,7 @@ version: 1
 implementer: supervisor
 types:
   ProcessClass:
-    description: cgroup v2 placement; `gui` follows the Android top-app, `background` is frozen with the screen off.
+    description: cgroup v2 placement; `gui` follows the Android top-app and is frozen with the screen off, `background` stays unfrozen.
     enum: [gui, background]
   Status:
     fields: {rootfs: string, rootfsReady: bool, focused: bool, screenOff: bool, guiFrozen: bool, backgroundFrozen: bool,
@@ -85,6 +85,13 @@ methods:
     returns: {exitCode: int}
     errors: [RootfsMissing, PermissionDenied]
     authorization: confirm
+    status: implemented
+  SetProcessClass:
+    description: Moves the calling process (identified via SO_PEERCRED) into the requested cgroup class (gui or background).
+    parameters: {class: ProcessClass}
+    returns: {cgroup: string}
+    errors: [PermissionDenied]
+    authorization: none
     status: implemented
 errors:
   RootfsMissing:

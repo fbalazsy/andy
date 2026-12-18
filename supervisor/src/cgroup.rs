@@ -219,6 +219,37 @@ impl CgroupManager {
             self.promoted_top_app_pids.insert(pid);
             Ok(self.top_app_dir())
         } else {
+            self.promoted_top_app_pids.remove(&pid);
+            Ok(v2_target)
+        }
+    }
+
+    /// Reclassify an already-running PID between `gui` (frozen on screen-off) and
+    /// `background` (kept unfrozen), propagating cgroup v2 errors and clearing any
+    /// prior `top-app` promotion when moving to `background` so a later unfocus
+    /// never pulls it back into `andy/gui`.
+    pub fn set_process_class(&mut self, pid: u32, class: ProcessClass) -> io::Result<PathBuf> {
+        let v2_target = match class {
+            ProcessClass::Gui if self.has_v2_top_app && self.focused && !self.screen_off => {
+                self.cfg.cgroup_root.join(&self.cfg.top_app_rel)
+            }
+            ProcessClass::Gui => self.gui_dir(),
+            ProcessClass::Background => self.background_dir(),
+        };
+        self.move_v2_pid(pid, &v2_target)?;
+
+        let v1_lane = match class {
+            ProcessClass::Gui if self.focused && !self.screen_off => "top-app",
+            ProcessClass::Gui => "foreground",
+            ProcessClass::Background => "background",
+        };
+        self.move_v1_controllers(pid, v1_lane);
+
+        if class == ProcessClass::Gui && self.focused && !self.screen_off {
+            self.promoted_top_app_pids.insert(pid);
+            Ok(self.top_app_dir())
+        } else {
+            self.promoted_top_app_pids.remove(&pid);
             Ok(v2_target)
         }
     }
@@ -281,20 +312,14 @@ impl CgroupManager {
             Ok(moved)
         } else {
             pids.extend(self.promoted_top_app_pids.iter().copied());
-            if let Some(session_uid) = self.cfg.session_uid {
-                let mut top_dirs = Vec::new();
-                if self.has_v2_top_app {
-                    top_dirs.push(self.cfg.cgroup_root.join(&self.cfg.top_app_rel));
-                }
-                if let Some(ref cpuset) = self.cfg.v1_cpuset_root {
-                    top_dirs.push(cpuset.join("top-app"));
-                }
-                if let Some(ref cpuctl) = self.cfg.v1_cpuctl_root {
-                    top_dirs.push(cpuctl.join("top-app"));
-                    top_dirs.push(cpuctl.join("andy-gui"));
-                }
-                for dir in top_dirs {
-                    if let Ok(top_pids) = read_pids(&dir.join("cgroup.procs")) {
+            // Only scan shared v2 `top-app` for stray session-UID descendants when v2 `top-app`
+            // exists. On hybrid Android GKI 5.10 (`!self.has_v2_top_app`), Linux GUI tasks remain
+            // in `self.gui_dir()` while focused (already collected above) and scanning shared v1
+            // `/dev/cpuset/top-app` would probe `/proc/<pid>/status` for unrelated Android apps.
+            if self.has_v2_top_app {
+                if let Some(session_uid) = self.cfg.session_uid {
+                    let top_dir = self.cfg.cgroup_root.join(&self.cfg.top_app_rel);
+                    if let Ok(top_pids) = read_pids(&top_dir.join("cgroup.procs")) {
                         for pid in top_pids {
                             if pid_owned_by_uid(pid, session_uid) {
                                 pids.insert(pid);
@@ -788,6 +813,47 @@ mod tests {
             fs::read_to_string(andy_gui.join("cpu.uclamp.latency_sensitive")).unwrap(),
             "0\n"
         );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn set_process_class_moves_pid_to_background_and_survives_unfocus() {
+        let base = temp_dir("reclassify-bg");
+        let v2 = base.join("cgroup");
+        let v1_cpuset = base.join("cpuset");
+        let v1_cpuctl = base.join("cpuctl");
+        fs::create_dir_all(&v2).unwrap();
+        for lane in ["top-app", "andy-gui", "foreground", "background"] {
+            fs::create_dir_all(v1_cpuset.join(lane)).unwrap();
+            fs::create_dir_all(v1_cpuctl.join(lane)).unwrap();
+        }
+        let cfg = CgroupConfig {
+            cgroup_root: v2.clone(),
+            v1_cpuset_root: Some(v1_cpuset.clone()),
+            v1_cpuctl_root: Some(v1_cpuctl.clone()),
+            ..Default::default()
+        };
+        let mut mgr = CgroupManager::init(cfg).unwrap();
+        let pid = 55001;
+        mgr.attach_pid(ProcessClass::Gui, pid).unwrap();
+        mgr.set_focus(true, &[pid]).unwrap();
+        assert_eq!(mgr.list_pids(&v1_cpuset.join("top-app")).unwrap(), vec![pid]);
+
+        let cg = mgr.set_process_class(pid, ProcessClass::Background).unwrap();
+        assert_eq!(cg, mgr.background_dir());
+        assert_eq!(mgr.list_pids(&mgr.background_dir()).unwrap(), vec![pid]);
+        assert!(mgr.list_pids(&mgr.gui_dir()).unwrap().is_empty());
+        assert_eq!(mgr.list_pids(&v1_cpuset.join("background")).unwrap(), vec![pid]);
+        assert_eq!(mgr.list_pids(&v1_cpuctl.join("background")).unwrap(), vec![pid]);
+
+        // Screen-off demotion must NOT pull the reclassified PID back into `andy/gui` or `foreground`.
+        mgr.set_screen_off(true, &[]).unwrap();
+        assert!(mgr.is_gui_frozen());
+        assert!(!mgr.is_background_frozen());
+        assert_eq!(mgr.list_pids(&mgr.background_dir()).unwrap(), vec![pid]);
+        assert_eq!(mgr.list_pids(&v1_cpuset.join("background")).unwrap(), vec![pid]);
+        assert!(mgr.list_pids(&mgr.gui_dir()).unwrap().is_empty());
 
         let _ = fs::remove_dir_all(&base);
     }

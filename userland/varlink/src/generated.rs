@@ -4265,7 +4265,7 @@ pub mod supervisor {
     pub const INTERFACE: &str = "org.andy.Supervisor";
     pub const VERSION: i64 = 1;
 
-    /// cgroup v2 placement; `gui` follows the Android top-app, `background` is frozen with the screen off.
+    /// cgroup v2 placement; `gui` follows the Android top-app and is frozen with the screen off, `background` stays unfrozen.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ProcessClass {
         #[serde(rename = "gui")]
@@ -4344,6 +4344,7 @@ pub mod supervisor {
         pub const BOOTSTRAP: &str = "org.andy.Supervisor.Bootstrap";
         pub const SHUTDOWN: &str = "org.andy.Supervisor.Shutdown";
         pub const EXEC_PRIVILEGED: &str = "org.andy.Supervisor.ExecPrivileged";
+        pub const SET_PROCESS_CLASS: &str = "org.andy.Supervisor.SetProcessClass";
     }
 
     /// Parameters of `org.andy.Supervisor.GetStatus`.
@@ -4474,6 +4475,20 @@ pub mod supervisor {
         pub exit_code: i64,
     }
 
+    /// Parameters of `org.andy.Supervisor.SetProcessClass`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct SetProcessClassParams {
+        #[serde(rename = "class")]
+        pub class: ProcessClass,
+    }
+
+    /// Reply of `org.andy.Supervisor.SetProcessClass`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct SetProcessClassReply {
+        #[serde(rename = "cgroup")]
+        pub cgroup: String,
+    }
+
     /// Client for `org.andy.Supervisor`.
     pub struct Supervisor<'a> {
         conn: &'a mut Connection,
@@ -4535,6 +4550,12 @@ pub mod supervisor {
         /// Runs a command as uid 0 inside the session mount namespace after verifying user presence via org.andy.Auth.Confirm (biometric or device PIN), forwarding caller stdio over SCM_RIGHTS.
         pub async fn exec_privileged(&mut self, params: ExecPrivilegedParams) -> Result<ExecPrivilegedReply, Error> {
             let r: Reply<ExecPrivilegedReply> = self.conn.call("org.andy.Supervisor.ExecPrivileged", &params).await?;
+            Ok(r.parameters)
+        }
+
+        /// Moves the calling process (identified via SO_PEERCRED) into the requested cgroup class (gui or background).
+        pub async fn set_process_class(&mut self, params: SetProcessClassParams) -> Result<SetProcessClassReply, Error> {
+            let r: Reply<SetProcessClassReply> = self.conn.call("org.andy.Supervisor.SetProcessClass", &params).await?;
             Ok(r.parameters)
         }
 

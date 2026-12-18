@@ -8,7 +8,7 @@
 
 use crate::interface::{
     self, errors, methods, BootstrapParams, ExecPrivilegedParams, LaunchParams, SetDnsParams,
-    SetFocusParams, SetScreenParams,
+    SetFocusParams, SetProcessClassParams, SetScreenParams,
 };
 use crate::mount_ns;
 use crate::net_creds::{DnsConfig, NetCredentials};
@@ -136,7 +136,9 @@ fn permitted(method: &str, caller: Caller) -> bool {
     match method {
         methods::SET_FOCUS | methods::SET_SCREEN | methods::SET_DNS => caller != Caller::Session,
         methods::BOOTSTRAP | methods::SHUTDOWN => caller == Caller::Root,
-        methods::EXEC_PRIVILEGED => caller == Caller::Root || caller == Caller::Session,
+        methods::EXEC_PRIVILEGED | methods::SET_PROCESS_CLASS => {
+            caller == Caller::Root || caller == Caller::Session
+        }
         _ => true,
     }
 }
@@ -240,13 +242,18 @@ pub fn dispatch(
     if !permitted(&call.method, caller) {
         return Reply::permission_denied();
     }
-    match call_method(supervisor, caller, call) {
+    match call_method(supervisor, caller, peer, call) {
         Ok(reply) => reply,
         Err(reply) => reply,
     }
 }
 
-fn call_method(supervisor: &mut Supervisor, caller: Caller, call: &Call) -> Result<Reply, Reply> {
+fn call_method(
+    supervisor: &mut Supervisor,
+    caller: Caller,
+    peer: PeerIdentity,
+    call: &Call,
+) -> Result<Reply, Reply> {
     let allow_profile_sync = caller != Caller::Session;
     Ok(match call.method.as_str() {
         methods::GET_STATUS => Reply::Ok(json!({ "status": to_json(&supervisor.status()) })),
@@ -256,6 +263,16 @@ fn call_method(supervisor: &mut Supervisor, caller: Caller, call: &Call) -> Resu
                 .set_focus(p.focused)
                 .map_err(|e| supervisor_error(system("set focus", e)))?;
             Reply::empty()
+        }
+        methods::SET_PROCESS_CLASS => {
+            let p: SetProcessClassParams = params(call)?;
+            if peer.pid <= 1 {
+                return Err(Reply::invalid_parameter("pid"));
+            }
+            let cgroup = supervisor
+                .set_process_class(peer.pid as u32, p.class)
+                .map_err(|e| supervisor_error(system("set process class", e)))?;
+            Reply::Ok(json!({ "cgroup": cgroup.display().to_string() }))
         }
         methods::SET_SCREEN => {
             let p: SetScreenParams = params(call)?;
@@ -1035,5 +1052,8 @@ mod tests {
         assert!(permitted(methods::EXEC_PRIVILEGED, Caller::Root));
         assert!(permitted(methods::EXEC_PRIVILEGED, Caller::Session));
         assert!(!permitted(methods::EXEC_PRIVILEGED, Caller::Android));
+        assert!(permitted(methods::SET_PROCESS_CLASS, Caller::Root));
+        assert!(permitted(methods::SET_PROCESS_CLASS, Caller::Session));
+        assert!(!permitted(methods::SET_PROCESS_CLASS, Caller::Android));
     }
 }

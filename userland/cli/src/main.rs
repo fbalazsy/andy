@@ -54,6 +54,7 @@ fn main() -> ExitCode {
         "camera" => run_camera_applet(&rest),
         "call" => run_varlink_call(&rest),
         "introspect" => run_varlink_introspect(&rest),
+        "run" => run_in_class_applet(&rest),
         "status" | "tools" | "interfaces" | "launch" | "hardware" | "clipboard" | "tether"
         | "biometric" | "notifications" | "modem" | "airplane" | "media" => {
             run_cli_applet(&applet, &rest)
@@ -912,6 +913,95 @@ fn resolve_framework_socket() -> PathBuf {
     env::var("ANDY_FRAMEWORK_SOCKET")
         .map(PathBuf::from)
         .unwrap_or_else(|_| andyd::daemon::resolve_framework_socket(None))
+}
+
+fn resolve_supervisor_socket() -> PathBuf {
+    if let Ok(p) = env::var("ANDY_SUPERVISOR_SOCKET") {
+        if !p.is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    let dir = env::var("ANDY_RUNTIME_DIR")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/run/andy".to_string());
+    PathBuf::from(dir).join("org.andy.Supervisor")
+}
+
+/// Move the current process into `background` (unfrozen during screen-off) or `gui` via
+/// `org.andy.Supervisor.SetProcessClass` (authenticated by `SO_PEERCRED`) and `execvp` the
+/// target program so PID, controlling PTY, stdio, signals, and working directory are preserved.
+fn run_in_class_applet(rest: &[String]) -> ExitCode {
+    let mut class = String::from("background");
+    let mut sock_path = resolve_supervisor_socket();
+    let mut i = 0usize;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--" => {
+                i += 1;
+                break;
+            }
+            "--class" | "-c" if i + 1 < rest.len() => {
+                class = rest[i + 1].clone();
+                i += 2;
+            }
+            "--socket" if i + 1 < rest.len() => {
+                sock_path = PathBuf::from(&rest[i + 1]);
+                i += 2;
+            }
+            "-h" | "--help" => {
+                eprintln!("Usage: andy run [--class background|gui] [--socket <path>] [--] <program> [args...]");
+                return ExitCode::SUCCESS;
+            }
+            arg if arg.starts_with("--class=") => {
+                class = arg.trim_start_matches("--class=").to_string();
+                i += 1;
+            }
+            arg if arg.starts_with('-') => {
+                eprintln!("andy run: unknown option '{arg}'");
+                return ExitCode::from(2);
+            }
+            _ => break,
+        }
+    }
+    if class != "background" && class != "gui" {
+        eprintln!("andy run: invalid class '{class}' (expected 'background' or 'gui')");
+        return ExitCode::from(2);
+    }
+    let Some(program) = rest.get(i) else {
+        eprintln!("Usage: andy run [--class background|gui] [--socket <path>] [--] <program> [args...]");
+        return ExitCode::from(2);
+    };
+    let prog_args = &rest[i + 1..];
+
+    if sock_path.exists() {
+        if let Err(e) = varlink_call(
+            &sock_path,
+            "org.andy.Supervisor.SetProcessClass",
+            serde_json::json!({ "class": class }),
+        ) {
+            eprintln!("andy run: warning: SetProcessClass({class}) failed: {e}");
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = std::process::Command::new(program).args(prog_args).exec();
+        eprintln!("andy run: exec '{program}': {err}");
+        let code = if err.kind() == std::io::ErrorKind::NotFound {
+            127
+        } else {
+            126
+        };
+        ExitCode::from(code)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (program, prog_args);
+        eprintln!("andy run: unsupported on non-unix platforms");
+        ExitCode::FAILURE
+    }
 }
 
 struct VarlinkConn {
@@ -2068,7 +2158,7 @@ fn print_applets() {
         env!("CARGO_PKG_VERSION")
     );
     println!(
-        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, sudo, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, call, introspect, status, interfaces (tools), notifications, launch, clipboard, tether, modem, airplane, hardware, biometric, session, dsu, doctor, probe, guard, theme, snapshot (andy-snapshot), ota (andy-ota), auth (andy-auth, andy-tee)"
+        "Applets: daemon (andyd), activate, brightness (brightnessctl), nmcli, sudo, run, pam-auth (andy-pam-auth), lock-pin, torch, wifi, camera, call, introspect, status, interfaces (tools), notifications, launch, clipboard, tether, modem, airplane, hardware, biometric, session, dsu, doctor, probe, guard, theme, snapshot (andy-snapshot), ota (andy-ota), auth (andy-auth, andy-tee)"
     );
 }
 

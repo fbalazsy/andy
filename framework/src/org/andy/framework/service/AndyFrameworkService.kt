@@ -117,7 +117,7 @@ class AndyFrameworkService : Service() {
         private const val SMS_DEDUPE_MILLIS = 15_000L
 
         @Volatile
-        private var active: AndyFrameworkService? = null
+        internal var active: AndyFrameworkService? = null
         private val smsLock = Any()
         private val pendingSms = ArrayDeque<TelephonyIdl.Sms>()
         private val recentSms = LinkedHashMap<String, Long>()
@@ -233,7 +233,17 @@ class AndyFrameworkService : Service() {
         orientationBridge?.setScreenAwake(awake)
         sensors.setScreenAwake(awake)
         VirtualWindowManager.setScreenAwake(awake)
+        if (awake) {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            cm?.activeNetwork?.let { net ->
+                val lp = cm.getLinkProperties(net)
+                forwardDns(lp)
+                network.dnsChanged(lp)
+            }
+            allowSessionNetworking()
+        }
     }
+    @Volatile private var lastIncomingWakeMs: Long = 0L
     @Volatile private var lastDns: Pair<List<String>, List<String>>? = null
 
     @Volatile internal var activeWifiNetwork: Network? = null
@@ -254,17 +264,31 @@ class AndyFrameworkService : Service() {
      */
     @Volatile private var surfaceLauncher: Messenger? = null
     @Volatile private var lastDisplayTransform: Int = 0
+    @Volatile private var lastSurfaceFocusable: Boolean = true
     private val serviceMessenger = Messenger(Handler(Looper.getMainLooper()) { msg ->
         if (msg.what == 1 && msg.replyTo != null) {
             surfaceLauncher = msg.replyTo
             Log.i(TAG, "Surface registered its launcher")
             val tr = lastDisplayTransform
             if (tr != 0) runCatching { msg.replyTo.send(Message.obtain(null, 3, tr, 0)) }
+            if (!lastSurfaceFocusable) {
+                runCatching { msg.replyTo.send(Message.obtain(null, 4, 0, 0)) }
+            }
             true
         } else {
             false
         }
     })
+
+    /** Sets Display 0 surface focusability; false while an embedded VirtualDisplay IME is active. */
+    internal fun setSurfaceFocusable(focusable: Boolean): Boolean {
+        lastSurfaceFocusable = focusable
+        val proxy = surfaceLauncher ?: return false
+        return runCatching {
+            proxy.send(Message.obtain(null, 4, if (focusable) 1 else 0, 0))
+            true
+        }.getOrDefault(false)
+    }
 
     /** Sets the session output transform (0..3, quarter turns); false when the surface is not bound. */
     internal fun setSurfaceTransform(transform: Int): Boolean {
@@ -744,12 +768,19 @@ class AndyFrameworkService : Service() {
     }
 
     /**
-     * Wakes Display 0 and thaws `andy/gui` when an incoming call begins ringing so the session's
-     * incoming-call UI renders immediately over the lockscreen even from deep sleep.
+     * Wakes Display 0 and synchronously thaws `andy/gui` when an incoming call begins ringing so
+     * the session's incoming-call UI is thawed before `telephony.modemChanged()` is published and
+     * renders immediately over the lockscreen even from deep sleep or while a VirtualDisplay keeps
+     * global `PowerManager.isInteractive` true.
      */
     internal fun wakeForIncomingCall() {
+        val dm = getSystemService(android.hardware.display.DisplayManager::class.java)
+        val d0State = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.state
+        val d0Asleep = d0State != null &&
+            d0State != android.view.Display.STATE_ON &&
+            d0State != android.view.Display.STATE_ON_SUSPEND
         val pm = getSystemService(PowerManager::class.java)
-        if (pm != null && !pm.isInteractive) {
+        if (pm != null && (!pm.isInteractive || d0Asleep)) {
             val woke = runCatching {
                 PowerManager::class.java.getMethod(
                     "wakeUp",
@@ -770,7 +801,9 @@ class AndyFrameworkService : Service() {
                 }
             }
         }
-        executor.execute {
+        val now = SystemClock.uptimeMillis()
+        if (d0Asleep || !lastDefaultDisplayAwake || now - lastIncomingWakeMs > 1_500L) {
+            lastIncomingWakeMs = now
             supervisor.setScreen(true)
         }
     }
@@ -790,6 +823,8 @@ class AndyFrameworkService : Service() {
                     when (action) {
                         Intent.ACTION_SCREEN_OFF -> handleDefaultDisplayAwake(false)
                         Intent.ACTION_SCREEN_ON -> handleDefaultDisplayAwake(true)
+                        PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED,
+                        PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> allowSessionNetworking()
                         Intent.ACTION_BATTERY_CHANGED -> power.batteryChanged(intent)
                         WifiManager.WIFI_STATE_CHANGED_ACTION,
                         WifiManager.NETWORK_STATE_CHANGED_ACTION,
@@ -907,6 +942,7 @@ class AndyFrameworkService : Service() {
         val sysFilter = IntentFilter().apply {
             for (a in listOf(
                 Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON, Intent.ACTION_BATTERY_CHANGED,
+                PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED, PowerManager.ACTION_POWER_SAVE_MODE_CHANGED,
                 WifiManager.WIFI_STATE_CHANGED_ACTION, WifiManager.NETWORK_STATE_CHANGED_ACTION, WifiManager.RSSI_CHANGED_ACTION,
                 WifiManager.SCAN_RESULTS_AVAILABLE_ACTION, WIFI_AP_STATE_CHANGED, Intent.ACTION_AIRPLANE_MODE_CHANGED,
                 BluetoothAdapter.ACTION_STATE_CHANGED, BluetoothAdapter.ACTION_DISCOVERY_STARTED, BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
@@ -1025,6 +1061,11 @@ class AndyFrameworkService : Service() {
 
             override fun onAvailable(network: Network) {
                 postEvent {
+                    val lp = cm?.getLinkProperties(network)
+                    if (lp != null) {
+                        forwardDns(lp)
+                        this@AndyFrameworkService.network.dnsChanged(lp)
+                    }
                     this@AndyFrameworkService.network.wifiChanged()
                     telephony.modemChanged()
                 }
@@ -1035,8 +1076,15 @@ class AndyFrameworkService : Service() {
                 postEvent {
                     this@AndyFrameworkService.network.wifiChanged()
                     telephony.modemChanged()
-                    forwardDns(null)
-                    this@AndyFrameworkService.network.dnsChanged(null)
+                    val active = cm?.activeNetwork
+                    if (active == null) {
+                        forwardDns(null)
+                        this@AndyFrameworkService.network.dnsChanged(null)
+                    } else {
+                        val lp = cm.getLinkProperties(active)
+                        forwardDns(lp)
+                        this@AndyFrameworkService.network.dnsChanged(lp)
+                    }
                 }
             }
         }

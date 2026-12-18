@@ -88,6 +88,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         private const val MSG_REGISTER_LAUNCHER = 1
         private const val MSG_LAUNCH_INTENT = 2
         private const val MSG_SET_DISPLAY_TRANSFORM = 3
+        private const val MSG_SET_FOCUSABLE = 4
 
         // Pre-allocated touch batch limits (up to 10 pointers x 32 historical samples)
         private const val MAX_BATCH_SAMPLES = 320
@@ -158,6 +159,10 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
                     displayTransform = tr
                     Log.i(TAG, "Updated nested Wayland touch displayTransform=$tr")
                 }
+                true
+            }
+            MSG_SET_FOCUSABLE -> {
+                setWindowFocusable(msg.arg1 != 0)
                 true
             }
             else -> false
@@ -272,9 +277,14 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         }
         if (!displayOn) {
             val seq = screenStateSeq.incrementAndGet()
+            runOnUiThread { setWindowFocusable(true) }
             sendTouchCancel()
             screenOffLocking.set(true)
-            callSupervisor("SetScreen", JSONObject().put("screenOn", false)) { _, _ ->
+            callSupervisor(
+                "SetScreen",
+                JSONObject().put("screenOn", false),
+                shouldRun = { screenStateSeq.get() == seq && !isDefaultDisplayOn() },
+            ) { _, _ ->
                 if (screenStateSeq.get() != seq) return@callSupervisor
                 screenOffLocking.set(false)
                 runOnUiThread {
@@ -419,6 +429,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         mainHandler.removeCallbacks(idleRefreshDropRunnable)
         screenStateSeq.incrementAndGet()
         screenOffLocking.set(false)
+        setWindowFocusable(true)
         sendTouchCancel()
         dismissAndroidKeyguardIfShowing()
         setAndroidStatusBarDisabled(true)
@@ -443,8 +454,10 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
 
     override fun onPause() {
         isResumed = false
+        setWindowFocusable(true)
         sendTouchCancel()
-        val turningScreenOff = !isDefaultDisplayOn()
+        val turningScreenOff = !isDefaultDisplayOn() ||
+            (getSystemService(PowerManager::class.java)?.isInteractive == false)
         if (turningScreenOff) {
             // Keep VSYNC briefly alive while ACTION_SCREEN_OFF lets the session shell commit its
             // ext-session-lock-v1 lockscreen frame before cgroup freeze.
@@ -468,6 +481,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     }
 
     override fun onDestroy() {
+        setWindowFocusable(true)
         unbindFrameworkCapabilities()
         setAndroidStatusBarDisabled(false)
         stopVsync()
@@ -805,6 +819,18 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         nativeOnTouchBatch(handle, 1, touchTypes, touchIds, touchTimesMs, touchXs, touchYs)
     }
 
+    private fun setWindowFocusable(focusable: Boolean) {
+        if (!focusable && !isResumed) return
+        val currentlyNotFocusable = (window.attributes.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0
+        if (focusable && currentlyNotFocusable) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            Log.d(TAG, "Restored Display 0 window focusability")
+        } else if (!focusable && !currentlyNotFocusable) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            Log.d(TAG, "Deferred Display 0 window focusability while embedded IME is active")
+        }
+    }
+
     private fun configureWindowEdgeToEdge() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
@@ -1081,6 +1107,7 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
     private fun callSupervisor(
         member: String,
         parameters: JSONObject,
+        shouldRun: (() -> Boolean)? = null,
         onReply: ((Boolean, String) -> Unit)? = null,
     ) {
         val method = "$SUPERVISOR_INTERFACE.$member"
@@ -1090,6 +1117,10 @@ class SurfaceActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameC
         }
         runCatching {
             supervisorExecutor.execute {
+                if (shouldRun != null && !shouldRun()) {
+                    onReply?.invoke(false, "cancelled")
+                    return@execute
+                }
                 try {
                     LocalSocket(LocalSocket.SOCKET_STREAM).use { socket ->
                         socket.connect(LocalSocketAddress(SUPERVISOR_SOCKET_PATH, LocalSocketAddress.Namespace.FILESYSTEM))

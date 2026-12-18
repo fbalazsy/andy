@@ -8,7 +8,7 @@
 # framework uid and the session uid are accepted (SO_PEERCRED).
 interface org.andy.Supervisor
 
-# cgroup v2 placement; `gui` follows the Android top-app, `background` is frozen with the screen off.
+# cgroup v2 placement; `gui` follows the Android top-app and is frozen with the screen off, `background` stays unfrozen.
 type ProcessClass (gui, background)
 
 type Status (rootfs: string, rootfsReady: bool, focused: bool, screenOff: bool, guiFrozen: bool, backgroundFrozen: bool, uid: int, gid: int, supplementaryGids: []int, dnsServers: []string, children: int)
@@ -45,6 +45,9 @@ method Shutdown() -> ()
 # Runs a command as uid 0 inside the session mount namespace after verifying user presence via org.andy.Auth.Confirm (biometric or device PIN), forwarding caller stdio over SCM_RIGHTS.
 # Requires a confirmation token (org.andy.Auth.Confirm).
 method ExecPrivileged(program: string, args: []string, cwd: ?string, env: [string]string, nonInteractive: ?bool, invalidateCache: ?bool, credential: ?string) -> (exitCode: int)
+
+# Moves the calling process (identified via SO_PEERCRED) into the requested cgroup class (gui or background).
+method SetProcessClass(class: ProcessClass) -> (cgroup: string)
 
 # No root file system and no tarball to create it from.
 error RootfsMissing (searched: []string)
